@@ -184,7 +184,17 @@ struct LiveBridgePayload: Codable, Equatable {
         var nextLine: [LiveLineStep] = []
         var nextAlts: [LiveAlternativeItem] = []
 
-        if sameMap, let prev = previous {
+        // Only carry suggestions over while it is still the SAME turn (same team, solo vs. duo unchanged).
+        // A new turn (e.g. pick 1 -> duo picks 2+3) shows "calculating" instead of the previous team's
+        // solo picks, so duo turns always get duo suggestions (website Build 606: "Beste Paare werden gerechnet").
+        let sameTurn: Bool = {
+            guard let prev = previous else { return false }
+            if draft.phase == .ban { return true }
+            return prev.activeTeam == draft.currentTurnTeam?.rawValue
+                && (prev.topPartnerKey != nil) == draft.isDoublePickTurn
+        }()
+
+        if sameMap, sameTurn, let prev = previous {
             let filteredAlts = prev.alternatives.filter { alt in
                 if usedKeys.contains(BrawlerCatalog.canonicalKey(alt.key)) { return false }
                 if let pk = alt.partnerKey, usedKeys.contains(BrawlerCatalog.canonicalKey(pk)) { return false }
