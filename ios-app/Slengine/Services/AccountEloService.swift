@@ -29,6 +29,40 @@ struct ConnectedAccount: Codable, Identifiable, Equatable {
     }
 }
 
+/// Brawl Stars Ranked rank from Elo, 1:1 with the website (`RSCHW` / `RSTUF` / `rangVon` in index.html):
+/// Bronze I … Masters III (3 sub-levels each) and Pro.
+struct RankedRank: Equatable {
+    /// Elo where each of the 22 steps starts (Bronze I … Masters III, Pro).
+    static let thresholds = [0, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 3500, 4000,
+                             4500, 5000, 5500, 6000, 6750, 7500, 8250, 9250, 10250, 11250]
+    private static let tierKeys = ["bronze", "silver", "gold", "diamond", "mythic", "legendary", "masters", "pro"]
+    private static let tierDE = ["Bronze", "Silber", "Gold", "Diamant", "Mythisch", "Legendär", "Masters", "Pro"]
+    private static let tierEN = ["Bronze", "Silver", "Gold", "Diamond", "Mythic", "Legendary", "Masters", "Pro"]
+    private static let subLabels = ["I", "II", "III"]
+
+    /// 0 = Bronze … 6 = Masters, 7 = Pro
+    let tier: Int
+    /// 0...2 for I/II/III, `nil` for Pro
+    let sub: Int?
+
+    init?(elo: Int?) {
+        guard let elo, elo >= 0 else { return nil }
+        var i = 0
+        for (k, t) in Self.thresholds.enumerated() where elo >= t { i = k }
+        tier = min(7, i / 3)
+        sub = tier == 7 ? nil : i % 3
+    }
+
+    /// Name of the bundled PNG in `Resources/OfficialAssets` (e.g. `masters`).
+    var assetName: String { Self.tierKeys[tier] }
+
+    func name(english: Bool) -> String {
+        let base = english ? Self.tierEN[tier] : Self.tierDE[tier]
+        guard let sub else { return base }
+        return "\(base) \(Self.subLabels[sub])"
+    }
+}
+
 struct LobbyPlayerElo: Codable, Identifiable, Equatable {
     let tag: String
     let name: String

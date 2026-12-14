@@ -641,11 +641,19 @@ struct DraftBoardView: View {
                     .foregroundStyle(SlesdraftsTheme.textPrimary)
                     .lineLimit(1)
 
-                if let elo = lobbyPlayer?.eloBefore {
-                    Text("\(elo)")
-                        .font(.system(size: 10, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(SlesdraftsTheme.textSecondary)
+                if let rank = RankedRank(elo: lobbyPlayer?.eloBefore) {
+                    HStack(spacing: 3) {
+                        if let rankImg = OfficialAssetLoader.shared.image(named: rank.assetName) {
+                            Image(uiImage: rankImg)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 13, height: 13)
+                        }
+                        Text(rank.name(english: english))
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(SlesdraftsTheme.textSecondary)
+                            .lineLimit(1)
+                    }
                 }
             } else if let hoverKey = hoveringKey {
                 let hoverColor = hoverGrade.map { Color(hex: $0.colorHex) } ?? SlesdraftsTheme.yellow

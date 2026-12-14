@@ -94,53 +94,27 @@ final class FloatingPiPController: NSObject, ObservableObject {
     var activeEloStakes: [Int]?
     var activeExpectedElo: Int?
     var activeEnglish: Bool = false
+    /// Lobby players (name + Elo) from the Battlelog, shown under the matching picks.
+    var activeLobbyPlayers: [LobbyPlayerElo] = []
 
-    /// Keeps a completed 6-pick Draft Endscreen visible during the entire match until a brand-new draft starts or user resets!
-    private var stickyFinishedTimestamp: CFTimeInterval = 0
-    /// Timestamp of the last live draft frame so brief (~1–2s) screen brightness flashes never flicker the HUD!
-    private var lastLiveDraftTimestamp: CFTimeInterval = 0
+
+    /// Set by a manual reset so the very next payload always replaces the held draft.
+    private var holdReleased = false
 
     func clearStickyEndscreen() {
-        stickyFinishedTimestamp = 0
-        lastLiveDraftTimestamp = 0
+        holdReleased = true
     }
 
-    func update(payload: LiveBridgePayload) {
-        let now = CACurrentMediaTime()
-        let isHoldingFinished = (currentPayload.phase == "finished" || (currentPayload.bluePicks.count + currentPayload.redPicks.count) >= 6) && stickyFinishedTimestamp > 0
-
-        // KEEP FINISHED DRAFT VISIBLE UNTIL A BRAND-NEW DRAFT STARTS!
-        // 1) Never let a waiting / in-match status ping (`isDraftScreen == false`) wipe a finished draft.
-        if !payload.isDraftScreen && isHoldingFinished {
-            return
+    /// Returns `false` when the payload was ignored to keep the last real draft on screen.
+    @discardableResult
+    func update(payload: LiveBridgePayload) -> Bool {
+        // KEEP THE LAST REAL DRAFT VISIBLE UNTIL A GENUINELY NEW DRAFT IS RECOGNISED
+        // (lobby, match, result screens, empty or partially read boards never wipe it).
+        if !holdReleased && payload.isBroadcastActive
+            && LiveDraftHold.shouldKeepHeld(currentPayload, over: payload) {
+            return false
         }
-        // 2) Never let an unresolved "Lese Mapname …" preview wipe a finished draft.
-        if !payload.mapRecognized && isHoldingFinished {
-            return
-        }
-        // 3) Never let a fading Prep/Loadout screen on the SAME map with fewer picks wipe a finished draft!
-        //    Only release the finished draft when a NEW map starts OR a genuine new Ban Phase starts!
-        let incomingPicks = payload.bluePicks.count + payload.redPicks.count
-        if payload.isDraftScreen && isHoldingFinished {
-            let sameMap = (payload.mapKey == currentPayload.mapKey)
-            if sameMap && payload.phase != "ban" && incomingPicks < 6 {
-                return
-            }
-        }
-        // Hold active draft HUD steady across brief (< 5.5 s) screen flashes / brightness spikes!
-        if !payload.isDraftScreen && payload.isBroadcastActive && currentPayload.isDraftScreen && lastLiveDraftTimestamp > 0 {
-            if now - lastLiveDraftTimestamp < 5.5 {
-                return
-            }
-        }
-        if payload.isDraftScreen {
-            lastLiveDraftTimestamp = now
-            if payload.phase == "finished" || incomingPicks >= 6 {
-                stickyFinishedTimestamp = now
-            } else if payload.phase == "ban" || payload.mapKey != currentPayload.mapKey {
-                stickyFinishedTimestamp = 0
-            }
-        }
+        holdReleased = false
 
         let prevMap = lastAnimatedMapKey
         let prevPicks = lastAnimatedPickCount
@@ -198,6 +172,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
             startOverlayAnimationLoop()
         }
         renderAndEnqueueFrame()
+        return true
     }
 
     /// True while a live draft is actively picking/banning or hovering so subtle blinking/breathing animations run smoothly.
@@ -619,6 +594,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
             deltas: payload.pickDeltas,
             betterKeys: payload.pickBetterKeys,
             mySlotIndex: payload.myBlueSlot,
+            lobby: activeLobbyPlayers.filter { $0.isOurs },
             eng: eng
         )
 
@@ -642,7 +618,9 @@ final class FloatingPiPController: NSObject, ObservableObject {
             grades: payload.pickGrades,
             ranks: payload.pickRanks,
             deltas: payload.pickDeltas,
-            betterKeys: payload.pickBetterKeys
+            betterKeys: payload.pickBetterKeys,
+            lobby: activeLobbyPlayers.filter { !$0.isOurs },
+            eng: eng
         )
 
         // ── 3) RIGHT HALF: CLEAN `#1 PICK` HERO CARD + TOP-3 LARGE ALTERNATIVES ──
@@ -726,7 +704,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 )
                 heroTextX = p2Rect.maxX + 10
                 ("\(topName) + \(partnerName)" as NSString).draw(
-                    in: CGRect(x: heroTextX, y: heroCard.minY + 15, width: heroCard.maxX - heroTextX - 82, height: 28),
+                    in: CGRect(x: heroTextX, y: heroCard.minY + 15, width: heroCard.maxX - heroTextX - 118, height: 28),
                     withAttributes: [.font: UIFont.systemFont(ofSize: 18, weight: .black), .foregroundColor: cInk]
                 )
             } else {
@@ -741,15 +719,16 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 )
                 heroTextX = portraitRect.maxX + 12
                 (topName as NSString).draw(
-                    in: CGRect(x: heroTextX, y: heroCard.minY + 14, width: heroCard.maxX - heroTextX - 92, height: 32),
+                    in: CGRect(x: heroTextX, y: heroCard.minY + 14, width: heroCard.maxX - heroTextX - 118, height: 32),
                     withAttributes: [.font: UIFont.systemFont(ofSize: 26, weight: .black), .foregroundColor: cInk]
                 )
             }
 
-            if let pct = payload.topPickWinPercent {
-                let pctColor = pct >= 50 ? cGreenDark : cRedDark
-                ("\(pct)%" as NSString).draw(
-                    in: CGRect(x: heroCard.maxX - 94, y: heroCard.minY + 10, width: 82, height: 42),
+            if !payload.topPickIsBan, payload.topPickWinPercent != nil {
+                let gain = payload.topInstantDeltaText ?? SlengineAnalytics.formatPoints(0, english: eng)
+                let pctColor = gain.hasPrefix("−") ? cRedDark : cGreenDark
+                (gain as NSString).draw(
+                    in: CGRect(x: heroCard.maxX - 112, y: heroCard.minY + 10, width: 100, height: 42),
                     withAttributes: [
                         .font: UIFont.monospacedDigitSystemFont(ofSize: 36, weight: .black),
                         .foregroundColor: pctColor,
@@ -883,8 +862,9 @@ final class FloatingPiPController: NSObject, ObservableObject {
                     ]
                 )
 
-                let pctColor: UIColor = item.winPercent >= 52 ? cGreen : (item.winPercent < 47 ? cRed : cWhite)
-                let valText = payload.topPickIsBan ? "+\(item.winPercent)" : "\(item.winPercent)%"
+                let gain = gainText(for: item, payload: payload)
+                let pctColor: UIColor = gain.hasPrefix("+") ? cGreen : (gain.hasPrefix("−") ? cRed : cWhite)
+                let valText = payload.topPickIsBan ? "+\(item.winPercent)" : gain
                 (valText as NSString).draw(
                     in: CGRect(x: rowRect.maxX - 78, y: rowRect.midY - 13, width: 66, height: 26),
                     withAttributes: [
@@ -985,6 +965,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
         deltas: [String: Double],
         betterKeys: [String: String],
         mySlotIndex: Int? = nil,
+        lobby: [LobbyPlayerElo] = [],
         eng: Bool = false
     ) {
         let cElevated = UIColor(red: 0.095, green: 0.095, blue: 0.10, alpha: 1.0)
@@ -1100,7 +1081,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
         let picksAvailW = row.width - railW - banColW - 18
         let pickGap: CGFloat = 8
         let pickSize = min(98, floor((picksAvailW - pickGap * 2) / 3.0))
-        let picksY = row.minY + floor((row.height - pickSize - 28) / 2.0)
+        let picksY = row.minY + floor((row.height - pickSize - 44) / 2.0)
 
         for i in 0..<3 {
             let slotRect = CGRect(
@@ -1176,14 +1157,20 @@ final class FloatingPiPController: NSObject, ObservableObject {
                     )
                 }
 
-                (BrawlerCatalog.displayName(for: rawKey) as NSString).draw(
+                // Player name (from the Battlelog lobby) + rank icon & rank under it; brawler name as fallback
+                let player = lobby.first { BrawlerCatalog.canonicalKey($0.brawlerKey) == canon }
+                (( player?.name ?? BrawlerCatalog.displayName(for: rawKey)) as NSString).draw(
                     in: nameRect,
                     withAttributes: [
                         .font: UIFont.systemFont(ofSize: 13, weight: .bold),
                         .foregroundColor: cWhite,
-                        .paragraphStyle: centerStyle
-                    ]
+                        .paragraphStyle: centerStyle,
+                        .lineBreakMode: NSLineBreakMode.byTruncatingTail
+                    ] as [NSAttributedString.Key: Any]
                 )
+                if let rank = RankedRank(elo: player?.eloBefore) {
+                    drawRankLine(rank, centeredIn: CGRect(x: nameRect.minX, y: nameRect.maxY + 1, width: nameRect.width, height: 16), eng: eng)
+                }
             } else if i == picks.count, let hoverKey = hoveringKey {
                 // LIVE BLINKING / BREATHING ANIMATION while player is hovering/picking a brawler (not locked yet!)
                 let hoverColor = hoverGrade.map { uiColor(hex: $0.colorHex) } ?? UIColor(red: 1.0, green: 0.788, blue: 0.302, alpha: 1.0)
@@ -1356,9 +1343,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
         let cWhite = UIColor(red: 0.98, green: 0.98, blue: 0.98, alpha: 1.0)
         let cMuted = UIColor(red: 0.56, green: 0.56, blue: 0.62, alpha: 1.0)
         let cBlue = UIColor(red: 0.357, green: 0.616, blue: 1.0, alpha: 1.0)
-        let cBlueMuted = uiColor(hex: 0x3E5F8F)
         let cRed = UIColor(red: 1.0, green: 0.420, blue: 0.506, alpha: 1.0)
-        let cRedMuted = uiColor(hex: 0x8F3E4B)
         let cGreen = UIColor(red: 0.243, green: 0.812, blue: 0.557, alpha: 1.0)
 
         let centerStyle = NSMutableParagraphStyle()
@@ -1422,62 +1407,21 @@ final class FloatingPiPController: NSObject, ObservableObject {
             withAttributes: [.font: UIFont.systemFont(ofSize: 13.5, weight: .bold), .foregroundColor: cWhite.withAlphaComponent(0.92), .paragraphStyle: centerStyle]
         )
 
-        // 4 Tall Official Rounded Vertical Bo3 Bars (`2:0`, `2:1`, `1:2`, `0:2`) + BOLD ELO stakes below
-        let stakes = payload.eloStakes ?? activeEloStakes
-        let vals = bo3.values
-        let topIdx = bo3.mostLikelyIndex
-        let mx = max(0.32, vals.max() ?? 0.5)
-        let chartBaseY = card.maxY - 102
-        let maxBarH: CGFloat = 86
-        let barGap: CGFloat = 10
-        let barW = floor((innerW - barGap * 3) / 4.0)
-
-        for i in 0..<4 {
-            let x = card.minX + padX + CGFloat(i) * (barW + barGap)
-            let pct = Int((vals[i] * 100.0).rounded())
-            let isTop = (i == topIdx)
-            let barH = max(24.0, CGFloat(vals[i] / mx) * maxBarH)
-            let by = chartBaseY - barH
-            let barCol: UIColor
-            if i < 2 {
-                barCol = (i == 0 || isTop) ? cBlue : cBlueMuted
-            } else {
-                barCol = (i == 3 || isTop) ? cRed : cRedMuted
-            }
-
-            ("\(pct)%" as NSString).draw(
-                in: CGRect(x: x - 2, y: by - 20, width: barW + 4, height: 18),
-                withAttributes: [
-                    .font: UIFont.monospacedDigitSystemFont(ofSize: isTop ? 14 : 12.5, weight: isTop ? .black : .bold),
-                    .foregroundColor: isTop ? cWhite : cMuted,
-                    .paragraphStyle: centerStyle
-                ]
-            )
-
-            barCol.setFill()
-            UIBezierPath(roundedRect: CGRect(x: x, y: by, width: barW, height: barH), cornerRadius: 9).fill()
-
-            (Bo3SetDistribution.labels[i] as NSString).draw(
-                in: CGRect(x: x - 2, y: chartBaseY + 6, width: barW + 4, height: 17),
-                withAttributes: [
-                    .font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: isTop ? .black : .semibold),
-                    .foregroundColor: isTop ? cWhite : cMuted,
-                    .paragraphStyle: centerStyle
-                ]
-            )
-
-            if let stakes, stakes.count == 4 {
+        // Elo stakes per set result as ONE plain text line (no bar chart, keeps the end screen calm)
+        if let stakes = payload.eloStakes ?? activeEloStakes, stakes.count == 4 {
+            let parts = (0..<4).map { i -> String in
                 let st = stakes[i]
                 let stTxt = st > 0 ? "+\(st)" : (st < 0 ? "−\(abs(st))" : "±0")
-                (stTxt as NSString).draw(
-                    in: CGRect(x: x - 2, y: chartBaseY + 25, width: barW + 4, height: 18),
-                    withAttributes: [
-                        .font: UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .black),
-                        .foregroundColor: st >= 0 ? cGreen : cRed,
-                        .paragraphStyle: centerStyle
-                    ]
-                )
+                return "\(Bo3SetDistribution.labels[i]) \(stTxt)"
             }
+            ("Elo  " + parts.joined(separator: "  ·  ") as NSString).draw(
+                in: CGRect(x: card.minX + padX, y: card.maxY - 82, width: innerW, height: 20),
+                withAttributes: [
+                    .font: UIFont.monospacedDigitSystemFont(ofSize: 14, weight: .black),
+                    .foregroundColor: cWhite.withAlphaComponent(0.88),
+                    .paragraphStyle: centerStyle
+                ]
+            )
         }
 
         // Bottom strip: Expected Elo + Team Accuracies (`Blau 92% · Rot 81%`)
@@ -1509,77 +1453,6 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 .paragraphStyle: centerStyle
             ]
         )
-    }
-
-    /// Official 1:1 CoreGraphics replica of Slesdrafts 4-bar Bo3 Set Distribution (`2:0`, `2:1`, `1:2`, `0:2`)
-    /// with optional live Ranked ELO stakes (`+95 / +87 / -104 / -114`) underneath each bar!
-    private func drawMiniBo3Berg(blueChance: Double, in rect: CGRect, eloStakes: [Int]? = nil) {
-        let bo3 = Bo3SetDistribution.compute(blueGameWinChance: blueChance)
-        let vals = bo3.values
-        let topIdx = bo3.mostLikelyIndex
-        let mx = max(0.32, vals.max() ?? 0.5)
-        let cBlue = UIColor(red: 0.357, green: 0.616, blue: 1.0, alpha: 1.0)
-        let cBlueMuted = uiColor(hex: 0x3E5F8F)
-        let cRed = UIColor(red: 1.0, green: 0.420, blue: 0.506, alpha: 1.0)
-        let cRedMuted = uiColor(hex: 0x8F3E4B)
-        let cGreen = UIColor(red: 0.243, green: 0.812, blue: 0.557, alpha: 1.0)
-        let cWhite = UIColor(red: 0.98, green: 0.98, blue: 0.98, alpha: 1.0)
-        let cMuted = UIColor(red: 0.50, green: 0.50, blue: 0.55, alpha: 1.0)
-
-        let centerStyle = NSMutableParagraphStyle()
-        centerStyle.alignment = .center
-
-        let hasStakes = (eloStakes?.count == 4)
-        let baseY = rect.maxY - (hasStakes ? 22 : 13)
-        let maxBarH: CGFloat = hasStakes ? 24 : 30
-        let gap: CGFloat = 5
-        let barW = floor((rect.width - gap * 3) / 4.0)
-
-        for i in 0..<4 {
-            let x = rect.minX + CGFloat(i) * (barW + gap)
-            let pct = Int((vals[i] * 100.0).rounded())
-            let isTop = (i == topIdx)
-            let barH = max(6.0, CGFloat(vals[i] / mx) * maxBarH)
-            let barY = baseY - barH
-            let barCol: UIColor = (i < 2)
-                ? ((i == 0 || isTop) ? cBlue : cBlueMuted)
-                : ((i == 3 || isTop) ? cRed : cRedMuted)
-
-            barCol.setFill()
-            UIBezierPath(roundedRect: CGRect(x: x, y: barY, width: barW, height: barH), cornerRadius: 4).fill()
-
-            ("\(pct)%" as NSString).draw(
-                in: CGRect(x: x - 2, y: barY - 11, width: barW + 4, height: 10),
-                withAttributes: [
-                    .font: UIFont.monospacedDigitSystemFont(ofSize: 8.5, weight: isTop ? .black : .bold),
-                    .foregroundColor: isTop ? cWhite : cMuted,
-                    .paragraphStyle: centerStyle
-                ]
-            )
-
-            let lbl = Bo3SetDistribution.labels[i]
-            (lbl as NSString).draw(
-                in: CGRect(x: x - 2, y: baseY + 1, width: barW + 4, height: 11),
-                withAttributes: [
-                    .font: UIFont.monospacedDigitSystemFont(ofSize: 9.0, weight: isTop ? .black : .bold),
-                    .foregroundColor: isTop ? cWhite : cMuted,
-                    .paragraphStyle: centerStyle
-                ]
-            )
-
-            if let stakes = eloStakes, stakes.count == 4 {
-                let st = stakes[i]
-                let stTxt = st > 0 ? "+\(st)" : (st < 0 ? "-\(abs(st))" : "±0")
-                (stTxt as NSString).draw(
-                    in: CGRect(x: x - 3, y: baseY + 11.5, width: barW + 6, height: 10),
-                    withAttributes: [
-                        .font: UIFont.monospacedDigitSystemFont(ofSize: 8.0, weight: .bold),
-                        .foregroundColor: i < 2 ? cGreen : cRed,
-                        .paragraphStyle: centerStyle
-                    ]
-                )
-            }
-        }
     }
 
     private func drawMapThumbnail(mapKey: String?, modeColor: UIColor, in rect: CGRect) {
@@ -1817,10 +1690,11 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 )
             }
 
-            if let pct = payload.topPickWinPercent {
-                let pc = pct >= 50 ? cGreenDark : cRedDark
-                ("\(pct)%" as NSString).draw(in: CGRect(x: heroCard.maxX - 166, y: heroCard.minY + 22, width: 150, height: 56), withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 48, weight: .black), .foregroundColor: pc, .paragraphStyle: rightAlign])
-                let sub = payload.topInstantDeltaText.map { "\($0) · \(payload.edgeText)" } ?? payload.edgeText
+            if !payload.topPickIsBan, payload.topPickWinPercent != nil {
+                let gain = payload.topInstantDeltaText ?? SlengineAnalytics.formatPoints(0, english: eng)
+                let pc = gain.hasPrefix("−") ? cRedDark : cGreenDark
+                (gain as NSString).draw(in: CGRect(x: heroCard.maxX - 166, y: heroCard.minY + 22, width: 150, height: 56), withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 48, weight: .black), .foregroundColor: pc, .paragraphStyle: rightAlign])
+                let sub = payload.edgeText
                 (sub as NSString).draw(in: CGRect(x: heroCard.maxX - 176, y: heroCard.minY + 84, width: 160, height: 18), withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .bold), .foregroundColor: pc, .paragraphStyle: rightAlign])
             } else if payload.topPickIsBan {
                 ("BAN" as NSString).draw(in: CGRect(x: heroCard.maxX - 150, y: heroCard.minY + 40, width: 134, height: 46), withAttributes: [.font: UIFont.systemFont(ofSize: 36, weight: .black), .foregroundColor: cRedDark, .paragraphStyle: rightAlign])
@@ -1850,8 +1724,9 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 let item = payload.alternatives[i]
                 let box = CGRect(x: pad + CGFloat(i) * (cw + gap), y: botRect.minY, width: cw, height: botRect.height)
                 drawRoundedCard(box, radius: 13, fill: cSurface, stroke: cHairline)
-                let col = item.winPercent >= 52 ? cGreen : (item.winPercent < 47 ? cRed : cWhite)
-                let val = payload.topPickIsBan ? "+\(item.winPercent)" : "\(item.winPercent)%"
+                let gain = gainText(for: item, payload: payload)
+                let col = gain.hasPrefix("+") ? cGreen : (gain.hasPrefix("−") ? cRed : cWhite)
+                let val = payload.topPickIsBan ? "+\(item.winPercent)" : gain
                 if !payload.topPickIsBan, let pKey = item.partnerKey, let pName = item.partnerName {
                     drawBrawlerPortrait(key: item.key, in: CGRect(x: box.minX + 8, y: box.minY + 10, width: 34, height: 34), cornerRadius: 8, borderColor: cHairline, fallbackBg: cElevated, fallbackText: cLightMuted)
                     ("+" as NSString).draw(in: CGRect(x: box.minX + 42, y: box.minY + 19, width: 10, height: 14), withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .black), .foregroundColor: cLightMuted, .paragraphStyle: centerStyle])
@@ -1869,6 +1744,29 @@ final class FloatingPiPController: NSObject, ObservableObject {
             let footer = (payload.eloSummaryText ?? activeEloSummaryText).map { "ELO · \($0)" } ?? "slesdrafts.com · Slengine Kompakt"
             (footer as NSString).draw(in: CGRect(x: botRect.minX + 18, y: botRect.midY - 11, width: botRect.width - 36, height: 22), withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .bold), .foregroundColor: cGreen, .paragraphStyle: centerStyle])
         }
+    }
+
+    /// Win-chance points a suggestion adds vs. the current state ("+2,1"), never a raw "54%".
+    private func gainText(for item: LiveAlternativeItem, payload: LiveBridgePayload) -> String {
+        if let d = item.deltaText { return d }
+        let before = payload.activeTeam == "rot" ? (1.0 - payload.blueWinChance) : payload.blueWinChance
+        return SlengineAnalytics.formatPoints(Double(item.winPercent) / 100.0 - before, english: payload.english ?? false)
+    }
+
+    /// Small rank line under a pick: official rank icon + "Masters II".
+    private func drawRankLine(_ rank: RankedRank, centeredIn rect: CGRect, eng: Bool) {
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 11, weight: .heavy),
+            .foregroundColor: UIColor(white: 1.0, alpha: 0.72)
+        ]
+        let text = rank.name(english: eng) as NSString
+        let icon = OfficialAssetLoader.shared.image(named: rank.assetName)
+        let iconSize: CGFloat = icon == nil ? 0 : 15
+        let gap: CGFloat = icon == nil ? 0 : 4
+        let textW = min(rect.width - iconSize - gap, text.size(withAttributes: attrs).width)
+        let startX = rect.midX - (iconSize + gap + textW) / 2
+        icon?.draw(in: CGRect(x: startX, y: rect.midY - iconSize / 2, width: iconSize, height: iconSize))
+        text.draw(in: CGRect(x: startX + iconSize + gap, y: rect.minY + 1, width: textW + 1, height: 14), withAttributes: attrs)
     }
 
     private enum OverlayGlyph { case dot, check, warning }

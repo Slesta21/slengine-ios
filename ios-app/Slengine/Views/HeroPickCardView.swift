@@ -248,18 +248,12 @@ struct HeroPickCardView: View {
                     Spacer(minLength: 4)
 
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text("\(top.winPercentInt)%")
+                        Text(SlengineAnalytics.formatPoints(showDelta ? deltaVal : 0, english: english))
                             .font(.system(size: 36, weight: .black))
                             .monospacedDigit()
-                            .foregroundStyle(top.winChance >= 0.5 ? klarGreen : klarRed)
+                            .foregroundStyle(deltaVal >= -0.005 ? klarGreen : klarRed)
 
                         HStack(spacing: 4) {
-                            if showDelta {
-                                Text(SlengineAnalytics.formatPoints(deltaVal, english: english))
-                                    .font(.system(size: 11, weight: .bold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(deltaVal >= 0 ? klarGreen : klarRed)
-                            }
                             Text(edge.text)
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(klarSubtle)
@@ -508,7 +502,7 @@ struct HeroPickCardView: View {
                                         .font(.system(size: 11.5, weight: .bold))
                                         .foregroundStyle(SlesdraftsTheme.textPrimary)
                                         .lineLimit(1)
-                                    Text("\(rec.winPercentInt)%")
+                                    Text(SlengineAnalytics.formatPoints(rec.winChance - evaluation.blueWinChance, english: english))
                                         .font(.system(size: 10, weight: .bold))
                                         .monospacedDigit()
                                         .foregroundStyle(SlesdraftsTheme.green)

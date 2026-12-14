@@ -6,6 +6,8 @@ struct AlternativesListView: View {
     let alternatives: [PickRecommendation]
     var isDoublePick: Bool = false
     var english: Bool = false
+    /// Win chance of the acting team before this pick; suggestions show "+X" points relative to it.
+    var teamChanceBefore: Double? = nil
     var comfortKeys: Set<String> = []
     var brawlerPowers: [String: Int] = [:]
     var hyperchargeKeys: Set<String> = []
@@ -34,7 +36,9 @@ struct AlternativesListView: View {
                 LazyVGrid(columns: columns, spacing: 8) {
                     ForEach(Array(alternatives.enumerated()), id: \.element.id) { index, rec in
                         let pct = rec.winPercentInt
-                        let accent: Color = pct >= 52 ? SlesdraftsTheme.green : (pct < 47 ? SlesdraftsTheme.red : SlesdraftsTheme.textPrimary)
+                        let gain = teamChanceBefore.map { rec.winChance - $0 }
+                        let accent: Color = gain.map { $0 >= 0.005 ? SlesdraftsTheme.green : ($0 <= -0.005 ? SlesdraftsTheme.red : SlesdraftsTheme.textPrimary) }
+                            ?? (pct >= 52 ? SlesdraftsTheme.green : (pct < 47 ? SlesdraftsTheme.red : SlesdraftsTheme.textPrimary))
                         let barRatio = min(1.0, max(0.08, (Double(pct) - 35.0) / 30.0))
                         let partnerKey = isDoublePick ? rec.partnerKey : nil
 
@@ -69,7 +73,7 @@ struct AlternativesListView: View {
 
                                     Spacer(minLength: 2)
 
-                                    Text("\(pct)%")
+                                    Text(gain.map { SlengineAnalytics.formatPoints($0, english: english) } ?? "\(pct)%")
                                         .font(.system(size: 18, weight: .black))
                                         .monospacedDigit()
                                         .foregroundStyle(accent)

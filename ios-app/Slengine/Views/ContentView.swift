@@ -441,6 +441,7 @@ private struct EngineResultsPanel: View {
                     alternatives: eval.alternatives,
                     isDoublePick: eval.isDoublePick,
                     english: english,
+                    teamChanceBefore: eval.activeTeam == .red ? (1.0 - eval.blueWinChance) : eval.blueWinChance,
                     comfortKeys: mains,
                     brawlerPowers: powers,
                     hyperchargeKeys: hcs,

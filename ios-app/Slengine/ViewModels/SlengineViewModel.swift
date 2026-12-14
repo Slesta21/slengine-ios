@@ -228,6 +228,7 @@ final class SlengineViewModel: ObservableObject {
         let est = accountService.eloEstimate
         let bo3 = Bo3SetDistribution.compute(blueGameWinChance: evaluation?.blueWinChance ?? 0.5)
         let expected: Int? = est?.expectedElo(for: bo3)
+        pipController.activeLobbyPlayers = accountService.lobbyPlayers
         pipController.refreshEloOverlay(est?.compactSummary, stakes: est?.values, expectedElo: expected)
         pipController.activeEnglish = settings.english
     }
@@ -311,23 +312,17 @@ final class SlengineViewModel: ObservableObject {
             pipController.activeExpectedElo = est.expectedElo(for: bo3)
         }
         pipController.activeEnglish = settings.english
-        pipController.update(payload: payload)
+        let accepted = pipController.update(payload: payload)
 
         // Always show live vision diagnostics even while map is still locking
         if let diag = payload.diagnosticText, !diag.isEmpty {
             liveDiagnosticText = diag
         }
 
-        // Sync main app board when live broadcast detects a real draft
-        guard payload.isDraftScreen else { return }
-        // Keep a finished 6-pick draft visible in the main app until a brand-new map or Ban Phase arrives!
-        let incomingPickCount = payload.bluePicks.count + payload.redPicks.count
-        if phase == .finished {
-            if !payload.mapRecognized { return }
-            if payload.mapKey == selectedMap.key && payload.phase != "ban" && incomingPickCount < 6 {
-                return
-            }
-        }
+        // Sync main app board when live broadcast detects a real draft.
+        // The overlay decides (LiveDraftHold) whether this payload may replace the shown draft,
+        // so the app board keeps the last real draft after the match exactly like the overlay.
+        guard accepted, payload.isDraftScreen else { return }
         guard let mapKey = payload.mapKey, !mapKey.isEmpty else {
             // Even while map OCR is still locking, reflect already-detected picks, bans & hovers immediately!
             if !payload.bluePicks.isEmpty || !payload.redPicks.isEmpty || !payload.bans.isEmpty {
@@ -363,7 +358,6 @@ final class SlengineViewModel: ObservableObject {
                 lastLiveSyncedEvalSignature = ""
                 accountService.stopPolling()
                 accountService.markDraftStarted()
-                pipController.clearStickyEndscreen()
                 syncConfigToBroadcast()
                 triggerNewDraftAnimation(mapName: map.name)
             }

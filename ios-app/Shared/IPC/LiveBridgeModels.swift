@@ -9,6 +9,8 @@ struct LiveAlternativeItem: Codable, Hashable {
     let counterGain: Int
     var partnerKey: String? = nil
     var partnerName: String? = nil
+    /// Win-chance points gained vs. the current state (e.g. "+2,1"), shown instead of `winPercent`.
+    var deltaText: String? = nil
 }
 
 struct LiveLineStep: Codable, Hashable {
@@ -402,6 +404,7 @@ struct LiveBridgePayload: Codable, Equatable {
 
         let top = validPicks.first
         let line = (top?.expectedLine ?? []).prefix(4).map { LiveLineStep(side: $0.side, key: $0.key) }
+        let teamChanceBefore = (evaluation.activeTeam == .red) ? (1.0 - evaluation.blueWinChance) : evaluation.blueWinChance
         let alts = Array(validPicks.dropFirst().prefix(4)).map { rec -> LiveAlternativeItem in
             let altPartnerKey = evaluation.isDoublePick ? rec.partnerKey : nil
             let altPartnerName = altPartnerKey.map { BrawlerCatalog.displayName(for: $0) }
@@ -412,7 +415,8 @@ struct LiveBridgePayload: Codable, Equatable {
                 reason: rec.reasons.first?.text ?? "",
                 counterGain: rec.counterRankGain,
                 partnerKey: altPartnerKey,
-                partnerName: altPartnerName
+                partnerName: altPartnerName,
+                deltaText: SlengineAnalytics.formatPoints(rec.winChance - teamChanceBefore, english: english)
             )
         }
 
@@ -1004,5 +1008,32 @@ final class RelayVideoSender {
         lock.lock()
         _isBusy = val
         lock.unlock()
+    }
+}
+
+// MARK: - Finished-Draft Hold (keep the last real draft until a genuinely new draft appears)
+
+/// Decides whether an incoming live payload may replace the draft that is currently shown.
+/// After a match the board must never fall back to an empty draft: it is only replaced once the
+/// screen shows a draft with brawlers the held draft does not contain (a new draft, or progress).
+enum LiveDraftHold {
+    private static func contentKeys(_ p: LiveBridgePayload) -> Set<String> {
+        Set((p.bluePicks + p.redPicks + p.bans + p.blueBans + p.redBans).map { BrawlerCatalog.canonicalKey($0) })
+    }
+
+    /// `true` = ignore `incoming` and keep showing `held`.
+    static func shouldKeepHeld(_ held: LiveBridgePayload, over incoming: LiveBridgePayload) -> Bool {
+        let heldPicks = held.bluePicks.count + held.redPicks.count
+        guard heldPicks > 0 else { return false }
+        // Lobby, loading screen, match, results: keep the draft.
+        guard incoming.isDraftScreen else { return true }
+        let incomingKeys = contentKeys(incoming)
+        // Empty board (new draft not readable yet, or misread end screen): keep the draft.
+        if incomingKeys.isEmpty { return true }
+        // Any brawler the held draft doesn't contain = draft progress or a brand-new draft.
+        if !incomingKeys.isSubset(of: contentKeys(held)) { return false }
+        // Same draft, but fewer picks recognised (fading screen, flicker): keep the fuller draft.
+        let incomingPicks = incoming.bluePicks.count + incoming.redPicks.count
+        return incomingPicks < heldPicks
     }
 }
