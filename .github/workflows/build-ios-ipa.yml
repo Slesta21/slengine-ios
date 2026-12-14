@@ -83,6 +83,7 @@ jobs:
           retention-days: 30
 
       - name: Publish Slengine.ipa to GitHub Release (ios-latest)
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
