@@ -33,6 +33,19 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      - name: Run JVM unit tests
+        working-directory: android-app
+        run: gradle :app:testReleaseUnitTest --no-daemon --stacktrace
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Slengine-Android-Tests
+          path: android-app/app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Build release APK
         working-directory: android-app
         run: gradle :app:assembleRelease --no-daemon --stacktrace
@@ -65,6 +78,6 @@ jobs:
               --repo "${{ github.repository }}" \
               --target "${{ github.sha }}" \
               --title "Slengine Android (Latest)" \
-              --notes "APK zum direkten Installieren (Android 8+). Mit schwebendem Slengine-Fenster über Brawl Stars." \
+              --notes "APK zum direkten Installieren (Android 8+). Native Slengine-App mit Live-Bildschirmaufnahme und schwebendem Fenster über Brawl Stars." \
               --prerelease
           fi

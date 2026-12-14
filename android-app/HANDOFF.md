@@ -102,7 +102,17 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
 
 ## 6. Aktueller Stand
 
-- `android-app/` enthält nur eine **WebView-Hülle** (slesdrafts.com + schwebendes Fenster).
-  Sie wird in Phase 1 durch die native App ersetzt.
-- Build & Release funktionieren: `android-latest` → `Slengine.apk`.
-- Keine Erkennung, keine nativen Ansichten, keine Tests.
+- **Phase 1 erledigt (Dezember 2026):** WebView-Hülle entfernt. Native `MainActivity` („Live starten“,
+  Overlay-Recht, MediaProjection-Dialog), `capture/ScreenCaptureService` (Vordergrund-Dienst
+  `mediaProjection`, `ImageReader` RGBA auf Thread `slengine-vision`, `FramePacer` ≈ 3,5 FPS,
+  ein wiederverwendeter `vision/RgbaFrame`, Aufnahme max. 2000 px lange Seite, Drehung → `resize`),
+  `overlay/OverlayController` + `OverlayRenderer` (Canvas, Klar-Stil, ziehen / tippen = Voll↔Kompakt /
+  X = Live beenden), Status über `live/LiveStatusBus` (ein Prozess, kein IPC).
+- Das Overlay läuft **im** `ScreenCaptureService` (kein eigener `OverlayService` mehr; spart einen
+  zweiten Vordergrund-Dienst). Phase 5 ersetzt nur den Inhalt von `OverlayRenderer`.
+- Einstieg für Phase 2: `ScreenCaptureService.analyzeFrame()` – dort `DraftFrameAnalyzer` und
+  `DraftStateTracker` mit `frame` aufrufen.
+- JVM-Tests: `FramePacerTest`, `CaptureSizeTest`, `RgbaFrameTest`, `LiveStatusTest`; Workflow-Schritt
+  `gradle :app:testReleaseUnitTest` vor dem APK-Bau, Bericht als Artifact `Slengine-Android-Tests`.
+- **Nächste offene Phase: 2 (Erkennung).** Dafür werden Draft-Screenshots vom Nutzer gebraucht
+  (Abschnitt 5).
