@@ -89,6 +89,10 @@ jobs:
         run: |
           if gh release view ios-latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload ios-latest ios-app/build/Slengine.ipa --repo "${{ github.repository }}" --clobber
+            # Move the ios-latest tag to the commit this IPA was built from
+            gh api -X PATCH "repos/${{ github.repository }}/git/refs/tags/ios-latest" \
+              -f sha="${{ github.sha }}" -F force=true >/dev/null \
+              || echo "::warning::Could not move ios-latest tag to ${{ github.sha }}"
           else
             gh release create ios-latest ios-app/build/Slengine.ipa \
               --repo "${{ github.repository }}" \
