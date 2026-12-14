@@ -6,7 +6,7 @@ import SwiftUI
 import UIKit
 
 /// Renders a 1:1 Slesdrafts Slengine ("Klar") HUD — complete with:
-/// - Real Brawl Stars Map Thumbnail card (`.lvkopf.lvk2`) + Mode + explicit `✓ Map erkannt` badge
+/// - Real Brawl Stars Map Thumbnail card (`.lvkopf.lvk2`) + Mode + explicit check-icon `Map erkannt` badge
 /// - Integrated Blue-vs-Red Win Chance bar (`.lvsb`)
 /// - Compact Live Draft Board (`.lvpbrett`) with real Brawler portraits & Ban icons
 /// - Signature pure-white `#1 PICK` hero card (`.lvb1`) with portrait, reasons & `DANACH` icons
@@ -471,7 +471,6 @@ final class FloatingPiPController: NSObject, ObservableObject {
 
         let mode = payload.modeKey.flatMap { GameMode(rawValue: $0) }
         let modeColor = mode.map { uiColor(hex: $0.accentHex) } ?? cSubtle
-        drawAmbientMapBackdrop(mapKey: payload.mapKey, in: headerCard, cornerRadius: 15)
 
         // Crisp Map Thumbnail on far left (`44 × 52`)
         let thumbRect = CGRect(x: headerCard.minX + 8, y: headerCard.minY + 6, width: 44, height: 52)
@@ -658,37 +657,38 @@ final class FloatingPiPController: NSObject, ObservableObject {
             let eyebrowText: String
             let eyebrowColor: UIColor
             if payload.topPickIsBan {
-                eyebrowText = eng ? "● #1 BEST BAN" : "● #1 BESTER BAN"
+                eyebrowText = eng ? "#1 BEST BAN" : "#1 BESTER BAN"
                 eyebrowColor = cYellow
             } else if isEnemyTurn {
                 eyebrowText = hasPartner
-                    ? (eng ? "● ENEMY DOUBLE PICK" : "● GEGNER DOPPEL-PICK")
-                    : (eng ? "● ENEMY TURN" : "● GEGNER AM ZUG")
+                    ? (eng ? "ENEMY DOUBLE PICK" : "GEGNER DOPPEL-PICK")
+                    : (eng ? "ENEMY TURN" : "GEGNER AM ZUG")
                 eyebrowColor = cRed
             } else {
                 var filterTags: [String] = []
                 let isMyPersonalTurn = (payload.isMyTurnNow == true) || (payload.myBlueSlot == nil)
                 if isMyPersonalTurn {
                     if payload.onlyP11Active { filterTags.append("P11") }
-                    if payload.onlyFavoritesActive == true { filterTags.append("★FAV") }
+                    if payload.onlyFavoritesActive == true { filterTags.append("FAV") }
                 }
                 let filterSuffix = filterTags.isEmpty ? "" : " · \(filterTags.joined(separator: "+"))"
 
                 if payload.myBlueSlot != nil && payload.isMyTurnNow == false {
                     eyebrowText = hasPartner
-                        ? (eng ? "● MATE DOUBLE PICK" : "● MATE DOPPEL-PICK")
-                        : (eng ? "● MATE TURN · #1 PICK" : "● MATE AM ZUG · #1 PICK")
+                        ? (eng ? "MATE DOUBLE PICK" : "MATE DOPPEL-PICK")
+                        : (eng ? "MATE TURN · #1 PICK" : "MATE AM ZUG · #1 PICK")
                     eyebrowColor = cBlue
                 } else {
                     eyebrowText = hasPartner
-                        ? (eng ? "● YOUR DOUBLE PICK\(filterSuffix)" : "● DEIN DOPPEL-PICK\(filterSuffix)")
-                        : (eng ? "● YOUR TURN · #1 PICK\(filterSuffix)" : "● DU BIST DRAN · #1 PICK\(filterSuffix)")
+                        ? (eng ? "YOUR DOUBLE PICK\(filterSuffix)" : "DEIN DOPPEL-PICK\(filterSuffix)")
+                        : (eng ? "YOUR TURN · #1 PICK\(filterSuffix)" : "DU BIST DRAN · #1 PICK\(filterSuffix)")
                     eyebrowColor = cGreen
                 }
             }
 
+            drawGlyph(.dot, in: CGRect(x: rightX + 3, y: eyebrowY + 4.5, width: 7, height: 7), color: eyebrowColor)
             (eyebrowText as NSString).draw(
-                in: CGRect(x: rightX + 2, y: eyebrowY, width: rightW - 4, height: 17),
+                in: CGRect(x: rightX + 15, y: eyebrowY, width: rightW - 17, height: 17),
                 withAttributes: [
                     .font: UIFont.systemFont(ofSize: 12.5, weight: .black),
                     .foregroundColor: eyebrowColor
@@ -784,11 +784,13 @@ final class FloatingPiPController: NSObject, ObservableObject {
             let liveStakes = payload.eloStakes ?? activeEloStakes
             if let dangerName = payload.dangerCounterName {
                 drawRoundedCard(footerStrip, radius: 8, fill: UIColor(red: 1.0, green: 0.78, blue: 0.25, alpha: 0.22), stroke: UIColor(red: 0.85, green: 0.58, blue: 0.0, alpha: 0.55))
+                let warnInk = UIColor(red: 0.55, green: 0.34, blue: 0.0, alpha: 1.0)
                 let warnTxt = eng
-                    ? "⚠ Counter risk: \(dangerName) \(payload.dangerCostText ?? "")"
-                    : "⚠ Konter: \(dangerName) \(payload.dangerCostText ?? "")"
+                    ? "Counter risk: \(dangerName) \(payload.dangerCostText ?? "")"
+                    : "Konter: \(dangerName) \(payload.dangerCostText ?? "")"
+                drawGlyph(.warning, in: CGRect(x: footerStrip.minX + 10, y: footerStrip.midY - 7, width: 14, height: 14), color: warnInk)
                 (warnTxt as NSString).draw(
-                    in: CGRect(x: footerStrip.minX + 10, y: footerStrip.minY + 5.5, width: footerStrip.width - 20, height: 17),
+                    in: CGRect(x: footerStrip.minX + 30, y: footerStrip.minY + 5.5, width: footerStrip.width - 40, height: 17),
                     withAttributes: [.font: UIFont.systemFont(ofSize: 12.5, weight: .heavy), .foregroundColor: UIColor(red: 0.55, green: 0.34, blue: 0.0, alpha: 1.0)]
                 )
             } else if let stakes = liveStakes, stakes.count == 4 {
@@ -813,8 +815,9 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 )
             }
         } else if payload.phase == "finished" {
-            ((eng ? "● DRAFT REPORT · SET & ELO" : "● DRAFT-ZEUGNIS · SATZ & ELO") as NSString).draw(
-                in: CGRect(x: rightX + 2, y: eyebrowY, width: rightW - 4, height: 17),
+            drawGlyph(.dot, in: CGRect(x: rightX + 3, y: eyebrowY + 4.5, width: 7, height: 7), color: cGreen)
+            ((eng ? "DRAFT REPORT · SET & ELO" : "DRAFT-ZEUGNIS · SATZ & ELO") as NSString).draw(
+                in: CGRect(x: rightX + 15, y: eyebrowY, width: rightW - 17, height: 17),
                 withAttributes: [.font: UIFont.systemFont(ofSize: 12.5, weight: .black), .foregroundColor: cGreen]
             )
             let fullEndCard = CGRect(x: rightX, y: heroTop, width: rightW, height: (bodyTop + bodyH) - heroTop)
@@ -827,21 +830,27 @@ final class FloatingPiPController: NSObject, ObservableObject {
             )
             return
         } else {
-            ((eng ? "● SLENGINE PICKS" : "● SLENGINE VORSCHLÄGE") as NSString).draw(
-                in: CGRect(x: rightX + 2, y: eyebrowY, width: rightW - 4, height: 17),
+            drawGlyph(.dot, in: CGRect(x: rightX + 3, y: eyebrowY + 4.5, width: 7, height: 7), color: cSubtle)
+            ((eng ? "SLENGINE PICKS" : "SLENGINE VORSCHLÄGE") as NSString).draw(
+                in: CGRect(x: rightX + 15, y: eyebrowY, width: rightW - 17, height: 17),
                 withAttributes: [.font: UIFont.systemFont(ofSize: 12.5, weight: .black), .foregroundColor: cSubtle]
             )
             drawRoundedCard(heroCard, radius: 16, fill: cSurface, stroke: cHairlineStrong)
             let title: String
+            let titleHasCheck = payload.isEvaluating && payload.mapName != nil
             if payload.isEvaluating, let mn = payload.mapName {
-                title = eng ? "✓ \(mn) · Calculating …" : "✓ \(mn) · Rechne …"
+                title = eng ? "\(mn) · Calculating …" : "\(mn) · Rechne …"
             } else if payload.isDraftScreen {
                 title = eng ? "Draft detected · Reading map …" : "Draft erkannt · Lese Map …"
             } else {
                 title = eng ? "Waiting for Brawl Stars …" : "Warte auf Brawl Stars …"
             }
+            let titleInset: CGFloat = titleHasCheck ? 28 : 0
+            if titleHasCheck {
+                drawGlyph(.check, in: CGRect(x: heroCard.minX + 16, y: heroCard.minY + 39, width: 20, height: 20), color: cGreen)
+            }
             (title as NSString).draw(
-                in: CGRect(x: heroCard.minX + 16, y: heroCard.minY + 34, width: heroCard.width - 32, height: 30),
+                in: CGRect(x: heroCard.minX + 16 + titleInset, y: heroCard.minY + 34, width: heroCard.width - 32 - titleInset, height: 30),
                 withAttributes: [.font: UIFont.systemFont(ofSize: 21, weight: .black), .foregroundColor: payload.isEvaluating ? cGreen : cWhite]
             )
             (payload.statusText as NSString).draw(
@@ -1573,46 +1582,6 @@ final class FloatingPiPController: NSObject, ObservableObject {
         }
     }
 
-    /// Draws a subtle ambient map-image backdrop inside the left edge of the Map Header Card
-    /// so the overlay feels rich and alive while staying ultra-clean and readable (exact `.mbg` vibe).
-    private func drawAmbientMapBackdrop(mapKey: String?, in cardRect: CGRect, cornerRadius: CGFloat) {
-        guard let key = mapKey,
-              let img = BrawlerPortraitCache.shared.cachedMapImage(for: key),
-              let ctx = UIGraphicsGetCurrentContext() else {
-            return
-        }
-        let clipPath = UIBezierPath(roundedRect: cardRect, cornerRadius: cornerRadius)
-        let artRect = CGRect(x: cardRect.minX, y: cardRect.minY, width: min(210, cardRect.width * 0.34), height: cardRect.height)
-        ctx.saveGState()
-        clipPath.addClip()
-        ctx.clip(to: artRect)
-        ctx.setAlpha(0.11)
-        let imgSize = img.size
-        if imgSize.width > 0 && imgSize.height > 0 {
-            let scale = max(artRect.width / imgSize.width, artRect.height / imgSize.height)
-            let dw = imgSize.width * scale
-            let dh = imgSize.height * scale
-            img.draw(in: CGRect(x: artRect.midX - dw / 2, y: artRect.midY - dh / 2, width: dw, height: dh))
-        } else {
-            img.draw(in: artRect)
-        }
-        ctx.setAlpha(1.0)
-        // Smooth fade into `#0c0c0c` surface on the right edge
-        let colors = [
-            UIColor(red: 0.047, green: 0.047, blue: 0.047, alpha: 0.10).cgColor,
-            UIColor(red: 0.047, green: 0.047, blue: 0.047, alpha: 1.0).cgColor
-        ] as CFArray
-        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 1.0]) {
-            ctx.drawLinearGradient(
-                grad,
-                start: CGPoint(x: artRect.minX + 30, y: artRect.midY),
-                end: CGPoint(x: artRect.maxX, y: artRect.midY),
-                options: []
-            )
-        }
-        ctx.restoreGState()
-    }
-
     private func drawMapThumbnail(mapKey: String?, modeColor: UIColor, in rect: CGRect) {
         let clipPath = UIBezierPath(roundedRect: rect, cornerRadius: 9)
         UIColor(red: 0.095, green: 0.095, blue: 0.10, alpha: 1.0).setFill()
@@ -1899,6 +1868,42 @@ final class FloatingPiPController: NSObject, ObservableObject {
             drawRoundedCard(botRect, radius: 13, fill: cSurface, stroke: cHairline)
             let footer = (payload.eloSummaryText ?? activeEloSummaryText).map { "ELO · \($0)" } ?? "slesdrafts.com · Slengine Kompakt"
             (footer as NSString).draw(in: CGRect(x: botRect.minX + 18, y: botRect.midY - 11, width: botRect.width - 36, height: 22), withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .bold), .foregroundColor: cGreen, .paragraphStyle: centerStyle])
+        }
+    }
+
+    private enum OverlayGlyph { case dot, check, warning }
+
+    /// Flat Klar vector glyphs (dot, check & warning instead of Unicode text glyphs, so the HUD never depends on font emoji rendering).
+    private func drawGlyph(_ glyph: OverlayGlyph, in rect: CGRect, color: UIColor) {
+        let s = min(rect.width, rect.height)
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + (x / 12.0) * s, y: rect.minY + (y / 12.0) * s)
+        }
+        color.setFill()
+        color.setStroke()
+        switch glyph {
+        case .dot:
+            UIBezierPath(ovalIn: CGRect(x: rect.minX, y: rect.minY, width: s, height: s)).fill()
+        case .check:
+            let p = UIBezierPath()
+            p.move(to: pt(2.4, 6.4))
+            p.addLine(to: pt(5.0, 9.0))
+            p.addLine(to: pt(9.8, 3.2))
+            p.lineWidth = max(1.5, s * 0.15)
+            p.lineCapStyle = .round
+            p.lineJoinStyle = .round
+            p.stroke()
+        case .warning:
+            let tri = UIBezierPath()
+            tri.move(to: pt(6, 1.4))
+            tri.addLine(to: pt(11.0, 10.4))
+            tri.addLine(to: pt(1.0, 10.4))
+            tri.close()
+            tri.lineWidth = max(1.2, s * 0.12)
+            tri.lineJoinStyle = .round
+            tri.stroke()
+            UIBezierPath(roundedRect: CGRect(x: rect.minX + s * 0.455, y: rect.minY + s * 0.38, width: s * 0.09, height: s * 0.28), cornerRadius: s * 0.045).fill()
+            UIBezierPath(ovalIn: CGRect(x: rect.minX + s * 0.45, y: rect.minY + s * 0.72, width: s * 0.10, height: s * 0.10)).fill()
         }
     }
 

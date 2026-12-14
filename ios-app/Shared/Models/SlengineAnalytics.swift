@@ -4,10 +4,10 @@ import Foundation
 
 enum PickGrade: String, Codable, Hashable, CaseIterable {
     case brill   // !! Diamond (#22d3ee)
-    case best    // ★  Star (#3ecf8e)
+    case best    // Star (#3ecf8e)
     case gut     // !  Up Arrow (#9be7c4)
-    case komf    // ♥  Heart (#f9a8d4)
-    case ok      // —  Bar (#e8e8f0)
+    case komf    // Heart (#f9a8d4)
+    case ok      // Bar (#e8e8f0)
     case ung     // ?! Down Arrow (#ffc94d)
     case fehl    // ?  Cross (#fb923c)
     case patz    // ?? Warning Triangle (#ff4d6a)
@@ -22,19 +22,6 @@ enum PickGrade: String, Codable, Hashable, CaseIterable {
         case .ung: return 0xFFC94D
         case .fehl: return 0xFB923C
         case .patz: return 0xFF4D6A
-        }
-    }
-
-    var shortSymbol: String {
-        switch self {
-        case .brill: return "!!"
-        case .best: return "★"
-        case .gut: return "!"
-        case .komf: return "♥"
-        case .ok: return "OK"
-        case .ung: return "?!"
-        case .fehl: return "?"
-        case .patz: return "??"
         }
     }
 

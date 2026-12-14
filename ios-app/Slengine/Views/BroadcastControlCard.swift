@@ -389,7 +389,12 @@ struct BroadcastControlCard: View {
                                             copiedOBSURL = false
                                         }
                                     } label: {
-                                        Text(copiedOBSURL ? "OBS ✓" : "OBS-Link")
+                                        HStack(spacing: 4) {
+                                            Text(copiedOBSURL ? "OBS" : "OBS-Link")
+                                            if copiedOBSURL {
+                                                KlarGlyphIcon(glyph: .check, size: 9, color: SlesdraftsTheme.green)
+                                            }
+                                        }
                                             .font(.system(size: 10.5, weight: .bold))
                                             .foregroundStyle(SlesdraftsTheme.textPrimary)
                                             .padding(.horizontal, 8)

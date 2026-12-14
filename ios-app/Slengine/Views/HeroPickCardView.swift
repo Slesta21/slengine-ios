@@ -76,7 +76,12 @@ struct HeroPickCardView: View {
                         }
                         if !brawlerPowers.isEmpty, let toggleP11 = onToggleOnlyP11 {
                             Button(action: toggleP11) {
-                                Text(onlyPower11 ? "✓ P11" : "P11")
+                                HStack(spacing: 3) {
+                                    if onlyPower11 {
+                                        KlarGlyphIcon(glyph: .check, size: 8.5, color: .black)
+                                    }
+                                    Text("P11")
+                                }
                                     .font(.system(size: 9.5, weight: .black))
                                     .tracking(0.4)
                                     .foregroundStyle(onlyPower11 ? Color.black : SlesdraftsTheme.textSecondary)
@@ -93,7 +98,14 @@ struct HeroPickCardView: View {
                         }
                         if favoriteCount > 0, let toggleFav = onToggleOnlyFavorites {
                             Button(action: toggleFav) {
-                                Text(onlyFavorites ? "★ FAV" : "☆ FAV")
+                                HStack(spacing: 3) {
+                                    KlarGlyphIcon(
+                                        glyph: onlyFavorites ? .star : .starOutline,
+                                        size: 9,
+                                        color: onlyFavorites ? .black : SlesdraftsTheme.textSecondary
+                                    )
+                                    Text("FAV")
+                                }
                                     .font(.system(size: 9.5, weight: .black))
                                     .tracking(0.4)
                                     .foregroundStyle(onlyFavorites ? Color.black : SlesdraftsTheme.textSecondary)

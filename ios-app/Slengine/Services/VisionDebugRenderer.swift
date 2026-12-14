@@ -73,7 +73,7 @@ enum VisionDebugRenderer {
                 let team = idx < 3 ? "B\(idx + 1)" : "R\(idx - 2)"
                 if let k = p.matchedKey {
                     let pct = Int((p.matchScore * 100).rounded())
-                    let st = p.isLocked ? "✓" : "~"
+                    let st = p.isLocked ? " fest" : " ~"
                     return "\(team):\(BrawlerCatalog.displayName(for: k))(\(pct)%\(st))"
                 }
                 return "\(team):–"

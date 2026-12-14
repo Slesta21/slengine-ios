@@ -17,7 +17,7 @@ struct DraftBoardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // Map & Mode Selector (`.lvkopf.lvk2` with real Map Thumbnail & `✓ Map erkannt` pill) + Actions
+            // Map & Mode Selector (`.lvkopf.lvk2` with real Map Thumbnail & check-icon `Erkannt` pill) + Actions
             HStack(spacing: 8) {
                 Button {
                     viewModel.showingMapPicker = true
@@ -39,7 +39,10 @@ struct DraftBoardView: View {
                                     .foregroundStyle(Color(hex: viewModel.selectedMap.mode?.accentHex ?? 0x3ECF8E))
 
                                 if viewModel.isMapAutoRecognized {
-                                    Text(english ? "✓ Detected" : "✓ Erkannt")
+                                    HStack(spacing: 3) {
+                                        KlarGlyphIcon(glyph: .check, size: 8.5, color: SlesdraftsTheme.green)
+                                        Text(english ? "Detected" : "Erkannt")
+                                    }
                                         .font(.system(size: 9.5, weight: .bold))
                                         .foregroundStyle(SlesdraftsTheme.green)
                                         .padding(.horizontal, 6)

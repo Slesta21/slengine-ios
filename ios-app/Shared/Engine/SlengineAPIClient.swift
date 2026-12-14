@@ -201,7 +201,7 @@ final class SlengineAPIClient {
                 let fullMetaExtracted = extracted.recs
                 var allExtracted = fullMetaExtracted
 
-                // Turn-aware personal pool filtering (`Nur P11` and/or `★ Favoriten`):
+                // Turn-aware personal pool filtering (`Nur P11` and/or `Favoriten`):
                 // - When `myBlueSlot` is recognized via connected account name OCR (or set manually),
                 //   ONLY filter when it's ACTUALLY YOUR OWN pick turn (teammates & enemies stay full Meta!).
                 // - When `myBlueSlot == nil`, apply on Blue turns (backwards-compatible for manual drafting).
