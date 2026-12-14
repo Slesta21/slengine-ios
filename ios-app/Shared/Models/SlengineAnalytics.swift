@@ -1,0 +1,315 @@
+import Foundation
+
+// MARK: - Chess-Style Pick Grading (exact port of `lvKlasse`, `NOTE_TXT`, `LV_NFARBE`, `lvGenau` from live-ui.js)
+
+enum PickGrade: String, Codable, Hashable, CaseIterable {
+    case brill   // !! Diamond (#22d3ee)
+    case best    // ★  Star (#3ecf8e)
+    case gut     // !  Up Arrow (#9be7c4)
+    case komf    // ♥  Heart (#f9a8d4)
+    case ok      // —  Bar (#e8e8f0)
+    case ung     // ?! Down Arrow (#ffc94d)
+    case fehl    // ?  Cross (#fb923c)
+    case patz    // ?? Warning Triangle (#ff4d6a)
+
+    var colorHex: UInt32 {
+        switch self {
+        case .brill: return 0x22D3EE
+        case .best: return 0x3ECF8E
+        case .gut: return 0x9BE7C4
+        case .komf: return 0xF9A8D4
+        case .ok: return 0xE8E8F0
+        case .ung: return 0xFFC94D
+        case .fehl: return 0xFB923C
+        case .patz: return 0xFF4D6A
+        }
+    }
+
+    var shortSymbol: String {
+        switch self {
+        case .brill: return "!!"
+        case .best: return "★"
+        case .gut: return "!"
+        case .komf: return "♥"
+        case .ok: return "OK"
+        case .ung: return "?!"
+        case .fehl: return "?"
+        case .patz: return "??"
+        }
+    }
+
+    func label(english: Bool = false) -> String {
+        switch self {
+        case .brill: return english ? "Brilliant – clearly the best move" : "Brillant – klar der beste Zug"
+        case .best: return english ? "Best move" : "Bester Zug"
+        case .gut: return english ? "Strong" : "Stark"
+        case .komf: return english ? "Comfort pick" : "Komfort-Pick"
+        case .ok: return english ? "Solid" : "Solide"
+        case .ung: return english ? "Inaccurate" : "Ungenau"
+        case .fehl: return english ? "Mistake" : "Fehler"
+        case .patz: return english ? "Blunder" : "Patzer"
+        }
+    }
+
+    func shortLabel(english: Bool = false) -> String {
+        switch self {
+        case .brill: return english ? "Brilliant" : "Brillant"
+        case .best: return english ? "Best" : "Bester"
+        case .gut: return english ? "Strong" : "Stark"
+        case .komf: return english ? "Comfort" : "Komfort"
+        case .ok: return english ? "Solid" : "Solide"
+        case .ung: return english ? "Inaccurate" : "Ungenau"
+        case .fehl: return english ? "Mistake" : "Fehler"
+        case .patz: return english ? "Blunder" : "Patzer"
+        }
+    }
+
+    /// Exact port of `lvKlasse(v)` from `live-ui.js` (Build 612).
+    static func classify(loss: Double, rank: Int, gap: Double, isComfort: Bool = false) -> PickGrade {
+        if loss < 0.003 {
+            return (rank == 1 && gap >= 0.02) ? .brill : .best
+        }
+        if loss < 0.015 { return .gut }
+        if loss < 0.08 && isComfort { return .komf }
+        if loss < 0.04 { return .ok }
+        if loss < 0.08 { return .ung }
+        if loss < 0.15 { return .fehl }
+        return .patz
+    }
+}
+
+/// Recorded evaluation of a single picked brawler in the draft history (`S.verlauf` in live-ui.js).
+struct PickHistoryEntry: Identifiable, Codable, Hashable {
+    let brawlerKey: String
+    let team: TeamColor
+    let rank: Int                 // 1 = best, 2 = 2nd best, etc. (0 if unknown)
+    let loss: Double              // verlust: best.wert - picked.wert (>= 0)
+    let gap: Double               // z[0].wert - z[1].wert
+    let deltaFromBefore: Double   // team win chance after - before (signed, e.g. +0.042)
+    let blueChanceAfter: Double   // pA after this pick (for win-chance curve)
+    let bestAlternativeKey: String?
+    let grade: PickGrade
+
+    var id: String { "\(team.rawValue)|\(brawlerKey)" }
+
+    /// Shows better alternative icon when `loss >= 0.03` (Build 630/640).
+    var notableBetterKey: String? {
+        guard loss >= 0.03, let alt = bestAlternativeKey, alt != brawlerKey else { return nil }
+        return alt
+    }
+}
+
+// MARK: - Calibrated Bo3 Set Distribution (exact port of `LV_ERG_W` / `lvErg` from live-ui.js Build 535)
+
+struct Bo3SetDistribution: Equatable {
+    let p20: Double   // Blue wins 2:0
+    let p21: Double   // Blue wins 2:1
+    let p12: Double   // Blue loses 1:2
+    let p02: Double   // Blue loses 0:2
+
+    var blueSetWinChance: Double { p20 + p21 }
+    var values: [Double] { [p20, p21, p12, p02] }
+    static let labels = ["2:0", "2:1", "1:2", "0:2"]
+
+    var mostLikelyIndex: Int {
+        var best = 0
+        let arr = values
+        for i in 1..<arr.count where arr[i] > arr[best] { best = i }
+        return best
+    }
+
+    var mostLikelyLabel: String { Self.labels[mostLikelyIndex] }
+    var mostLikelyPercent: Int { Int((values[mostLikelyIndex] * 100.0).rounded()) }
+    var blueSetPercent: Int { Int((blueSetWinChance * 100.0).rounded()) }
+
+    /// Exact coefficients calibrated on 18,567 real Brawl Stars Bo3 sets (`LV_ERG_W` in live-ui.js).
+    private static let weights: [(Double, Double, Double)] = [
+        (0.2274, 0.7735, 0.1343),
+        (-0.2188, 0.3709, -0.1066),
+        (-0.2190, -0.3271, -0.0481),
+        (0.2103, -0.8173, 0.0204)
+    ]
+
+    static func compute(blueGameWinChance pb: Double) -> Bo3SetDistribution {
+        let q = min(0.9999, max(0.0001, pb))
+        let z = log(q / (1.0 - q))
+        let scores = weights.map { w in w.0 + w.1 * z + w.2 * abs(z) }
+        let mx = scores.max() ?? 0
+        let exps = scores.map { exp($0 - mx) }
+        let sum = exps.reduce(0, +)
+        let probs = exps.map { $0 / max(1e-9, sum) }
+        return Bo3SetDistribution(p20: probs[0], p21: probs[1], p12: probs[2], p02: probs[3])
+    }
+}
+
+// MARK: - Formatting, Confidence & Accuracy Helpers
+
+enum SlengineAnalytics {
+    /// Exact port of `lvPkt` from `live-ui.js` (e.g. "+4,2" or "−2,1").
+    static func formatPoints(_ value: Double, english: Bool = false) -> String {
+        let rounded = (value * 1000.0).rounded() / 10.0
+        let sign = rounded > 0.05 ? "+" : (rounded < -0.05 ? "−" : "±")
+        let formatted = String(format: "%.1f", abs(rounded))
+        let localized = english ? formatted : formatted.replacingOccurrences(of: ".", with: ",")
+        return "\(sign)\(localized)"
+    }
+
+    /// Exact port of `lvSicher(p)` from `live-ui.js`.
+    static func edgeLabel(winChance: Double, english: Bool = false) -> (text: String, tone: Int) {
+        let v = winChance * 100.0
+        if v >= 60 { return (english ? "clear edge" : "klar vorne", 2) }
+        if v >= 54 { return (english ? "slight edge" : "leicht vorne", 1) }
+        if v > 46 { return (english ? "open" : "offen", 0) }
+        if v > 40 { return (english ? "slight deficit" : "leicht hinten", -1) }
+        return (english ? "clear deficit" : "klar hinten", -2)
+    }
+
+    /// Exact port of `lvGenau(seite)` from `live-ui.js` (0...100 accuracy score per team).
+    static func teamAccuracy(history: [PickHistoryEntry], team: TeamColor) -> Int? {
+        let filtered = history.filter { $0.team == team }
+        guard !filtered.isEmpty else { return nil }
+        let sum = filtered.reduce(0.0) { acc, entry in
+            acc + max(0.0, 1.0 - entry.loss / 0.1)
+        }
+        return Int((sum / Double(filtered.count) * 100.0).rounded())
+    }
+}
+
+// MARK: - Slengine Style, Model & Factor Settings (`S.stil`, `S.modell`, `S.fak`, `S.ra/rb`)
+
+enum SlengineStyle: String, Codable, CaseIterable, Identifiable {
+    case zahlen
+    case sicher
+    case konter
+    case team
+    case meta
+    case auto
+
+    var id: String { rawValue }
+
+    func title(english: Bool = false) -> String {
+        switch self {
+        case .zahlen: return english ? "Numbers" : "Zahlen"
+        case .sicher: return english ? "Safe" : "Sicher"
+        case .konter: return english ? "Counter" : "Konter"
+        case .team: return english ? "Team" : "Team"
+        case .meta: return english ? "Meta" : "Meta"
+        case .auto: return english ? "Auto" : "Auto"
+        }
+    }
+}
+
+enum SlengineModelKind: String, Codable, CaseIterable, Identifiable {
+    case ranked   // Mix (Ranked + Pro)
+    case pro      // Pro Scrims
+
+    var id: String { rawValue }
+
+    func title(english: Bool = false) -> String {
+        switch self {
+        case .ranked: return english ? "Ranked + Pro" : "Mix"
+        case .pro: return "Pro"
+        }
+    }
+}
+
+struct SlengineFactors: Codable, Equatable {
+    var map: Bool = true
+    var con: Bool = true
+    var syn: Bool = true
+    var pick: Bool = true
+    var ban: Bool = true
+    var risk: Bool = true
+
+    var asDictionary: [String: Int] {
+        [
+            "map": map ? 1 : 0,
+            "con": con ? 1 : 0,
+            "syn": syn ? 1 : 0,
+            "pick": pick ? 1 : 0,
+            "ban": ban ? 1 : 0,
+            "risk": risk ? 1 : 0
+        ]
+    }
+}
+
+struct SlengineSettings: Codable, Equatable {
+    var style: SlengineStyle = .zahlen
+    var model: SlengineModelKind = .ranked
+    var factors: SlengineFactors = SlengineFactors()
+    var rankBlue: Int = 0   // 0 = egal, 1..7 = Bronze..Pro
+    var rankRed: Int = 0
+    var english: Bool = false
+    var onlyPower11: Bool = false
+    var onlyFavorites: Bool = false
+    var favoriteBrawlerKeys: [String] = []
+    var voiceCallouts: Bool = false
+
+    private enum CodingKeys: String, CodingKey {
+        case style, model, factors, rankBlue, rankRed, english, onlyPower11, onlyFavorites, favoriteBrawlerKeys, voiceCallouts
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        style = (try? c.decodeIfPresent(SlengineStyle.self, forKey: .style)) ?? .zahlen
+        model = (try? c.decodeIfPresent(SlengineModelKind.self, forKey: .model)) ?? .ranked
+        factors = (try? c.decodeIfPresent(SlengineFactors.self, forKey: .factors)) ?? SlengineFactors()
+        rankBlue = (try? c.decodeIfPresent(Int.self, forKey: .rankBlue)) ?? 0
+        rankRed = (try? c.decodeIfPresent(Int.self, forKey: .rankRed)) ?? 0
+        english = (try? c.decodeIfPresent(Bool.self, forKey: .english)) ?? false
+        onlyPower11 = (try? c.decodeIfPresent(Bool.self, forKey: .onlyPower11)) ?? false
+        onlyFavorites = (try? c.decodeIfPresent(Bool.self, forKey: .onlyFavorites)) ?? false
+        favoriteBrawlerKeys = (try? c.decodeIfPresent([String].self, forKey: .favoriteBrawlerKeys)) ?? []
+        voiceCallouts = (try? c.decodeIfPresent(Bool.self, forKey: .voiceCallouts)) ?? false
+    }
+}
+
+/// Instant pre-lock hover evaluation (`lvVorNote` from live-ui.js line 380).
+struct HoverPreGrade: Codable, Hashable, Equatable {
+    let brawlerKey: String
+    let grade: PickGrade
+    let deltaText: String
+    let isPositive: Bool
+}
+
+// MARK: - Advantage Breakdown, Matchups & Danger Warnings
+
+struct AdvantageBreakdown: Equatable, Hashable {
+    let mapPoints: Double     // pp
+    let pickBanPoints: Double // pp
+    let synergyPoints: Double // pp
+    let counterPoints: Double // pp
+    let riskPoints: Double    // pp
+}
+
+struct LastPickDanger: Equatable, Hashable, Codable {
+    let counterKey: String
+    let counterName: String
+    let cost: Double          // positive probability drop (e.g. 0.048 = -4.8 pp)
+
+    var costPointsText: String {
+        SlengineAnalytics.formatPoints(-cost)
+    }
+}
+
+struct MatchupCell: Identifiable, Equatable, Hashable {
+    let ownKey: String
+    let enemyKey: String
+    let edgePoints: Double    // positive favors Blue/own
+
+    var id: String { "\(ownKey)>\(enemyKey)" }
+}
+
+struct MatchupThreat: Equatable, Hashable {
+    let ownKey: String
+    let counterKey: String
+    let points: Double
+}
+
+struct MatchupSummary: Equatable, Hashable {
+    let tau: Double
+    let cells: [MatchupCell]
+    let topThreatToUs: MatchupThreat?
+}

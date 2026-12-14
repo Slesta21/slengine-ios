@@ -1,0 +1,210 @@
+import Foundation
+
+enum TeamColor: String, Codable, Hashable {
+    case blue = "blau"
+    case red = "rot"
+
+    var opposite: TeamColor {
+        self == .blue ? .red : .blue
+    }
+
+    var displayNameDE: String {
+        self == .blue ? "Blau" : "Rot"
+    }
+
+    func displayName(english: Bool) -> String {
+        if english { return self == .blue ? "Blue" : "Red" }
+        return displayNameDE
+    }
+}
+
+enum DraftPhase: String, Codable, Hashable {
+    case none
+    case ban
+    case pick
+    case finished
+}
+
+enum SlotStatus: String, Codable, Hashable {
+    case empty
+    case hovering
+    case locked
+}
+
+struct DraftSlotState: Equatable, Hashable, Codable {
+    var status: SlotStatus
+    var brawlerKey: String?
+    var confidence: Float
+
+    static let empty = DraftSlotState(status: .empty, brawlerKey: nil, confidence: 0)
+}
+
+/// Complete recognized or manually edited draft state.
+struct DraftSnapshot: Equatable, Hashable {
+    var mapKey: String
+    var mapName: String
+    var modeKey: String
+    var phase: DraftPhase
+    var firstPick: TeamColor
+    var bluePicks: [String]
+    var redPicks: [String]
+    var bans: [String]
+    var blueBans: [String] = []
+    var redBans: [String] = []
+    var hoveringBlue: String? = nil
+    var hoveringRed: String? = nil
+    /// Detected (or manually selected) Blue team row (`0`, `1`, or `2`) belonging to the connected account!
+    var myBlueSlot: Int? = nil
+
+    /// 1-2-2-1 draft pick order expressed in team colors.
+    var pickOrder: [TeamColor] {
+        let fp = firstPick
+        let lp = firstPick.opposite
+        return [fp, lp, lp, fp, fp, lp]
+    }
+
+    var totalPicks: Int {
+        bluePicks.count + redPicks.count
+    }
+
+    var currentTurnTeam: TeamColor? {
+        guard totalPicks < 6 else { return nil }
+        let candidate = pickOrder[totalPicks]
+        if candidate == .blue && bluePicks.count >= 3 && redPicks.count < 3 {
+            return .red
+        }
+        if candidate == .red && redPicks.count >= 3 && bluePicks.count < 3 {
+            return .blue
+        }
+        return candidate
+    }
+
+    /// True when the acting team picks twice in a row (picks 2+3 or picks 4+5).
+    var isDoublePickTurn: Bool {
+        guard totalPicks + 1 < 6 else { return false }
+        return pickOrder[totalPicks] == pickOrder[totalPicks + 1]
+    }
+
+    var isBlueTurn: Bool {
+        currentTurnTeam == .blue
+    }
+
+    /// The exact overall pick number (`1...6`) of the connected player's Blue row (`0`, `1`, or `2`).
+    var myPickNumber: Int? {
+        guard let slot = myBlueSlot, (0...2).contains(slot) else { return nil }
+        let nums = (firstPick == .blue) ? [1, 4, 5] : [2, 3, 6]
+        return nums[slot]
+    }
+
+    /// True ONLY when the current Blue turn actually includes the connected player's own pick slot!
+    /// (On a Blue double-pick turn `2+3` or `4+5`, true if `myBlueSlot` is either of the two active Blue slots!)
+    var isMyOwnPickTurn: Bool {
+        guard phase == .pick, currentTurnTeam == .blue, let slot = myBlueSlot, (0...2).contains(slot) else {
+            return false
+        }
+        let nextBlueIdx = bluePicks.count
+        if isDoublePickTurn {
+            return slot == nextBlueIdx || slot == nextBlueIdx + 1
+        }
+        return slot == nextBlueIdx
+    }
+
+    var changeSignature: String {
+        [
+            mapKey,
+            phase.rawValue,
+            firstPick.rawValue,
+            bluePicks.joined(separator: ","),
+            redPicks.joined(separator: ","),
+            bans.sorted().joined(separator: ","),
+            myBlueSlot.map(String.init) ?? ""
+        ].joined(separator: "|")
+    }
+}
+
+struct PickReason: Identifiable, Hashable, Codable {
+    let type: String      // "map", "syn", "con", "pick", "ban"
+    let value: Double
+    let text: String
+
+    var id: String { "\(type)|\(text)" }
+    var isPositive: Bool { value >= 0 }
+}
+
+struct LineStep: Hashable, Codable {
+    let side: String      // "a" or "b"
+    let key: String
+}
+
+struct PickRecommendation: Identifiable, Hashable {
+    let key: String
+    let displayName: String
+    let winChance: Double         // 0.0...1.0 for the acting team (`wert` / `sieg`)
+    let instantChance: Double     // 0.0...1.0 immediate win chance (`jetzt`)
+    let expectedLine: [LineStep]  // Expected continuation picks (`linie`)
+    let gamesCount: Int
+    var reasons: [PickReason]
+    var partnerKey: String?       // Suggested 2nd pick on double-pick turns (`linie[0]` if same team)
+    var counterRankGain: Int      // From `lvKonter`: places gained due to enemy picks (>= 10 highlighted)
+    var lastPickDanger: LastPickDanger?
+
+    var id: String {
+        if let p = partnerKey { return "\(key)+\(p)" }
+        return key
+    }
+
+    var winPercentInt: Int {
+        Int((winChance * 100.0).rounded())
+    }
+
+    var portraitURL: URL? {
+        BrawlerCatalog.portraitURL(for: key)
+    }
+}
+
+struct BanRecommendation: Identifiable, Hashable {
+    let key: String
+    let displayName: String
+    let score: Double
+    let reason: String
+
+    var id: String { key }
+
+    var portraitURL: URL? {
+        BrawlerCatalog.portraitURL(for: key)
+    }
+}
+
+struct SlengineEvaluation: Equatable {
+    let mapKey: String
+    let mapName: String
+    let modeKey: String
+    let blueWinChance: Double          // 0.0...1.0 win probability for Blue (your team)
+    let activeTeam: TeamColor?         // Whose turn is being evaluated
+    let isBanPhase: Bool
+    let isDoublePick: Bool
+    let dataConfidence: Double         // 0.0...1.0 from `sicher()`
+    let recommendations: [PickRecommendation]
+    let banRecommendations: [BanRecommendation]
+    let topAdvantage: AdvantageBreakdown?
+    let matchups: MatchupSummary?
+    let latencyMs: Int
+    var p11LostWinPoints: Double? = nil
+    var p11SkippedBestName: String? = nil
+
+    var topPick: PickRecommendation? {
+        recommendations.first
+    }
+
+    var alternatives: [PickRecommendation] {
+        Array(recommendations.dropFirst().prefix(4))
+    }
+
+    var blueWinPercent: Int {
+        Int((blueWinChance * 100.0).rounded())
+    }
+
+    var bo3: Bo3SetDistribution {
+        Bo3SetDistribution.compute(blueGameWinChance: blueWinChance)
+    }
+}

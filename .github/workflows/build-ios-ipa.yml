@@ -1,0 +1,98 @@
+name: Build iOS IPA (Slengine)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ios-app/**'
+      - '.github/workflows/build-ios-ipa.yml'
+
+concurrency:
+  group: build-ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    name: Build Unsigned Slengine IPA
+    runs-on: macos-15-intel
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode environment
+        run: |
+          xcode-select -p
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Verify bundled reference files
+        run: |
+          test -f ios-app/Resources/sle-ref.json
+          test -f ios-app/Resources/live-standard.json
+
+      - name: Generate Slengine.xcodeproj
+        working-directory: ios-app
+        run: xcodegen generate
+
+      - name: Build Slengine (Release, iphoneos, unsigned)
+        working-directory: ios-app
+        run: |
+          xcodebuild \
+            -project Slengine.xcodeproj \
+            -scheme Slengine \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            clean build
+
+      - name: Verify bundle & package Payload/Slengine.app into Slengine.ipa
+        working-directory: ios-app
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/Slengine.app"
+          test -d "$APP_PATH"
+          test -d "$APP_PATH/PlugIns/SlengineBroadcast.appex"
+          test -f "$APP_PATH/sle-ref.json"
+          test -f "$APP_PATH/live-standard.json"
+          test -f "$APP_PATH/PlugIns/SlengineBroadcast.appex/sle-ref.json"
+          test -f "$APP_PATH/PlugIns/SlengineBroadcast.appex/live-standard.json"
+
+          rm -rf build/ipa-staging build/Slengine.ipa
+          mkdir -p build/ipa-staging/Payload
+          cp -R "$APP_PATH" build/ipa-staging/Payload/Slengine.app
+
+          cd build/ipa-staging
+          zip -r -y ../Slengine.ipa Payload
+          ls -lh ../Slengine.ipa
+
+      - name: Upload Slengine-iOS-IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Slengine-iOS-IPA
+          path: ios-app/build/Slengine.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish Slengine.ipa to GitHub Release (ios-latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view ios-latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload ios-latest ios-app/build/Slengine.ipa --repo "${{ github.repository }}" --clobber
+          else
+            gh release create ios-latest ios-app/build/Slengine.ipa \
+              --repo "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --title "Slengine iOS/iPadOS (Latest)" \
+              --notes "Unsignierte IPA für SideStore / iloader (iOS 17+, iPhone & iPad, 2 Targets ohne App Groups, mit schwebendem PiP-Overlay)." \
+              --prerelease
+          fi
