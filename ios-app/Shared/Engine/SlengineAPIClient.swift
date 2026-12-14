@@ -29,6 +29,9 @@ final class SlengineAPIClient {
     private static let engineEndpoint = URL(string: "https://slesdrafts.com/.netlify/functions/bs-slengine")!
     private static let skeletonURL = URL(string: "https://slesdrafts.com/.netlify/functions/bs-slengine?skelett=1")!
     private static let banPlansURL = URL(string: "https://slesdrafts.com/assets/ban-plaene.json")!
+    /// Fresher weekly ban plans from the server (same source as the website); static file is the fallback.
+    private static let serverBanPlansURL = URL(string: "https://slesdrafts.com/.netlify/functions/bs-live-muster?banplan=1")!
+    private struct ServerBanPlans: Decodable { let plan: BanPlansFile? }
 
     private let session: URLSession
     private let lock = NSLock()
@@ -90,6 +93,13 @@ final class SlengineAPIClient {
 
     func loadBanPlansIfNeeded() async {
         if isBanPlansFresh() { return }
+
+        if let res = try? await session.data(from: Self.serverBanPlansURL),
+           let http = res.1 as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+           let p = (try? JSONDecoder().decode(ServerBanPlans.self, from: res.0))?.plan?.p, !p.isEmpty {
+            storeBanPlans(p)
+            return
+        }
 
         do {
             let (data, response) = try await session.data(from: Self.banPlansURL)
