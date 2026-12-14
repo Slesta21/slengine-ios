@@ -1159,14 +1159,16 @@ final class FloatingPiPController: NSObject, ObservableObject {
 
                 // Player name (from the Battlelog lobby) + rank icon & rank under it; brawler name as fallback
                 let player = lobby.first { BrawlerCatalog.canonicalKey($0.brawlerKey) == canon }
-                (( player?.name ?? BrawlerCatalog.displayName(for: rawKey)) as NSString).draw(
+                let nameStyle = NSMutableParagraphStyle()
+                nameStyle.alignment = .center
+                nameStyle.lineBreakMode = .byTruncatingTail
+                ((player?.name ?? BrawlerCatalog.displayName(for: rawKey)) as NSString).draw(
                     in: nameRect,
                     withAttributes: [
                         .font: UIFont.systemFont(ofSize: 13, weight: .bold),
                         .foregroundColor: cWhite,
-                        .paragraphStyle: centerStyle,
-                        .lineBreakMode: NSLineBreakMode.byTruncatingTail
-                    ] as [NSAttributedString.Key: Any]
+                        .paragraphStyle: nameStyle
+                    ]
                 )
                 if let rank = RankedRank(elo: player?.eloBefore) {
                     drawRankLine(rank, centeredIn: CGRect(x: nameRect.minX, y: nameRect.maxY + 1, width: nameRect.width, height: 16), eng: eng)
