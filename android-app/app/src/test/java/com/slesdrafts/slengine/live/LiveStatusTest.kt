@@ -35,3 +35,14 @@ class LiveStatusTest {
         assertFalse(LiveStatus.started().isReceivingFrames)
     }
 }
+
+class LiveStatusDraftTest {
+    @Test
+    fun draftStatusListsRecognizedPicks() {
+        val s = LiveStatus.draft(960, 671, 4, false, listOf("Mandy", "Max"), emptyList(), emptyList())
+        assertEquals("Pick-Phase · Blau: Mandy, Max · Rot: –", s.text)
+        assertEquals("Draft erkannt · Lese Map …", s.heroTitle)
+        val b = LiveStatus.draft(960, 671, 4, true, emptyList(), emptyList(), listOf("Brock"))
+        assertEquals("Ban-Phase · Bans: Brock", b.text)
+    }
+}

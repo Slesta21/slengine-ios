@@ -28,7 +28,13 @@ import com.slesdrafts.slengine.MainActivity
 import com.slesdrafts.slengine.R
 import com.slesdrafts.slengine.live.LiveStatus
 import com.slesdrafts.slengine.live.LiveStatusBus
+import com.slesdrafts.slengine.model.BrawlerCatalog
 import com.slesdrafts.slengine.overlay.OverlayController
+import com.slesdrafts.slengine.vision.DraftFrameAnalyzer
+import com.slesdrafts.slengine.vision.DraftStateTracker
+import com.slesdrafts.slengine.vision.FrameExtractor
+import com.slesdrafts.slengine.vision.ReferenceMatcher
+import com.slesdrafts.slengine.vision.ReferenceStore
 import com.slesdrafts.slengine.vision.RgbaFrame
 
 /**
@@ -36,9 +42,10 @@ import com.slesdrafts.slengine.vision.RgbaFrame
  * `SlengineBroadcast/SampleHandler.swift`).
  *
  * MediaProjection mirrors the screen into an [ImageReader]. Frames arrive on the dedicated
- * `slengine-vision` thread; [FramePacer] lets ~3.5 frames per second through, which are copied
- * into one reused [RgbaFrame]. The floating overlay lives in this same service, so capture,
- * recognition and overlay share one process (no loopback IPC like on iOS).
+ * `slengine-vision` thread; [FramePacer] lets ~3.5 frames per second through during a draft
+ * (~1.2 per second in menus / matches, like iOS), which are scaled into one reused 960 px
+ * [RgbaFrame] and run through [DraftFrameAnalyzer] + [DraftStateTracker]. The floating overlay
+ * lives in this same service, so capture, recognition and overlay share one process.
  */
 class ScreenCaptureService : Service() {
 
@@ -55,8 +62,13 @@ class ScreenCaptureService : Service() {
     // Only touched on the vision thread.
     private val frame = RgbaFrame()
     private val pacer = FramePacer(FramePacer.LIVE_INTERVAL_MS)
+    private val analyzer = DraftFrameAnalyzer(ReferenceMatcher.shared)
+    private val tracker = DraftStateTracker()
     private var framesAnalyzed = 0L
     private var lastStatusPushMs = 0L
+    private var nonDraftStreak = 0
+    private var wasInDraft = false
+    private var lastDraftText = ""
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -72,6 +84,10 @@ class ScreenCaptureService : Service() {
         visionThread = HandlerThread("slengine-vision", Process.THREAD_PRIORITY_DISPLAY).also { it.start() }
         visionHandler = Handler(visionThread.looper)
         overlay = OverlayController(this) { stopLive() }
+        // Bundled / cached reference vectors first (vision thread), then a network refresh on its own thread.
+        val store = ReferenceStore(this)
+        visionHandler.post { if (!ReferenceMatcher.shared.isLoaded) store.loadBestAvailable() }
+        Thread({ store.refreshFromRemoteIfNeeded() }, "slengine-refs").apply { isDaemon = true }.start()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -193,7 +209,8 @@ class ScreenCaptureService : Service() {
         try {
             if (!pacer.shouldRun(SystemClock.uptimeMillis())) return
             val plane = image.planes[0]
-            frame.copyFrom(plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride)
+            // 960 px longest edge, like `extractRGBA(from: sampleBuffer, maxWidth: 960)` on iOS.
+            FrameExtractor.fromPlane(plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride, frame)
         } finally {
             image.close()
         }
@@ -201,14 +218,51 @@ class ScreenCaptureService : Service() {
     }
 
     /**
-     * Vision thread. Phase 1: proves frames arrive and reports their size and brightness.
-     * Draft recognition (`DraftFrameAnalyzer`, `DraftStateTracker`) plugs in here in phase 2.
+     * Vision thread: analyzer + tracker (`processVisionSnapshot` in `SampleHandler.swift`).
+     * The map is read by OCR in phase 3; until then the status shows the recognized picks and bans.
      */
     private fun analyzeFrame() {
         framesAnalyzed++
         val now = SystemClock.uptimeMillis()
+        val (lockedPicks, lockedBans) = tracker.confirmedExclusions
+        val analysis = analyzer.analyze(frame, lockedPicksBySlot = lockedPicks, lockedBanKeys = lockedBans)
+
+        if (analysis.isTransientFlash) return // hold everything through bright flashes
+        if (analysis.isDraftScreen) {
+            nonDraftStreak = 0
+        } else {
+            nonDraftStreak = minOf(100, nonDraftStreak + 1)
+        }
+        // ~3.5 FPS while a draft may be on screen, ~1.2 FPS after 20 non-draft frames (menus, match).
+        pacer.intervalMs = if (nonDraftStreak >= 20) IDLE_INTERVAL_MS else FramePacer.LIVE_INTERVAL_MS
+
+        tracker.update(analysis, mapResult = null)
+
+        if (analysis.isDraftScreen) {
+            wasInDraft = true
+            val p = tracker.currentPreviewSlots
+            val status = LiveStatus.draft(
+                frame.width, frame.height, framesAnalyzed,
+                isBanPhase = analysis.isBanPhase,
+                blue = p.bluePicks.map(BrawlerCatalog::displayName),
+                red = p.redPicks.map(BrawlerCatalog::displayName),
+                bans = p.bans.map(BrawlerCatalog::displayName),
+            )
+            if (status.text != lastDraftText || now - lastStatusPushMs >= STATUS_PUSH_INTERVAL_MS) {
+                lastDraftText = status.text
+                lastStatusPushMs = now
+                LiveStatusBus.publish(status)
+            }
+            return
+        }
+
+        // Debounce leaving the draft (≥ 28 frames ≈ 5 s) so short flashes never drop the board.
+        val debounce = if (wasInDraft) 28 else 6
+        if (framesAnalyzed > 1 && nonDraftStreak < debounce) return
         if (framesAnalyzed > 1 && now - lastStatusPushMs < STATUS_PUSH_INTERVAL_MS) return
+        if (nonDraftStreak >= debounce) wasInDraft = false
         lastStatusPushMs = now
+        lastDraftText = ""
         LiveStatusBus.publish(LiveStatus.waiting(frame.width, frame.height, framesAnalyzed, frame.meanLuma()))
     }
 
@@ -230,7 +284,13 @@ class ScreenCaptureService : Service() {
                 vd?.release()
                 reader?.close()
                 framesAnalyzed = 0
+                nonDraftStreak = 0
+                wasInDraft = false
+                lastDraftText = ""
                 pacer.reset()
+                pacer.intervalMs = FramePacer.LIVE_INTERVAL_MS
+                analyzer.resetCache()
+                tracker.reset()
             }
         } else {
             vd?.release()
@@ -280,6 +340,7 @@ class ScreenCaptureService : Service() {
         private const val CHANNEL_ID = "slengine_live"
         private const val NOTIFICATION_ID = 47
         private const val STATUS_PUSH_INTERVAL_MS = 2000L
+        private const val IDLE_INTERVAL_MS = 850L
 
         const val ACTION_STOP = "com.slesdrafts.slengine.STOP_LIVE"
         const val EXTRA_RESULT_CODE = "resultCode"

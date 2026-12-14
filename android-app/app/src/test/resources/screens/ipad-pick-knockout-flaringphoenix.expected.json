@@ -1,0 +1,16 @@
+{
+  "image": "ipad-pick-knockout-flaringphoenix.jpg",
+  "source": "iPad screenshot from the user (December 2026), downscaled to 1000x698",
+  "layout": "iPad",
+  "phase": "pick",
+  "mode": "KNOCKOUT",
+  "map": "FLARINGPHOENIX",
+  "firstPick": "blau",
+  "turn": "rot",
+  "bluePicks": ["MANDY", "MAX", "BARLEY"],
+  "redPicks": ["NAJIA", "BERRY", null],
+  "blueBans": ["BROCK", "MRP", "AMBER"],
+  "redBans": ["COLETTE", "BROCK", "GUS"],
+  "tolerateUnrecognized": ["redBans[1]"],
+  "notes": "redBans[1] shows the same icon as blueBans[0]. The center crop matches BROCK (0.854) but the shift grid narrows the gap below the iOS threshold, so iOS leaves it empty too. Map name is read by OCR (phase 3) and is not checked yet."
+}

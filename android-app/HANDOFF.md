@@ -110,9 +110,20 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   X = Live beenden), Status über `live/LiveStatusBus` (ein Prozess, kein IPC).
 - Das Overlay läuft **im** `ScreenCaptureService` (kein eigener `OverlayService` mehr; spart einen
   zweiten Vordergrund-Dienst). Phase 5 ersetzt nur den Inhalt von `OverlayRenderer`.
-- Einstieg für Phase 2: `ScreenCaptureService.analyzeFrame()` – dort `DraftFrameAnalyzer` und
-  `DraftStateTracker` mit `frame` aufrufen.
-- JVM-Tests: `FramePacerTest`, `CaptureSizeTest`, `RgbaFrameTest`, `LiveStatusTest`; Workflow-Schritt
-  `gradle :app:testReleaseUnitTest` vor dem APK-Bau, Bericht als Artifact `Slengine-Android-Tests`.
-- **Nächste offene Phase: 2 (Erkennung).** Dafür werden Draft-Screenshots vom Nutzer gebraucht
-  (Abschnitt 5).
+- **Phase 2 erledigt (Dezember 2026):** `vision/ReferenceMatcher`, `DraftFrameAnalyzer`, `FrameExtractor`,
+  `DraftStateTracker`, `MapRecognitionResult`, `ReferenceStore` (Assets → Cache → alle 6 h
+  `sle-ref.json` / `bs-live-muster` wie iOS) sowie `model/BrawlerCatalog`, `MapCatalog`, `DraftModels` und
+  `util/MiniJson` (reines Kotlin, damit dieselbe Logik in JVM-Tests läuft). Logik, Schwellen und Koordinaten
+  1:1 aus Swift; `rnd()` bildet Swifts `.rounded()` (halb weg von 0) nach.
+- Live: Aufnahme ≤ 2000 px, Analyse auf **960 px** lange Kante (Flächenmittel), ~3,5 FPS im Draft, ~1,2 FPS
+  nach 20 Nicht-Draft-Frames. Status zeigt bis zur Map-OCR „Draft erkannt · Lese Map …“ + erkannte Picks/Bans.
+- Testbild `screens/ipad-pick-knockout-flaringphoenix.jpg` (iPad, Pick 6, Knockout): Picks Mandy/Max/Barley
+  vs. Najia/Berry, Bans Brock/Mr. P/Amber vs. Colette/Brock/Gus, First Pick Blau, Zug Rot – alles erkannt bei
+  1000 px und 960 px. **Bekannte Lücke (identisch zu iOS):** roter Ban 2 (Brock) bleibt leer, weil das
+  Shift-Gitter den Abstand unter die Schwelle drückt (Mitte allein: 0,854). In `tolerateUnrecognized`.
+- Map-Erkennung fehlt noch: `live-standard.json` enthält keine `m`-Vektoren, also liefert der Tracker erst mit
+  Phase 3 (OCR) einen `DraftSnapshot`. `forceRescanRect` (iOS: nach 4 Frames ohne Map) kommt mit Phase 3.
+- Weitere Screenshots einfach als `screens/<name>.jpg|png` + `<name>.expected.json` ablegen
+  (Felder: `image`, `layout`, `phase`, `mode`, `map`, `firstPick`, `turn`, `bluePicks`, `redPicks`,
+  `blueBans`, `redBans`, `tolerateUnrecognized`). Erwünscht: Ban-Phase, Handy-Layout, fertiger Draft.
+- **Nächste offene Phase: 3 (Map-OCR mit ML Kit).**

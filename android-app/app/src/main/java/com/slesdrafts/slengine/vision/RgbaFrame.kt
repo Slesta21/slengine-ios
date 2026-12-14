@@ -8,6 +8,12 @@ import java.nio.ByteBuffer
  * the capture size changes, never per frame.
  */
 class RgbaFrame {
+    /** In-place copy of another frame into this reusable buffer. */
+    fun copyFrom(source: RgbaFrame) {
+        ensureSize(source.width, source.height)
+        System.arraycopy(source.pixels, 0, pixels, 0, pixels.size)
+    }
+
     var width: Int = 0
         private set
     var height: Int = 0
@@ -90,7 +96,8 @@ class RgbaFrame {
         return if (n == 0) 0.0 else sum / n
     }
 
-    private fun ensureSize(w: Int, h: Int) {
+    /** Resizes the backing array only if the pixel count changes (no per-frame allocation). */
+    fun ensureSize(w: Int, h: Int) {
         val needed = w * h * 4
         if (pixels.size != needed) pixels = ByteArray(needed)
         width = w

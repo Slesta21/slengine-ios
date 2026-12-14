@@ -35,6 +35,39 @@ data class LiveStatus(
         /** Below this mean luma a frame counts as black (e.g. a secure window blocks capture). */
         const val BLACK_FRAME_LUMA = 3.0
 
+        /**
+         * Draft on screen, map not locked yet (map OCR follows in phase 3): shows what is recognized so far,
+         * e.g. "Pick-Phase · Blau: Mandy, Max, Barley · Rot: Najia, Berry".
+         */
+        fun draft(
+            width: Int,
+            height: Int,
+            frames: Long,
+            isBanPhase: Boolean,
+            blue: List<String>,
+            red: List<String>,
+            bans: List<String>,
+            mapName: String? = null,
+        ): LiveStatus {
+            val parts = ArrayList<String>()
+            parts += if (isBanPhase) "Ban-Phase" else "Pick-Phase"
+            if (isBanPhase) {
+                if (bans.isNotEmpty()) parts += "Bans: " + bans.joinToString(", ")
+            } else {
+                parts += "Blau: " + (if (blue.isEmpty()) "–" else blue.joinToString(", "))
+                parts += "Rot: " + (if (red.isEmpty()) "–" else red.joinToString(", "))
+            }
+            return LiveStatus(
+                isActive = true,
+                isDraftScreen = true,
+                text = parts.joinToString(" · "),
+                frameWidth = width,
+                frameHeight = height,
+                framesAnalyzed = frames,
+                mapName = mapName,
+            )
+        }
+
         /** Status while frames arrive but no draft is recognized yet. */
         fun waiting(width: Int, height: Int, frames: Long, meanLuma: Double): LiveStatus {
             val text = if (meanLuma < BLACK_FRAME_LUMA) {
