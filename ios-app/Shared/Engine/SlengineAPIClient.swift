@@ -137,7 +137,7 @@ final class SlengineAPIClient {
         return results
     }
 
-    // MARK: - Main Draft Evaluation (`POST /.netlify/functions/bs-slengine`)
+    // MARK: - Main Draft Evaluation (`GET /.netlify/functions/bs-slengine`)
 
     func evaluate(
         draft: DraftSnapshot,
@@ -158,41 +158,23 @@ final class SlengineAPIClient {
 
         let activeTeam = draft.currentTurnTeam
         let activeSide: String = (activeTeam == .red) ? "b" : "a"
-        let statePayload = buildStateObject(from: draft, settings: settings)
-
+        // POST is reserved for slesdrafts.com (origin check since Build 745), so the apps use the open GET API.
+        let json = try await fetchEngine(draft: draft, settings: settings, side: activeSide, limit: 40, full: true)
+        let blueWinChance = Self.number(json["chance"]) ?? 0.5
+        let confidence = extractConfidence(json["sicher"].map { ["v": $0] })
+        let zuegeEntry: [String: Any]? = draft.totalPicks < 6 ? ["v": json["vorschlaege"] ?? [Any]()] : nil
+        let matchupsEntry: [String: Any]? = (!draft.bluePicks.isEmpty && !draft.redPicks.isEmpty)
+            ? json["matchups"].map { ["v": $0] }
+            : nil
         do {
-            // Batched Call 1: pA + sicher + (optional) zuege + (optional) matchups
-            var calls: [[Any]] = [
-                ["pA", [Any](), 0],
-                ["sicher", [draft.bluePicks, draft.redPicks], 0]
-            ]
-            let zuegeIdx: Int?
-            if draft.totalPicks < 6 {
-                zuegeIdx = calls.count
-                calls.append(["zuege", [activeSide], 0])
-            } else {
-                zuegeIdx = nil
-            }
-            let matchupsIdx: Int?
-            if !draft.bluePicks.isEmpty && !draft.redPicks.isEmpty {
-                matchupsIdx = calls.count
-                calls.append(["matchups", ["a"], 0])
-            } else {
-                matchupsIdx = nil
-            }
 
-            let batch1 = try await postFern(state: statePayload, calls: calls)
-            let blueWinChance = extractDouble(batch1.first) ?? 0.5
-            let confidence = extractConfidence(batch1.count > 1 ? batch1[1] : nil)
-
-            var rawTopItem: [String: Any]?
             var picks: [PickRecommendation] = []
             var p11LostPoints: Double?
             var p11SkippedBest: String?
-            if let zIdx = zuegeIdx, batch1.count > zIdx {
+            if let zEntry = zuegeEntry {
                 let usedKeys = Set((draft.bluePicks + draft.redPicks + draft.bans).map { BrawlerCatalog.canonicalKey($0) })
                 let extracted = extractRecommendations(
-                    from: batch1[zIdx],
+                    from: zEntry,
                     limit: 60,
                     activeSide: activeSide,
                     isDoublePick: draft.isDoublePickTurn,
@@ -253,67 +235,17 @@ final class SlengineAPIClient {
                     )
                 }
                 picks = Array(allExtracted.prefix(24))
-                rawTopItem = extracted.rawFirst
             }
 
             let matchups: MatchupSummary?
-            if let mIdx = matchupsIdx, batch1.count > mIdx {
-                matchups = extractMatchups(from: batch1[mIdx])
+            if let mEntry = matchupsEntry {
+                matchups = extractMatchups(from: mEntry)
             } else {
                 matchups = nil
             }
 
-            // Batched Call 2: exact reasons (`gruende`) for top 4 + `anteile` + `lvKonter` (top 2) + `lastPickGefahr` for #1
-            // (cuts server compute ~25% while populating 100% of visible Hero Card & Top-3 Alternatives!)
-            var topAdvantage: AdvantageBreakdown?
-            let topDetailCount = min(4, picks.count)
-            if topDetailCount > 0 {
-                var detailCalls: [[Any]] = []
-                for idx in 0..<topDetailCount {
-                    detailCalls.append(["gruende", [activeSide, picks[idx].key], 0])
-                }
-                let anteileIdx = detailCalls.count
-                detailCalls.append(["anteile", [activeSide, picks[0].key], 0])
-
-                let konterStartIdx = detailCalls.count
-                let queryKonter = draft.totalPicks >= 3
-                let konterCount = min(2, topDetailCount)
-                if queryKonter {
-                    for idx in 0..<konterCount {
-                        detailCalls.append(["lvKonter", [activeSide, picks[idx].key], 0])
-                    }
-                }
-
-                let dangerIdx: Int?
-                if let rawFirst = rawTopItem, draft.totalPicks < 5 {
-                    dangerIdx = detailCalls.count
-                    let dangerArgs: [Any] = [rawFirst, activeSide]
-                    detailCalls.append(["lastPickGefahr", dangerArgs, 0])
-                } else {
-                    dangerIdx = nil
-                }
-
-                if let batch2 = try? await postFern(state: statePayload, calls: detailCalls) {
-                    for idx in 0..<min(topDetailCount, batch2.count) {
-                        picks[idx].reasons = extractReasons(from: batch2[idx])
-                    }
-                    if batch2.count > anteileIdx {
-                        topAdvantage = extractAdvantage(from: batch2[anteileIdx])
-                    }
-                    if queryKonter {
-                        for idx in 0..<konterCount {
-                            let resIdx = konterStartIdx + idx
-                            if batch2.count > resIdx,
-                               let gain = extractCounterGain(from: batch2[resIdx]) {
-                                picks[idx].counterRankGain = gain
-                            }
-                        }
-                    }
-                    if let dIdx = dangerIdx, batch2.count > dIdx {
-                        picks[0].lastPickDanger = extractLastPickDanger(from: batch2[dIdx])
-                    }
-                }
-            }
+            // Reasons, counters and last-pick danger came from POST-only calls; the GET API does not offer them.
+            let topAdvantage: AdvantageBreakdown? = nil
 
             let banRecs = draft.phase == .ban ? banRecommendations(for: draft, english: settings.english) : []
             let ms = Int((Date().timeIntervalSince(start) * 1000.0).rounded())
@@ -337,13 +269,6 @@ final class SlengineAPIClient {
             )
             storeEvalCache(key: cacheKey, evaluation: evaluation)
             return evaluation
-        } catch {
-            return try await evaluateViaGETFallback(
-                draft: draft,
-                activeTeam: activeTeam,
-                settings: settings,
-                start: start
-            )
         }
     }
 
@@ -396,43 +321,19 @@ final class SlengineAPIClient {
         comfortKeys: Set<String> = []
     ) async -> PickHistoryEntry? {
         let side = (team == .blue) ? "a" : "b"
-        let beforeState = buildStateObject(from: beforeDraft, settings: settings)
-        let afterState = buildStateObject(from: afterDraft, settings: settings)
-
-        let gradeCalls: [[Any]] = [
-            ["pA", [Any](), 0],
-            ["zuege", [side], 0],
-            ["pA", [Any](), 1]
-        ]
-        let bodyDict: [String: Any] = [
-            "df": "all",
-            "sts": [beforeState, afterState],
-            "c": gradeCalls
-        ]
-
-        guard let bodyData = try? JSONSerialization.data(withJSONObject: bodyDict, options: []) else { return nil }
-        var req = URLRequest(url: Self.engineEndpoint)
-        req.httpMethod = "POST"
-        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        req.httpBody = bodyData
-
         do {
-            let (data, response) = try await session.data(for: req)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  (json["ok"] as? Bool) == true,
-                  let results = json["r"] as? [[String: Any]],
-                  results.count >= 3 else {
-                return nil
-            }
+            async let beforeJSON = fetchEngine(draft: beforeDraft, settings: settings, side: side, limit: 40, full: false)
+            async let afterJSON = fetchEngine(draft: afterDraft, settings: settings, side: side, limit: 1, full: false)
+            let before = try await beforeJSON
+            let after = try await afterJSON
 
-            let pBeforeBlue = extractDouble(results[0]) ?? 0.5
-            let pAfterBlue = extractDouble(results[2]) ?? pBeforeBlue
+            let pBeforeBlue = Self.number(before["chance"]) ?? 0.5
+            let pAfterBlue = Self.number(after["chance"]) ?? pBeforeBlue
             let pBeforeTeam = (team == .blue) ? pBeforeBlue : (1.0 - pBeforeBlue)
             let pAfterTeam = (team == .blue) ? pAfterBlue : (1.0 - pAfterBlue)
 
             let canonicalPicked = BrawlerCatalog.canonicalKey(pickedKey)
-            let arr = (results[1]["v"] as? [[String: Any]]) ?? []
+            let arr = (before["vorschlaege"] as? [[String: Any]]) ?? []
 
             var bestKey: String?
             var bestWert = 0.5
@@ -477,74 +378,65 @@ final class SlengineAPIClient {
         }
     }
 
-    private func buildStateObject(from draft: DraftSnapshot, settings: SlengineSettings) -> [String: Any] {
-        let sDict: [String: Any] = [
-            "a": draft.bluePicks,
-            "b": draft.redPicks,
-            "bans": draft.bans,
-            "ma": draft.mapKey,
-            "mo": draft.modeKey,
-            "erst": draft.firstPick == .blue ? "a" : "b",
-            "ra": settings.rankBlue,
-            "rb": settings.rankRed,
-            "modell": settings.model.rawValue,
-            "stil": settings.style.rawValue,
-            "fak": settings.factors.asDictionary
+    /// `GET /.netlify/functions/bs-slengine` (Build 816): open to the apps, unlike POST, which only accepts
+    /// requests from slesdrafts.com. Limit 3000 requests per IP and day, answers are cached for 10 minutes.
+    private func fetchEngine(
+        draft: DraftSnapshot,
+        settings: SlengineSettings,
+        side: String,
+        limit: Int,
+        full: Bool
+    ) async throws -> [String: Any] {
+        guard var components = URLComponents(url: Self.engineEndpoint, resolvingAgainstBaseURL: false) else {
+            throw SlengineAPIError.invalidURL
+        }
+        let f = settings.factors
+        let fak = [f.map, f.con, f.syn, f.pick, f.ban, f.risk].map { $0 ? "1" : "0" }.joined()
+        var items: [URLQueryItem] = [
+            URLQueryItem(name: "map", value: draft.mapKey),
+            URLQueryItem(name: "erst", value: draft.firstPick == .blue ? "a" : "b"),
+            URLQueryItem(name: "seite", value: side),
+            URLQueryItem(name: "n", value: String(max(1, min(40, limit)))),
+            URLQueryItem(name: "modell", value: settings.model.rawValue),
+            URLQueryItem(name: "stil", value: settings.style.rawValue),
+            URLQueryItem(name: "fak", value: fak)
         ]
-        return [
-            "S": sDict,
-            "gb": [String](),
-            "so": 0,
-            "lang": settings.english ? "en" : "de"
-        ]
-    }
+        if settings.rankBlue > 0 { items.append(URLQueryItem(name: "ra", value: String(settings.rankBlue))) }
+        if settings.rankRed > 0 { items.append(URLQueryItem(name: "rb", value: String(settings.rankRed))) }
+        if full { items.append(URLQueryItem(name: "voll", value: "1")) }
+        if !draft.bluePicks.isEmpty { items.append(URLQueryItem(name: "a", value: draft.bluePicks.joined(separator: ","))) }
+        if !draft.redPicks.isEmpty { items.append(URLQueryItem(name: "b", value: draft.redPicks.joined(separator: ","))) }
+        if !draft.bans.isEmpty { items.append(URLQueryItem(name: "bans", value: draft.bans.joined(separator: ","))) }
+        components.queryItems = items
+        guard let url = components.url else { throw SlengineAPIError.invalidURL }
 
-    private func postFern(state: [String: Any], calls: [[Any]]) async throws -> [[String: Any]] {
-        let bodyDict: [String: Any] = [
-            "df": "all",
-            "sts": [state],
-            "c": calls
-        ]
-        let bodyData = try JSONSerialization.data(withJSONObject: bodyDict, options: [])
-
-        var req = URLRequest(url: Self.engineEndpoint)
-        req.httpMethod = "POST"
-        req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        req.httpBody = bodyData
-
-        // 1 automatic retry on transient Wi-Fi / server hiccup so live drafts never drop recommendations
+        // 1 automatic retry on a transient Wi-Fi / server hiccup so live drafts never drop recommendations
         var lastError: Error = SlengineAPIError.decodingFailed
         for attempt in 0..<2 {
             do {
-                let (data, response) = try await session.data(for: req)
-                guard let http = response as? HTTPURLResponse else {
+                let (data, response) = try await session.data(from: url)
+                guard let http = response as? HTTPURLResponse else { throw SlengineAPIError.decodingFailed }
+                guard (200..<300).contains(http.statusCode) else { throw SlengineAPIError.httpError(http.statusCode) }
+                guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                     throw SlengineAPIError.decodingFailed
                 }
-                guard (200..<300).contains(http.statusCode) else {
-                    throw SlengineAPIError.httpError(http.statusCode)
+                guard (json["ok"] as? Bool) == true else {
+                    throw SlengineAPIError.serverError((json["fehler"] as? String) ?? (json["error"] as? String) ?? "unbekannt")
                 }
-
-                guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      (json["ok"] as? Bool) == true,
-                      let results = json["r"] as? [[String: Any]] else {
-                    throw SlengineAPIError.decodingFailed
-                }
-                return results
+                return json
+            } catch SlengineAPIError.httpError(let code) where code == 429 || code == 403 {
+                throw SlengineAPIError.httpError(code)
             } catch {
                 lastError = error
-                if attempt == 0 && !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 250_000_000)
-                }
+                if attempt == 0 { try? await Task.sleep(nanoseconds: 300_000_000) }
             }
         }
         throw lastError
     }
 
-    private func extractDouble(_ entry: [String: Any]?) -> Double? {
-        guard let v = entry?["v"] else { return nil }
-        if let d = v as? Double { return d }
-        if let n = v as? NSNumber { return n.doubleValue }
-        return nil
+    private static func number(_ value: Any?) -> Double? {
+        if let d = value as? Double { return d }
+        return (value as? NSNumber)?.doubleValue
     }
 
     private func extractConfidence(_ entry: [String: Any]?) -> Double {
@@ -571,7 +463,7 @@ final class SlengineAPIClient {
             guard !usedKeys.contains(key) else { continue }
             let sieg = (item["sieg"] as? Double) ?? (item["wert"] as? Double) ?? 0.5
             let jetzt = (item["jetzt"] as? Double) ?? sieg
-            let n = (item["n"] as? Int) ?? (item["nG"] as? Int) ?? 0
+            let n = (item["n"] as? Int) ?? (item["nG"] as? Int) ?? (item["daten"] as? Int) ?? 0
 
             var lineSteps: [LineStep] = []
             if let linie = item["linie"] as? [[String: Any]] {
@@ -667,58 +559,6 @@ final class SlengineAPIClient {
         return result.isEmpty ? recs : result
     }
 
-    private func extractReasons(from entry: [String: Any]) -> [PickReason] {
-        guard let v = entry["v"] as? [String: Any],
-              let list = v["l"] as? [[String: Any]] else {
-            return []
-        }
-        return list.compactMap { item in
-            guard let txt = item["txt"] as? String else { return nil }
-            let t = (item["t"] as? String) ?? "map"
-            let val = (item["v"] as? Double) ?? 0
-            return PickReason(type: t, value: val, text: txt)
-        }
-    }
-
-    private func extractAdvantage(from entry: [String: Any]) -> AdvantageBreakdown? {
-        guard let v = entry["v"] as? [String: Any] else { return nil }
-        let mapP = (v["map"] as? Double) ?? 0
-        let pickP = ((v["pick"] as? Double) ?? 0) + ((v["ban"] as? Double) ?? 0)
-        let synP = (v["syn"] as? Double) ?? 0
-        let conP = (v["con"] as? Double) ?? 0
-        let riskP = (v["risk"] as? Double) ?? 0
-        return AdvantageBreakdown(
-            mapPoints: mapP,
-            pickBanPoints: pickP,
-            synergyPoints: synP,
-            counterPoints: conP,
-            riskPoints: riskP
-        )
-    }
-
-    private func extractCounterGain(from entry: [String: Any]) -> Int? {
-        guard let v = entry["v"] as? [String: Any] else { return nil }
-        if let gain = v["gain"] as? Int { return gain }
-        if let n = v["gain"] as? NSNumber { return n.intValue }
-        return nil
-    }
-
-    private func extractLastPickDanger(from entry: [String: Any]) -> LastPickDanger? {
-        guard let v = entry["v"] as? [String: Any],
-              let rawKey = v["k"] as? String,
-              let kosten = v["kosten"] as? Double else {
-            return nil
-        }
-        // Only warn if last pick costs at least 3.0 percentage points
-        guard kosten <= -0.03 else { return nil }
-        let key = BrawlerCatalog.canonicalKey(rawKey)
-        return LastPickDanger(
-            counterKey: key,
-            counterName: BrawlerCatalog.displayName(for: key),
-            cost: abs(kosten)
-        )
-    }
-
     private func extractMatchups(from entry: [String: Any]) -> MatchupSummary? {
         guard let v = entry["v"] as? [String: Any],
               let wir = v["wir"] as? [String],
@@ -760,81 +600,6 @@ final class SlengineAPIClient {
         }
         return MatchupSummary(tau: tau, cells: cells, topThreatToUs: worstThreat)
     }
-
-    // MARK: - GET Fallback (`GET /.netlify/functions/bs-slengine?map=...`)
-
-    private func evaluateViaGETFallback(
-        draft: DraftSnapshot,
-        activeTeam: TeamColor?,
-        settings: SlengineSettings,
-        start: Date
-    ) async throws -> SlengineEvaluation {
-        var components = URLComponents(url: Self.engineEndpoint, resolvingAgainstBaseURL: false)
-        var queryItems: [URLQueryItem] = [
-            URLQueryItem(name: "map", value: draft.mapKey),
-            URLQueryItem(name: "erst", value: draft.firstPick == .blue ? "a" : "b"),
-            URLQueryItem(name: "n", value: "5"),
-            URLQueryItem(name: "schmal", value: "1")
-        ]
-        if !draft.bluePicks.isEmpty {
-            queryItems.append(URLQueryItem(name: "a", value: draft.bluePicks.joined(separator: ",")))
-        }
-        if !draft.redPicks.isEmpty {
-            queryItems.append(URLQueryItem(name: "b", value: draft.redPicks.joined(separator: ",")))
-        }
-        if !draft.bans.isEmpty {
-            queryItems.append(URLQueryItem(name: "bans", value: draft.bans.joined(separator: ",")))
-        }
-        if let team = activeTeam {
-            queryItems.append(URLQueryItem(name: "seite", value: team == .blue ? "a" : "b"))
-        }
-        components?.queryItems = queryItems
-        guard let url = components?.url else { throw SlengineAPIError.invalidURL }
-
-        let (data, response) = try await session.data(from: url)
-        guard let http = response as? HTTPURLResponse else { throw SlengineAPIError.decodingFailed }
-        guard (200..<300).contains(http.statusCode) else { throw SlengineAPIError.httpError(http.statusCode) }
-
-        let decoded = try JSONDecoder().decode(GetEngineResponse.self, from: data)
-        guard decoded.ok else {
-            throw SlengineAPIError.serverError(decoded.error ?? "unbekannt")
-        }
-
-        let recs = (decoded.vorschlaege ?? []).prefix(5).map { item in
-            let key = BrawlerCatalog.canonicalKey(item.k)
-            return PickRecommendation(
-                key: key,
-                displayName: BrawlerCatalog.displayName(for: key),
-                winChance: item.sieg,
-                instantChance: item.jetzt ?? item.sieg,
-                expectedLine: [],
-                gamesCount: 0,
-                reasons: [],
-                partnerKey: nil,
-                counterRankGain: 0,
-                lastPickDanger: nil
-            )
-        }
-
-        let banRecs = draft.phase == .ban ? banRecommendations(for: draft, english: settings.english) : []
-        let ms = Int((Date().timeIntervalSince(start) * 1000.0).rounded())
-
-        return SlengineEvaluation(
-            mapKey: draft.mapKey,
-            mapName: draft.mapName,
-            modeKey: draft.modeKey,
-            blueWinChance: decoded.chance ?? 0.5,
-            activeTeam: activeTeam,
-            isBanPhase: draft.phase == .ban,
-            isDoublePick: draft.isDoublePickTurn,
-            dataConfidence: 0.7,
-            recommendations: recs,
-            banRecommendations: banRecs,
-            topAdvantage: nil,
-            matchups: nil,
-            latencyMs: ms
-        )
-    }
 }
 
 // MARK: - Codable Wire Models
@@ -873,18 +638,4 @@ private struct BanPlanItem: Decodable {
     let k: String
     let roh: Double
     let pg: Double
-}
-
-private struct GetEngineResponse: Decodable {
-    let ok: Bool
-    let error: String?
-    let chance: Double?
-    let vorschlaege: [GetRecommendationItem]?
-}
-
-private struct GetRecommendationItem: Decodable {
-    let k: String
-    let name: String?
-    let sieg: Double
-    let jetzt: Double?
 }
