@@ -1,5 +1,6 @@
 package com.slesdrafts.slengine.vision
 
+import android.graphics.RectF
 import com.slesdrafts.slengine.model.MapCatalog
 import com.slesdrafts.slengine.model.TeamColor
 import com.slesdrafts.slengine.vision.TestAssets.Fit
@@ -81,6 +82,46 @@ class DraftRecognitionTest {
             if (r.bans.any { it.matchedKey != null }) problems += "$id: phantom ban ${r.bans.map { it.matchedKey }}"
         }
         if (problems.isNotEmpty()) fail(problems.joinToString("\n"))
+    }
+
+    /**
+     * Real 20:9 phone screenshot (user report "nothing recognized, not even the map"): the game scales the
+     * draft by height and cuts its bottom, so the lower probes are off-screen; the HUD sits over the grid.
+     */
+    @Test
+    fun widePhoneWithCutGridAndHud() {
+        val a = DraftFrameAnalyzer()
+        a.setOcclusion(RectF(1043f / 2000, 645f / 923, 1985f / 2000, 915f / 923))
+        val r = a.analyze(TestAssets.liveFrame("phone-wide-pick-brawlball-centerstage.jpg"))
+        println("wide phone → ${r.diagnosticSummary} bans=${r.bans.map { it.matchedKey }}")
+        assertTrue(r.diagnosticSummary, r.isDraftScreen && r.isPickPhase)
+        assertEquals("BRAWLBALL", r.modeColorHint)
+        assertEquals(listOf("VINCE", "LILY", "RICO", "BO", "SURGE", "AMBER"), r.bans.map { it.matchedKey })
+        assertTrue("picks ${r.picks.map { it.matchedKey }}", r.picks.all { it.matchedKey == null })
+        assertEquals(TeamColor.RED, r.detectedTurnTeam)
+        // Map header crop must land on the "BRAWL BALL / Center Stage" pill (OCR reads it from there).
+        val m = r.mapHeaderNormalizedRect!!
+        assertTrue("map rect $m", m.left in 0.37f..0.45f && m.top < 0.03f && m.right in 0.52f..0.60f && m.bottom in 0.08f..0.14f)
+    }
+
+    /**
+     * Real 3:2 tablet screenshot (user report "Shelly was banned, not Nori"): the HUD covers the blue team's
+     * lower rows. Before, its pixels were read as game and the whole grid was located wrongly.
+     */
+    @Test
+    fun tabletWithHudOverTheBlueTeam() {
+        val a = DraftFrameAnalyzer()
+        a.setOcclusion(RectF(5f / 2000, 352f / 1335, 675f / 2000, 775f / 1335))
+        val r = a.analyze(TestAssets.liveFrame("ipad-pick-brawlball-centerstage-shellyban.jpg"))
+        println("tablet + HUD → ${r.diagnosticSummary} bans=${r.bans.map { it.matchedKey }}")
+        assertTrue(r.diagnosticSummary, r.isDraftScreen && r.isPickPhase)
+        assertEquals("BRAWLBALL", r.modeColorHint)
+        assertEquals(listOf("SHELLY", null, null, null, null, null), r.bans.map { it.matchedKey })
+        assertTrue("picks ${r.picks.map { it.matchedKey }}", r.picks.all { it.matchedKey == null })
+        // Slots under the HUD carry no information: neither empty nor a brawler.
+        assertTrue(!r.picks[1].isEmpty && !r.picks[2].isEmpty)
+        val m = r.mapHeaderNormalizedRect!!
+        assertTrue("map rect $m", m.left in 0.40f..0.50f && m.top < 0.03f && m.right in 0.58f..0.66f)
     }
 
     /** Real phone screenshot (user report): phone held upright, game as a band in the middle, HUD on top. */

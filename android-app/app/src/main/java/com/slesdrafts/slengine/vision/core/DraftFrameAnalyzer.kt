@@ -4,6 +4,7 @@ import com.slesdrafts.slengine.model.TeamColor
 import com.slesdrafts.slengine.vision.ReferenceEngine
 import com.slesdrafts.slengine.vision.ReferenceMatcher
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -93,6 +94,42 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
     /** Per-slot match cache (`lvFindenC`), versioned by `matcher.catalogVersion`, only confirmed hits. */
     private val slotMatchCache = HashMap<String, CacheEntry>()
 
+    /**
+     * Android-only: part of the frame covered by our own floating HUD (normalized to the frame). The HUD is an
+     * overlay window, so MediaProjection captures it on top of the game; probes and slots under it are skipped
+     * instead of being read as "not blue / not red" or as a brawler.
+     */
+    @Volatile var occlusion: NormRect? = null
+
+    private var occX0 = 0
+    private var occY0 = 0
+    private var occX1 = -1
+    private var occY1 = -1
+
+    private fun updateOcclusion(w: Int, h: Int) {
+        val o = occlusion
+        if (o == null || o.width <= 0.0 || o.height <= 0.0) {
+            occX0 = 0; occY0 = 0; occX1 = -1; occY1 = -1
+            return
+        }
+        occX0 = floor(o.x * w).toInt() - 1
+        occY0 = floor(o.y * h).toInt() - 1
+        occX1 = ceil((o.x + o.width) * w).toInt() + 1
+        occY1 = ceil((o.y + o.height) * h).toInt() + 1
+    }
+
+    private fun isHidden(x: Int, y: Int): Boolean = x in occX0..occX1 && y in occY0..occY1
+
+    /** Share of the pixel box [x0,x1)×[y0,y1) under the HUD. */
+    private fun hiddenFraction(x0: Double, y0: Double, x1: Double, y1: Double): Double {
+        if (occX1 < occX0) return 0.0
+        val a = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+        if (a <= 0.0) return 0.0
+        val ix = max(0.0, min(x1, occX1 + 1.0) - max(x0, occX0.toDouble()))
+        val iy = max(0.0, min(y1, occY1 + 1.0) - max(y0, occY0.toDouble()))
+        return ix * iy / a
+    }
+
     fun resetCache() {
         cachedNormalizedRect = null
         cachedFrameWidth = 0
@@ -115,6 +152,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val w = frame.width
         val h = frame.height
         if (w < 120 || h < 80 || frame.pixels.size < w * h * 4) return EMPTY_RESULT
+        updateOcclusion(w, h)
 
         // Flash / whiteout detection before touching caches or matching.
         val sameResolution = cachedFrameWidth == w && cachedFrameHeight == h
@@ -300,7 +338,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         for (p in PROBEN) {
             val x = rnd(p.x / REF_W * w)
             val y = rnd(oy + p.y / REF_H * rh)
-            if (x < 0 || y < 0 || x >= frame.width || y >= frame.height) continue
+            if (x < 0 || y < 0 || x >= frame.width || y >= frame.height || isHidden(x, y)) continue
             visible++
             if (p.c == "r") visibleRed++
             if (probeMatches(px, frame.width, x, y, p.c)) {
@@ -490,17 +528,21 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val h = frame.height
         val px = frame.pixels
         var s = 0
+        var visible = 0
         for ((i, p) in PROBEN.withIndex()) {
             val x = rnd(rx + p.x / REF_W * rw)
             val y = rnd(ry + p.y / REF_H * rh)
-            if (x < 0 || y < 0 || x >= w || y >= h) return -1
+            // Android deviation: phones (and 3:2 tablets) cut the bottom of the grid, and the floating HUD may
+            // cover part of it. Probes there cannot count; iOS rejected the whole candidate (-1).
+            if (x < 0 || y < 0 || x >= w || y >= h || isHidden(x, y)) continue
+            visible++
             if (probeMatches(px, w, x, y, p.c)) {
                 s++
             } else if (s + PROBEN.size - i - 1 < minTarget) {
                 return s
             }
         }
-        return s
+        return if (visible >= 5) s else -1
     }
 
     private fun edgeCount(frame: RgbaFrame, rx: Double, ry: Double, rw: Double): Int {
@@ -511,7 +553,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         for (q in KANTEN) {
             val x = rnd(rx + q.x / REF_W * rw)
             val y = rnd(ry + q.y / REF_H * rh)
-            if (x < 0 || y < 0 || x >= w || y >= h) continue
+            if (x < 0 || y < 0 || x >= w || y >= h || isHidden(x, y)) continue
             if (probeMatches(frame.pixels, w, x, y, q.c)) n++
         }
         return n
@@ -524,7 +566,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         for (p in PROBEN + KANTEN) {
             val x = rnd(rect.x + p.x / REF_W * rect.w)
             val y = rnd(rect.y + p.y / REF_H * rect.h)
-            if (x < 0 || y < 0 || x >= w || y >= h) continue
+            if (x < 0 || y < 0 || x >= w || y >= h || isHidden(x, y)) continue
             if (probeMatches(frame.pixels, w, x, y, p.c)) n++
         }
         return n
@@ -689,7 +731,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                 while (dx <= 6.0) {
                     val xx = rnd(x0(gx + dx))
                     val yy = rnd(y0(gy + dy))
-                    if (xx >= 0 && yy >= 0 && xx < w && yy < h) {
+                    if (xx >= 0 && yy >= 0 && xx < w && yy < h && !isHidden(xx, yy)) {
                         val j = (yy * w + xx) * 4
                         rr += u(px, j); gg += u(px, j + 1); bb += u(px, j + 2); n += 1
                     }
@@ -697,8 +739,9 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                 }
                 dy += 3.0
             }
-            return if (n > 0) doubleArrayOf(rr / n, gg / n, bb / n) else doubleArrayOf(0.0, 0.0, 0.0)
+            return if (n > 0) doubleArrayOf(rr / n, gg / n, bb / n) else doubleArrayOf(-1.0, -1.0, -1.0)
         }
+        fun seen(q: DoubleArray) = mittel(q[0], q[1])[0] >= 0.0
 
         var rotN = RED_POINTS.count { q -> val c = mittel(q[0], q[1]); teamRot(c[0], c[1], c[2]) }
         if (rotN < 2) {
@@ -706,11 +749,14 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             rotN = max(rotN, phoneRotN)
         }
         val blauN = BLUE_POINTS.count { q -> val c = mittel(q[0], q[1]); teamBlau(c[0], c[1], c[2]) }
+        // Android deviation: points under the HUD cannot vote, so the bar of 2 drops to what is visible (min 1).
+        val redNeeded = max(1, min(2, max(RED_POINTS.count(::seen), PHONE_RED_POINTS.count(::seen))))
+        val blueNeeded = max(1, min(2, BLUE_POINTS.count(::seen)))
 
         val mapColors = MAP_COLOR_POINTS.map { mittel(it[0], it[1]) }
         val modeHint = detectModeFromColors(mapColors)
 
-        if (rotN < 2 || blauN < 2) {
+        if (rotN < redNeeded || blauN < blueNeeded) {
             return FrameAnalysisResult(
                 gameRect = r, isDraftScreen = false, isBanPhase = false, isPickPhase = false,
                 picks = emptyList(), bans = emptyList(), detectedFirstPick = null, detectedTurnTeam = null,
@@ -746,10 +792,17 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
 
         // 6 pick slots.
         val pickReadings = ArrayList<SlotReading>(6)
+        val pickHidden = BooleanArray(6)
         for (i in 0 until 6) {
             val r0 = pickRect(i)
             val isBlue = i < 3
             val centerVec = extractFeatureVector(frame, X(r0[0]), Y(r0[1]), X(r0[2]), Y(r0[3]))
+            if (hiddenFraction(X(r0[0]), Y(r0[1]), X(r0[2]), Y(r0[3])) > 0.25) {
+                // Under the HUD: no information (neither empty nor a brawler), the tracker keeps what it had.
+                pickHidden[i] = true
+                pickReadings.add(SlotReading(false, false, 0.0, 0.0, null, 0f, centerVec))
+                continue
+            }
 
             var t = 0
             var tf = 0
@@ -835,9 +888,10 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val kopf = readHeader(frame, ::X, ::Y)
         val pickKopf = kopf.first < 0.03 && kopf.second > 0.02
         val banKopf = kopf.first >= 0.03
-        val allPicksEmpty = pickReadings.all { it.isEmpty }
+        val visiblePicks = pickReadings.filterIndexed { i, _ -> !pickHidden[i] }
+        val allPicksEmpty = visiblePicks.all { it.isEmpty }
         val hasLockedPick = pickReadings.any { it.isLocked }
-        val hasRedPickOrHover = pickReadings.takeLast(3).any { !it.isEmpty }
+        val hasRedPickOrHover = pickReadings.withIndex().any { (i, p) -> i >= 3 && !pickHidden[i] && !p.isEmpty }
         val isBanPhase = !hasLockedPick && !hasRedPickOrHover && ((allPicksEmpty && !pickKopf) || banKopf)
 
         // 6 ban slots.
@@ -846,6 +900,10 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             val r0 = banRect(i)
             val bw = r0[2] - r0[0]
             val bh = r0[3] - r0[1]
+            if (hiddenFraction(X(r0[0]), Y(r0[1]), X(r0[2]), Y(r0[3])) > 0.25) {
+                banReadings.add(BanReading(true, false, 0.0, null, 0f, FloatArray(0)))
+                continue
+            }
             val ix = doubleArrayOf(r0[0], r0[1], r0[0] + bw * 0.72, r0[1] + bh * 0.8)
             val syRatio = redBanRatio(frame, X(r0[0] + bw * 0.5), Y(r0[1] + bh * 0.4), X(r0[2] + 12), Y(r0[3] + 12))
             val hasSym = syRatio > 0.105

@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -350,6 +351,7 @@ class LiveOverlayService : Service() {
         // The capture is already at analysis size (LiveCaptureSize); never scale it down again.
         if (!frameBuffer.loadFromBitmap(bitmap, max(captureW, captureH))) return
         val (lockedPicks, lockedBans) = tracker.confirmedExclusions
+        analyzer.setOcclusion(hudNormRect)
         val analysis = analyzer.analyze(frameBuffer, lockedPicks, lockedBans)
 
         if (analysis.isTransientFlash) {
@@ -451,7 +453,7 @@ class LiveOverlayService : Service() {
                 val p = hudParams
                 val v = hudView
                 if (p != null && v != null && !v.isMinimized &&
-                    p.x >= resources.displayMetrics.widthPixels - p.width - dp(2) && totalDx > dp(48)
+                    p.x >= screenW() - p.width - dp(2) && totalDx > dp(48)
                 ) {
                     v.setMinimized(true)
                 }
@@ -473,7 +475,7 @@ class LiveOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             // Top-right corner (like the iPad picture-in-picture default), away from the draft's own buttons.
-            x = max(0, resources.displayMetrics.widthPixels - w - dp(HUD_MARGIN_DP))
+            x = max(0, screenW() - w - dp(HUD_MARGIN_DP))
             y = dp(HUD_MARGIN_DP)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -483,6 +485,7 @@ class LiveOverlayService : Service() {
         windowManager?.addView(view, params)
         hudView = view
         hudParams = params
+        publishHudRect()
 
         stateCollectJob?.cancel()
         stateCollectJob = serviceScope.launch {
@@ -500,16 +503,51 @@ class LiveOverlayService : Service() {
         val v = hudView ?: return
         val p = hudParams ?: return
         val (w, h) = v.desiredSizePx()
-        val dm = resources.displayMetrics
+        val dm = screenSize()
         p.width = w
         p.height = h
-        p.x = if (v.isMinimized) max(0, dm.widthPixels - w) else max(0, dm.widthPixels - w - dp(HUD_MARGIN_DP))
-        p.y = p.y.coerceIn(0, max(0, dm.heightPixels - h))
+        p.x = if (v.isMinimized) max(0, dm.x - w) else max(0, dm.x - w - dp(HUD_MARGIN_DP))
+        p.y = p.y.coerceIn(0, max(0, dm.y - h))
         restoreX = -1
         try {
             wm.updateViewLayout(v, p)
         } catch (_: Exception) {
         }
+        publishHudRect()
+    }
+
+    /**
+     * Real screen size in px, like the capture. `resources.displayMetrics` of the service can be stale or
+     * smaller than the screen (seen on a tablet: the collapsed tab stuck in the middle of the screen).
+     */
+    private fun screenSize(): android.graphics.Point {
+        val pt = android.graphics.Point()
+        try {
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager?.defaultDisplay?.getRealMetrics(dm)
+            pt.set(dm.widthPixels, dm.heightPixels)
+        } catch (_: Exception) {
+        }
+        if (pt.x <= 0 || pt.y <= 0) pt.set(resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+        return pt
+    }
+
+    private fun screenW(): Int = screenSize().x
+
+    /** Where the HUD sits, normalized to the screen = to the capture. Recognition skips that area. */
+    @Volatile private var hudNormRect: RectF? = null
+
+    private fun publishHudRect() {
+        val p = hudParams
+        if (p == null || hudView == null) {
+            hudNormRect = null
+            return
+        }
+        val s = screenSize()
+        val sw = max(1, s.x).toFloat()
+        val sh = max(1, s.y).toFloat()
+        hudNormRect = RectF(p.x / sw, p.y / sh, (p.x + p.width) / sw, (p.y + p.height) / sh)
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).roundToInt()
@@ -519,32 +557,34 @@ class LiveOverlayService : Service() {
         val wm = windowManager ?: return
         val v = hudView ?: return
         val p = hudParams ?: return
-        val dm = resources.displayMetrics
+        val dm = screenSize()
         if (minimized) {
             restoreX = p.x
-            p.x = max(0, dm.widthPixels - p.width)
+            p.x = max(0, dm.x - p.width)
         } else {
-            val fallback = dm.widthPixels - p.width - dp(HUD_MARGIN_DP)
-            p.x = (if (restoreX >= 0) restoreX else fallback).coerceIn(0, max(0, dm.widthPixels - p.width))
+            val fallback = dm.x - p.width - dp(HUD_MARGIN_DP)
+            p.x = (if (restoreX >= 0) restoreX else fallback).coerceIn(0, max(0, dm.x - p.width))
         }
-        p.y = p.y.coerceIn(0, max(0, dm.heightPixels - p.height))
+        p.y = p.y.coerceIn(0, max(0, dm.y - p.height))
         try {
             wm.updateViewLayout(v, p)
         } catch (_: Exception) {
         }
+        publishHudRect()
     }
 
     private fun dragOverlayBy(dx: Int, dy: Int) {
         val wm = windowManager ?: return
         val v = hudView ?: return
         val p = hudParams ?: return
-        val dm = resources.displayMetrics
-        p.x = if (v.isMinimized) max(0, dm.widthPixels - p.width) else (p.x + dx).coerceIn(0, max(0, dm.widthPixels - p.width))
-        p.y = (p.y + dy).coerceIn(0, max(0, dm.heightPixels - p.height))
+        val dm = screenSize()
+        p.x = if (v.isMinimized) max(0, dm.x - p.width) else (p.x + dx).coerceIn(0, max(0, dm.x - p.width))
+        p.y = (p.y + dy).coerceIn(0, max(0, dm.y - p.height))
         try {
             wm.updateViewLayout(v, p)
         } catch (_: Exception) {
         }
+        publishHudRect()
     }
 
     private fun resizeOverlay(w: Int, h: Int) {
@@ -553,13 +593,14 @@ class LiveOverlayService : Service() {
         val p = hudParams ?: return
         p.width = w
         p.height = h
-        val dm = resources.displayMetrics
-        p.x = if (v.isMinimized) max(0, dm.widthPixels - w) else p.x.coerceIn(0, max(0, dm.widthPixels - w))
-        p.y = p.y.coerceIn(0, max(0, dm.heightPixels - h))
+        val dm = screenSize()
+        p.x = if (v.isMinimized) max(0, dm.x - w) else p.x.coerceIn(0, max(0, dm.x - w))
+        p.y = p.y.coerceIn(0, max(0, dm.y - h))
         try {
             wm.updateViewLayout(v, p)
         } catch (_: Exception) {
         }
+        publishHudRect()
     }
 
     private fun stopEverything() {
@@ -572,6 +613,7 @@ class LiveOverlayService : Service() {
             }
         }
         hudView = null
+        hudNormRect = null
         hudParams = null
 
         virtualDisplay?.release()

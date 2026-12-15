@@ -107,6 +107,18 @@ class DraftFrameAnalyzer {
 
     fun resetCache() = core.resetCache()
 
+    /**
+     * Part of the frame covered by the floating HUD, normalized 0…1 (left, top, right, bottom), or null.
+     * MediaProjection records the overlay too, so recognition skips that area.
+     */
+    fun setOcclusion(r: RectF?) {
+        core.occlusion = r?.let {
+            com.slesdrafts.slengine.vision.core.NormRect(
+                it.left.toDouble(), it.top.toDouble(), (it.right - it.left).toDouble(), (it.bottom - it.top).toDouble(),
+            )
+        }
+    }
+
     fun analyze(
         frame: ArgbFrameBuffer,
         lockedPicksBySlot: Map<Int, String> = emptyMap(),

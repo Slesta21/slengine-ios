@@ -134,4 +134,12 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   Drehen wird der virtuelle Bildschirm deshalb nur per `resize` + neuer `ImageReader`-Fläche angepasst (vorher: Absturz,
   Overlay weg). Das Overlay springt danach wieder nach oben rechts. Testbild `phone-portrait-ban-bounty-hideout.jpg`
   (Handy hochkant, Spiel als Band, HUD darüber) wird als Ban-Phase / Bounty erkannt.
-- Offen: echter Handy-Screenshot (20:9 quer) mitten im Draft als weiterer Testfall; Emulator-Smoke-Test in Actions.
+- **Nutzer-Screenshots (Dezember 2026):** (1) 20:9-Handy: das Spiel schneidet den Draft unten ab; `probeCount`
+  verwarf deshalb jeden Kandidaten (Probe außerhalb → −1), nichts wurde erkannt, auch die Map-Ausschnitt-Position
+  war falsch. Jetzt zählen nur sichtbare Proben (min. 5). (2) 3:2-Tablet: MediaProjection nimmt unser HUD mit auf;
+  es lag über dem blauen Team und hat die Suche verfälscht. Der Dienst gibt die HUD-Position als `occlusion` an den
+  Analyzer; Proben und Slots darunter werden übersprungen (Slot = „keine Info“, Tracker behält den Stand).
+  (3) Die zugeklappte Lasche stand mitten im Bild: `resources.displayMetrics` des Dienstes war kleiner als der
+  Bildschirm; Position jetzt aus `getRealMetrics` wie die Aufnahme. Tests: `widePhoneWithCutGridAndHud`,
+  `tabletWithHudOverTheBlueTeam`.
+- Offen: Emulator-Smoke-Test in Actions.
