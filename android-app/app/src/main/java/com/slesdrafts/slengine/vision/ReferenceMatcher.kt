@@ -43,9 +43,9 @@ object ReferenceMatcher {
         if (readCache("sle-ref.json")?.let { engine.loadRef(it) } != true) {
             asset("sle-ref.json")?.let { engine.loadRef(it) }
         }
-        if (readCache("live-standard.json")?.let { engine.loadStandard(it) } != true) {
-            asset("live-standard.json")?.let { engine.loadStandard(it) }
-        }
+        // Bundled first, then the cache: a cached online set that is older than the bundled one is rejected.
+        asset("live-standard.json")?.let { engine.loadStandard(it) }
+        readCache("live-standard.json")?.let { engine.loadStandard(it) }
         readCache("community.json")?.let { engine.loadCommunity(it) }
     }
 

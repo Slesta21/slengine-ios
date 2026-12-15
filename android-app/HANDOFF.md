@@ -149,4 +149,8 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   eigenständig geschrieben, u. a. First Pick: iOS braucht 3 stabile Frames zum Setzen und 5 zum Ändern, Phasen-
   wechsel erst nach 18 Ban-Frames, Pick-Entsperren nach 3 Frames ohne Haken, Ban-Selbstkorrektur nach 3 Frames). HUD-Größe: Pinch auf der Karte oder Griff unten rechts, 0,55–1,35, Standard 0,82, gespeichert in
   `slengine_hud/hud_scale`.
+- **Nori-Fehler (Dezember 2026):** Shelly- und Bull-Banns wurden auf dem Gerät als Nori angezeigt. Ursache: Der Online-
+  Refresh `bs-live-muster?standard=1` (t = 1794918307904, 495 Bans) ist älter als das gebündelte `live-standard.json`
+  (t = 1795715659074, 540 Bans) und hat es ersetzt (iOS macht das genauso). Jetzt wird ein Standard-Satz mit älterem
+  `t` abgelehnt; geladen wird erst das Asset, dann der Cache. Test `olderOnlineStandardDoesNotReplaceBundledBans`.
 - Offen: Emulator-Smoke-Test in Actions.

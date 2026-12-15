@@ -174,6 +174,7 @@ class DraftRecognitionTest {
         val shots = listOf(
             "phone-pick-gemgrab-hover-frank.jpg", "phone-pick-gemgrab-hover-bea.jpg",
             "phone-pick-gemgrab-hover-leon.jpg", "phone-pick-gemgrab-empty.jpg",
+            "phone-pick-gemgrab-gemfort-hover.jpg",
         )
         val hud = NormRect(1125.0 / 2000, 0.0, 875.0 / 2000, 490.0 / 923)
         var blueFp = 0
@@ -187,7 +188,7 @@ class DraftRecognitionTest {
             assertTrue("never Red first: ${r.detectedFirstPick}", r.detectedFirstPick != TeamColor.RED)
             if (r.detectedFirstPick == TeamColor.BLUE) blueFp++
         }
-        assertTrue("Blue first pick read in $blueFp of 4", blueFp >= 3)
+        assertTrue("Blue first pick read in $blueFp of ${shots.size}", blueFp >= 3)
     }
 
     /** A wrongly confirmed First Pick is corrected once the frames keep showing the other team. */
@@ -210,6 +211,24 @@ class DraftRecognitionTest {
         }
         assertEquals(TeamColor.BLUE, snap!!.firstPick)
         assertEquals(listOf("BULL"), snap!!.blueBans)
+    }
+
+    /**
+     * User report "Shelly / Bull banned, app shows Nori": the online standard set was older than the bundled one
+     * and replaced it. An older set must be rejected; the bans then stay Shelly and Bull.
+     */
+    @Test
+    fun olderOnlineStandardDoesNotReplaceBundledBans() {
+        val engine = ReferenceMatcher.engine
+        val bundled = engine.standardStamp
+        assertNotNull("bundled live-standard.json has t", bundled)
+        val olderOnline = """{"standard":{"t":${bundled!! - 797_351_170L},"p":[],"m":[],"b":[{"k":"NORI","v":[${List(300) { (it % 7) * 10 - 30 }.joinToString(",")}]}]},"t":24}"""
+        assertTrue("older set rejected", !engine.loadStandard(olderOnline))
+        assertEquals(bundled, engine.standardStamp)
+        val shelly = analyzeCore("ipad-pick-brawlball-centerstage-shellyban.jpg", NormRect(5.0 / 2000, 352.0 / 1335, 670.0 / 2000, 423.0 / 1335))
+        assertEquals("SHELLY", shelly.bans[0].matchedKey)
+        val bull = analyzeCore("phone-pick-gemgrab-empty.jpg", NormRect(1125.0 / 2000, 0.0, 875.0 / 2000, 490.0 / 923))
+        assertEquals("BULL", bull.bans[0].matchedKey)
     }
 
     @Test

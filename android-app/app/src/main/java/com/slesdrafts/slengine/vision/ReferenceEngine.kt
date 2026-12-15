@@ -77,9 +77,22 @@ class ReferenceEngine {
     }
 
     /** Wrapped `{standard:{p,b,m}}` (`bs-live-muster?standard=1`) or flat `{p,b,m}` (bundled `live-standard.json`). */
+    /** Creation time `t` (ms) of the loaded standard vectors, or null if unknown. */
+    @Volatile var standardStamp: Long? = null
+        private set
+
+    /**
+     * Android deviation: an incoming set whose `t` is older than the loaded one is rejected. On iOS the
+     * online `bs-live-muster?standard=1` replaces the bundled `live-standard.json` even when it is older; in
+     * December 2026 the online set (t = 1794918307904, 495 bans) was older than the bundled one
+     * (t = 1795715659074, 540 bans) and read real Shelly and Bull bans as Nori.
+     */
     fun loadStandard(json: String): Boolean {
         val root = runCatching { MiniJson.parse(json).jsonObject() }.getOrNull() ?: return false
         val body = root["standard"].jsonObject() ?: root
+        val stamp = (body["t"] as? Number)?.toLong()?.takeIf { it > 1_000_000_000_000L }
+        val current = standardStamp
+        if (stamp != null && current != null && stamp < current) return false
         val picks = decodeStandardMatrix(entries(body["p"]), 300, normalizeBrawlerKey = true)
         val bans = decodeStandardMatrix(entries(body["b"]), 300, normalizeBrawlerKey = true)
         val maps = decodeStandardMatrix(entries(body["m"]), 480, normalizeBrawlerKey = false)
@@ -90,6 +103,7 @@ class ReferenceEngine {
             if (!maps.isEmpty) standardMapMatrix = maps
             catalogVersionValue++
         }
+        if (stamp != null) standardStamp = stamp
         return true
     }
 
