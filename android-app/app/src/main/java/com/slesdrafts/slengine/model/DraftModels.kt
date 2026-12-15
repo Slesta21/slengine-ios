@@ -204,18 +204,25 @@ data class SlengineEvaluation(
         }
 }
 
+/** iOS `SlengineStyle` (website styles); old Android values are mapped on load. */
 enum class SlengineStyle(val apiValue: String, val labelDe: String, val labelEn: String) {
-    NORMAL("normal", "Ausgewogen", "Balanced"),
-    SAFE("sicher", "Sicher", "Safe"),
-    AGGRESSIVE("aggressiv", "Aggressiv", "Aggressive");
+    ZAHLEN("zahlen", "Zahlen", "Numbers"),
+    SICHER("sicher", "Sicher", "Safe"),
+    KONTER("konter", "Konter", "Counter"),
+    TEAM("team", "Team", "Team"),
+    META("meta", "Meta", "Meta"),
+    AUTO("auto", "Auto", "Auto");
 
     companion object {
-        fun fromApi(raw: String?): SlengineStyle = entries.firstOrNull { it.apiValue == raw } ?: NORMAL
+        fun fromApi(raw: String?): SlengineStyle = when (raw) {
+            "aggressiv" -> KONTER
+            else -> entries.firstOrNull { it.apiValue == raw } ?: ZAHLEN
+        }
     }
 }
 
 data class SlengineSettings(
-    val style: SlengineStyle = SlengineStyle.NORMAL,
+    val style: SlengineStyle = SlengineStyle.ZAHLEN,
     val model: String = "kombi",
     val rankBlue: Int = 0, // 0 = Any, 1..7 = Bronze..Pro
     val rankRed: Int = 0,
