@@ -332,8 +332,8 @@ class DraftFrameAnalyzer {
         val rw = rect.width().toDouble()
         val rh = rect.height().toDouble()
 
-        fun xCoord(u: Double): Double = rx + u / REF_W * rw
-        fun yCoord(v: Double): Double = ry + v / REF_H * rh
+        val xCoord: (Double) -> Double = { u -> rx + u / REF_W * rw }
+        val yCoord: (Double) -> Double = { v -> ry + v / REF_H * rh }
 
         // Map header crop (clipped right at X(1260) to dodge any top-right overlay!)
         val mapCrop = RectF(
@@ -353,8 +353,8 @@ class DraftFrameAnalyzer {
             )
         }
 
-        val modeHint = detectModeColor(frame, ::xCoord, ::yCoord)
-        val mapTextVectors = extractMapTextVectors(frame, ::xCoord, ::yCoord)
+        val modeHint = detectModeColor(frame, xCoord, yCoord)
+        val mapTextVectors = extractMapTextVectors(frame, xCoord, yCoord)
         val curVer = ReferenceMatcher.catalogVersion
 
         // Read all 6 pick slots
@@ -453,7 +453,7 @@ class DraftFrameAnalyzer {
         }
 
         // Phase detection
-        val (kopfGelb, kopfSchrift) = readHeader(frame, ::xCoord, ::yCoord)
+        val (kopfGelb, kopfSchrift) = readHeader(frame, xCoord, yCoord)
         val pickKopf = kopfGelb < 0.03 && kopfSchrift > 0.02
         val banKopf = kopfGelb >= 0.03
         val allPicksEmpty = pickReadings.all { it.isEmpty }
@@ -566,8 +566,8 @@ class DraftFrameAnalyzer {
         }
 
         // First/Last Pick digit reading on Blue Row 3 (`5` -> Blue FP, `6` -> Red FP)
-        val digitFP = readPickDigit5Or6(frame, ::xCoord, ::yCoord)
-        val turnTeam = detectTurnHeaderTeam(frame, ::xCoord, ::yCoord)
+        val digitFP = readPickDigit5Or6(frame, xCoord, yCoord)
+        val turnTeam = detectTurnHeaderTeam(frame, xCoord, yCoord)
 
         return FrameAnalysisResult(
             gameRect = normRect,

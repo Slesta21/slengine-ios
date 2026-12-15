@@ -470,8 +470,7 @@ class FloatingHudView(
         }
 
         val isStaleTurn = state.isEvaluating && eval != null && snap != null && eval.activeTeam != snap.currentTurnTeam
-        val topPick = if (isStaleTurn) null else eval?.picks?.firstOrNull()
-        if (topPick == null) {
+        if (eval == null || isStaleTurn || eval.picks.isEmpty()) {
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.color = cMuted
             textPaint.textSize = dp(11f)
@@ -479,6 +478,7 @@ class FloatingHudView(
             canvas.drawText(msg, rightRect.centerX(), rightRect.centerY(), textPaint)
             return
         }
+        val topPick = eval.picks.first()
 
         val isRedTurn = eval.activeTeam == TeamColor.RED
         val hasDuo = !topPick.partnerKey.isNullOrEmpty()
@@ -750,17 +750,17 @@ class FloatingHudView(
         val topY = drawHeaderBar(canvas, w)
         val pad = dp(8f)
         val eval = state.evaluation
-        val topPick = eval?.picks?.firstOrNull()
         val cy = topY + dp(4f)
         val pSize = dp(44f)
 
-        if (topPick == null) {
+        if (eval == null || eval.picks.isEmpty()) {
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.color = cMuted
             textPaint.textSize = dp(11f)
             canvas.drawText(state.statusText, w / 2f, topY + (h - topY) / 2f, textPaint)
             return
         }
+        val topPick = eval.picks.first()
 
         val p1 = RectF(pad, cy, pad + pSize, cy + pSize)
         drawRoundedBitmap(canvas, bitmapCache.get("b:${topPick.key}"), p1, dp(9f), cSurface, topPick.displayName.take(2))
