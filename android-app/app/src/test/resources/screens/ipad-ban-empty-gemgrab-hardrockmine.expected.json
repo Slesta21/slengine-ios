@@ -1,0 +1,12 @@
+{
+  "image": "ipad-ban-empty-gemgrab-hardrockmine.jpg",
+  "layout": "iPad",
+  "phase": "ban",
+  "mode": "GEMGRAB",
+  "map": "HARDROCKMINE",
+  "bluePicks": [null, null, null],
+  "redPicks": [null, null, null],
+  "blueBans": [null, null, null],
+  "redBans": [null, null, null],
+  "notes": "Ban-Phase am Anfang, noch nichts gebannt. 2000×1335 ist flacher als die iPad-Referenz (2000×1397): das Spiel schneidet unten ab. Das Raster wird mit der Breite skaliert."
+}

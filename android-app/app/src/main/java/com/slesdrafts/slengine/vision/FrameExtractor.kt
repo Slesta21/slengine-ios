@@ -14,12 +14,25 @@ object FrameExtractor {
     /** Live capture: longest edge ≤ 960 px ("crisp ban icons at ~2.5 MB"). */
     const val LIVE_MAX_LONG_SIDE = 960
 
+    /** Short side kept for flat screens (iPad reference: 960×670). */
+    const val LIVE_MIN_SHORT_SIDE = 670.0
+
+    /** Upper bound for the long side on flat screens. */
+    const val LIVE_MAX_LONG_SIDE_WIDE = 1600
+
     /** Screenshot import: width ≤ 1200 px (`extractRGBA(from: CGImage, maxWidth: 1200)`). */
     const val SCREENSHOT_MAX_WIDTH = 1200
 
     /** Target size for live frames (iOS `extractRGBA(from sampleBuffer, maxWidth: 960)`). */
     fun liveTargetSize(width: Int, height: Int, maxLongSide: Int = LIVE_MAX_LONG_SIDE): Pair<Int, Int> {
-        val scale = min(1.0, maxLongSide.toDouble() / max(width, height))
+        // Android deviation: on wide phones (20:9) a 960 px long side leaves the draft only ~430 px high and
+        // the small portraits stop matching. Keep the short side at ≥ LIVE_MIN_SHORT_SIDE (long side ≤ 1600).
+        val longSide = max(width, height).toDouble()
+        val shortSide = min(width, height).toDouble()
+        val wanted = if (maxLongSide == LIVE_MAX_LONG_SIDE) {
+            min(LIVE_MAX_LONG_SIDE_WIDE.toDouble(), max(maxLongSide.toDouble(), LIVE_MIN_SHORT_SIDE * longSide / shortSide))
+        } else maxLongSide.toDouble()
+        val scale = min(1.0, wanted / longSide)
         return max(1, (width * scale).roundToInt()) to max(1, (height * scale).roundToInt())
     }
 

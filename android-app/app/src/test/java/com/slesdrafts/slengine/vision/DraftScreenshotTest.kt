@@ -113,7 +113,7 @@ class DraftScreenshotTest {
 
     @Test
     fun liveModeLocksAfterRepeatedFrames() {
-        val e = allExpected().first()
+        val e = allExpected().first { it.str("phase") == "pick" }
         val frame = TestAssets.frame(e.str("image")!!)
         val analyzer = DraftFrameAnalyzer(TestAssets.matcher)
         val tracker = DraftStateTracker()

@@ -149,7 +149,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceMatcher = ReferenceMatche
         var gameRect: GameRect? = null
         val norm = cachedNormalizedRect
         if (!forceRescanRect && sameResolution && norm != null) {
-            val fullTab = if (norm.width < 0.96) vollTab(frame) else null
+            val fullTab = if (norm.width < 0.96 && !isFlatFrame(frame)) vollTab(frame) else null
             if (fullTab != null) {
                 gameRect = fullTab
                 cacheRect(fullTab, w, h, frame)
@@ -244,33 +244,69 @@ class DraftFrameAnalyzer(private val matcher: ReferenceMatcher = ReferenceMatche
     // ── Auto game rect search (`suchRect`) ──
 
     private fun findGameRect(frame: RgbaFrame): GameRect? {
-        vollTab(frame)?.let { return it }
+        // Android deviation: on screens flatter than the reference the grid may be scaled by height (phones,
+        // 16:10 tablets) or by width with the bottom cut (2000×1335). The red-box search measures the real
+        // scale, so it goes first there; iOS only reaches it after `vollTab` failed.
+        val flat = isFlatFrame(frame)
+        if (!flat) vollTab(frame)?.let { return it }
         suchRectBreit(frame)?.let { rb ->
             val refined = kantenFein(frame, rb)
             return if (refined != null) GameRect(refined.x, refined.y, refined.w, refined.h, true, false) else rb
         }
+        if (flat) vollTab(frame)?.let { return it }
         return suchRectTab(frame)
     }
 
-    /** PiP-tolerant full-screen iPad check (≥ 5/9 probes, ≥ 2 blue + 2 red). */
+    private fun isFlatFrame(frame: RgbaFrame): Boolean =
+        frame.height.toDouble() / frame.width < REF_ASPECT * 0.97
+
+    /**
+     * PiP-tolerant full-screen check (≥ 5/9 probes, ≥ 2 blue + 2 red).
+     *
+     * Android deviation from iOS (`min(h, w * ar)` and a ±10 % aspect gate): Android screens come in many
+     * shapes. The draft grid is scaled with the width; on flatter screens (2000×1335, 16:10) the game cuts
+     * the bottom, on taller ones (4:3) the extra space sits below or around the grid. So the grid height is
+     * always `w * ar`, the gate is −15 %…+20 %, a vertically centred placement is tried as well, and probes
+     * that fall outside the frame are skipped.
+     */
     private fun vollTab(frame: RgbaFrame): GameRect? {
         val w = frame.width.toDouble()
         val h = frame.height.toDouble()
         val ratio = h / w
-        if (abs(ratio - REF_ASPECT) >= 0.10 * REF_ASPECT) return null
-        val rh = min(h, w * REF_ASPECT)
+        if (ratio < REF_ASPECT * 0.85 || ratio > REF_ASPECT * 1.20) return null
+        val rh = w * REF_ASPECT
+        val offsets = if (h - rh > 2.0) listOf(0.0, (h - rh) / 2.0) else listOf(0.0)
+        var best: GameRect? = null
+        var bestTotal = -1
+        for (oy in offsets) {
+            val c = vollTabProbes(frame, oy, rh)
+            val total = c[0]; val blue = c[1]; val red = c[2]; val visible = c[3]; val visibleRed = c[4]
+            // Probes cut off by a flat screen cannot count, so the bar drops with them (iOS: 5 / 2 / 2).
+            if (total >= min(5, visible - 1) && blue >= 2 && red >= min(2, max(1, visibleRed)) && total > bestTotal) {
+                bestTotal = total
+                best = GameRect(0.0, oy, w, rh, false, false)
+            }
+        }
+        return best
+    }
+
+    /** Returns [matched, blue, red, visible, visibleRed]. */
+    private fun vollTabProbes(frame: RgbaFrame, oy: Double, rh: Double): IntArray {
+        val w = frame.width.toDouble()
         val px = frame.pixels
-        var total = 0; var blue = 0; var red = 0
+        var total = 0; var blue = 0; var red = 0; var visible = 0; var visibleRed = 0
         for (p in PROBEN) {
             val x = rnd(p.x / REF_W * w)
-            val y = rnd(p.y / REF_H * rh)
+            val y = rnd(oy + p.y / REF_H * rh)
             if (x < 0 || y < 0 || x >= frame.width || y >= frame.height) continue
+            visible++
+            if (p.c == "r") visibleRed++
             if (probeMatches(px, frame.width, x, y, p.c)) {
                 total++
                 if (p.c == "b") blue++ else if (p.c == "r") red++
             }
         }
-        return if (total >= 5 && blue >= 2 && red >= 2) GameRect(0.0, 0.0, w, rh, false, false) else null
+        return intArrayOf(total, blue, red, visible, visibleRed)
     }
 
     /** Wide phone drafts, full-screen or embedded in a stream. */

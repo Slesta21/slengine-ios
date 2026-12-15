@@ -37,7 +37,9 @@ class AnalyzerHelpersTest {
         assertEquals(1200 to 900, FrameExtractor.screenshotTargetSize(2400, 1800))
         assertEquals(1000 to 698, FrameExtractor.screenshotTargetSize(1000, 698))
         assertEquals(960 to 671, FrameExtractor.liveTargetSize(2000, 1397)) // 670.56 rounds up
-        assertEquals(443 to 960, FrameExtractor.liveTargetSize(1080, 2340))
+        assertEquals(670 to 1452, FrameExtractor.liveTargetSize(1080, 2340)) // short side kept at 670
+        assertEquals(1600 to 576, FrameExtractor.liveTargetSize(3200, 1152)) // capped at 1600
+        assertEquals(960 to 720, FrameExtractor.liveTargetSize(2048, 1536))
     }
 
     @Test
