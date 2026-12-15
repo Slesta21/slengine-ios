@@ -154,3 +154,5 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   (t = 1795715659074, 540 Bans) und hat es ersetzt (iOS macht das genauso). Jetzt wird ein Standard-Satz mit älterem
   `t` abgelehnt; geladen wird erst das Asset, dann der Cache. Test `olderOnlineStandardDoesNotReplaceBundledBans`.
 - Offen: Emulator-Smoke-Test in Actions.
+
+- **Vorschläge über GET (wie iOS):** `bs-slengine` lehnt App-POSTs mit 403 „nur slesdrafts.com“ ab, auch bei iOS. Wie iOS (`evaluateViaGETFallback`) fällt `SlengineApiClient.evaluate` auf `GET bs-slengine?map=…&erst=a|b&n=5&schmal=1[&a][&b][&bans][&seite]` zurück. Nach einem 403 wird POST 10 min übersprungen (Android-Abweichung, spart Wartezeit). Der GET-Weg liefert keine Gründe, Matchups, Konfidenz, Duo-Paare oder Rang. Für die volle Bewertung müsste die Website eine Freigabe für die Apps einbauen (`functions/[[pfad]].js`, Herkunftsprüfung).

@@ -168,6 +168,100 @@ object SlengineApiClient {
         }
 
         val activeTeam = draft.currentTurnTeam
+        // iOS: evaluate() falls back to evaluateViaGETFallback when the POST fails. The server
+        // answers app POSTs with 403 ("nur slesdrafts.com"), so after a 403 the POST is skipped
+        // for a while instead of costing two round trips per change.
+        val postBlocked = now - postForbiddenAtMs < 10 * 60_000L
+        val result = try {
+            if (postBlocked) throw IllegalStateException("POST gesperrt")
+            evaluateViaPost(draft, settings, p11Keys, favoriteKeys, activeTeam)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            if (e.message == "HTTP 403") postForbiddenAtMs = now
+            evaluateViaGetFallback(draft, activeTeam, settings)
+        }
+
+        if (evalCache.size > 32) evalCache.clear()
+        evalCache[cacheKey] = CachedEval(result, now)
+        result
+    }
+
+    @Volatile
+    private var postForbiddenAtMs: Long = 0L
+
+    /** Port of iOS `evaluateViaGETFallback`: GET bs-slengine?map=…&erst=…&n=5&schmal=1. */
+    private fun evaluateViaGetFallback(
+        draft: DraftSnapshot,
+        activeTeam: TeamColor?,
+        settings: SlengineSettings
+    ): SlengineEvaluation {
+        val url = StringBuilder(ENGINE_URL)
+        fun q(name: String, value: String) {
+            url.append(if (url.contains('?')) '&' else '?')
+                .append(name).append('=').append(java.net.URLEncoder.encode(value, "UTF-8"))
+        }
+        q("map", draft.mapKey)
+        q("erst", if (draft.firstPick == TeamColor.BLUE) "a" else "b")
+        q("n", "5")
+        q("schmal", "1")
+        if (draft.bluePicks.isNotEmpty()) q("a", draft.bluePicks.joinToString(","))
+        if (draft.redPicks.isNotEmpty()) q("b", draft.redPicks.joinToString(","))
+        if (draft.bans.isNotEmpty()) q("bans", draft.bans.joinToString(","))
+        if (activeTeam != null) q("seite", if (activeTeam == TeamColor.BLUE) "a" else "b")
+
+        val req = Request.Builder().url(url.toString()).get().build()
+        val root = client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+            JSONObject(resp.body?.string() ?: throw IllegalStateException("Empty body"))
+        }
+        if (!root.optBoolean("ok", false)) {
+            throw IllegalStateException(root.optString("error", root.optString("fehler", "unbekannt")))
+        }
+        return parseGetResponse(root, draft, activeTeam, settings)
+    }
+
+    internal fun parseGetResponse(
+        root: JSONObject,
+        draft: DraftSnapshot,
+        activeTeam: TeamColor?,
+        settings: SlengineSettings
+    ): SlengineEvaluation {
+        val arr = root.optJSONArray("vorschlaege") ?: JSONArray()
+        val picks = (0 until minOf(5, arr.length())).mapNotNull { i ->
+            val item = arr.optJSONObject(i) ?: return@mapNotNull null
+            val raw = item.optString("k")
+            if (raw.isEmpty()) return@mapNotNull null
+            val key = BrawlerCatalog.canonicalKey(raw)
+            val sieg = item.optDouble("sieg", 0.5)
+            val jetzt = if (item.has("jetzt")) item.optDouble("jetzt", sieg) else sieg
+            PickRecommendation(
+                key = key,
+                displayName = BrawlerCatalog.displayName(key),
+                winChance = sieg,
+                rawScore = sieg,
+                instantDelta = (jetzt - sieg) * 100.0
+            )
+        }
+        val bans = if (draft.phase == DraftPhase.BAN || draft.totalPicks == 0) {
+            banRecommendations(draft, settings.english)
+        } else emptyList()
+        return SlengineEvaluation(
+            mapKey = draft.mapKey,
+            blueWinChance = root.optDouble("chance", 0.5).let { if (it.isNaN()) 0.5 else it },
+            confidence = 0.7,
+            activeTeam = activeTeam,
+            picks = picks,
+            bans = bans
+        )
+    }
+
+    private suspend fun evaluateViaPost(
+        draft: DraftSnapshot,
+        settings: SlengineSettings,
+        p11Keys: Set<String>,
+        favoriteKeys: Set<String>,
+        activeTeam: TeamColor?
+    ): SlengineEvaluation {
         val activeSide = if (activeTeam == TeamColor.RED) "b" else "a"
         val stateObj = buildStateObject(draft, settings)
 
@@ -317,10 +411,7 @@ object SlengineApiClient {
             p11LostWinPoints = p11LostPoints,
             p11SkippedBestName = p11SkippedBest
         )
-
-        if (evalCache.size > 32) evalCache.clear()
-        evalCache[cacheKey] = CachedEval(result, now)
-        result
+        return result
     }
 
     /** Exact chess-style pick grader comparing the picked brawler against pre-pick `zuege`. */
