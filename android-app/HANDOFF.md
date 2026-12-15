@@ -130,4 +130,8 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   `relay/MirrorRelay` (Schalter/Qualität, JPEG auf eigenem Thread `SlengineRelay`), Karte `ui/RelayCard`:
   IP verdeckt `http://•••.•••.•••.•••:47822`, Auge, „Link kopieren“, „OBS-Link“, „30 FPS Flüssig“ / „HD Scharf“.
   Kein `.local`-Name (Android veröffentlicht keinen mDNS-Hostnamen).
-- Offen: echter Handy-Screenshot (20:9) mitten im Draft als weiterer Testfall; Emulator-Smoke-Test in Actions.
+- **Drehen (Dezember 2026):** Ab Android 14 darf eine MediaProjection nur einmal `createVirtualDisplay` aufrufen. Beim
+  Drehen wird der virtuelle Bildschirm deshalb nur per `resize` + neuer `ImageReader`-Fläche angepasst (vorher: Absturz,
+  Overlay weg). Das Overlay springt danach wieder nach oben rechts. Testbild `phone-portrait-ban-bounty-hideout.jpg`
+  (Handy hochkant, Spiel als Band, HUD darüber) wird als Ban-Phase / Bounty erkannt.
+- Offen: echter Handy-Screenshot (20:9 quer) mitten im Draft als weiterer Testfall; Emulator-Smoke-Test in Actions.

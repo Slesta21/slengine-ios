@@ -159,11 +159,9 @@ class LiveOverlayService : Service() {
         // Rebuild capture surface automatically when user rotates Portrait <-> Landscape into Brawl Stars!
         if (mediaProjection != null) {
             mainHandler.postDelayed({
+                if (mediaProjection == null) return@postDelayed
                 rebuildVirtualDisplay()
-                hudView?.let { v ->
-                    val (w, h) = v.desiredSizePx()
-                    resizeOverlay(w, h)
-                }
+                reanchorOverlayAfterRotation()
             }, 220L)
         }
     }
@@ -208,12 +206,17 @@ class LiveOverlayService : Service() {
         rebuildVirtualDisplay()
     }
 
+    /**
+     * Creates the capture surface, or – on rotation – resizes the existing one.
+     *
+     * Android 14+ allows only ONE `createVirtualDisplay` per MediaProjection: the old code released and
+     * re-created the display on every rotation, which threw a SecurityException, killed the service and
+     * made the overlay vanish as soon as the phone was turned. Now the display is resized and pointed at a
+     * new ImageReader of the new size.
+     */
     private fun rebuildVirtualDisplay() {
         val mp = mediaProjection ?: return
-        virtualDisplay?.release()
-        virtualDisplay = null
-        imageReader?.close()
-        imageReader = null
+        val oldReader = imageReader
 
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -289,16 +292,31 @@ class LiveOverlayService : Service() {
         }, mainHandler)
 
         imageReader = reader
-        virtualDisplay = mp.createVirtualDisplay(
-            "SlengineCapture",
-            captureW,
-            captureH,
-            dm.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            reader.surface,
-            null,
-            mainHandler
-        )
+        val vd = virtualDisplay
+        try {
+            if (vd != null) {
+                vd.resize(captureW, captureH, dm.densityDpi)
+                vd.surface = reader.surface
+            } else {
+                virtualDisplay = mp.createVirtualDisplay(
+                    "SlengineCapture",
+                    captureW,
+                    captureH,
+                    dm.densityDpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    reader.surface,
+                    null,
+                    mainHandler
+                )
+            }
+        } catch (e: RuntimeException) {
+            // Never let a capture problem take the overlay down with it.
+            android.util.Log.w("SlengineLive", "virtual display setup failed", e)
+        }
+        oldReader?.setOnImageAvailableListener(null, null)
+        oldReader?.close()
+        // New frame size: drop the cached game rect.
+        visionHandler?.post { analyzer.resetCache() }
     }
 
     /** Copies the captured image into a bitmap and hands it to the relay thread (latest frame wins). */
@@ -475,6 +493,24 @@ class LiveOverlayService : Service() {
     }
 
     private var restoreX = -1
+
+    /** After a rotation: back to the top-right corner (or the right edge when collapsed), inside the screen. */
+    private fun reanchorOverlayAfterRotation() {
+        val wm = windowManager ?: return
+        val v = hudView ?: return
+        val p = hudParams ?: return
+        val (w, h) = v.desiredSizePx()
+        val dm = resources.displayMetrics
+        p.width = w
+        p.height = h
+        p.x = if (v.isMinimized) max(0, dm.widthPixels - w) else max(0, dm.widthPixels - w - dp(HUD_MARGIN_DP))
+        p.y = p.y.coerceIn(0, max(0, dm.heightPixels - h))
+        restoreX = -1
+        try {
+            wm.updateViewLayout(v, p)
+        } catch (_: Exception) {
+        }
+    }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).roundToInt()
 

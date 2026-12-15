@@ -83,6 +83,17 @@ class DraftRecognitionTest {
         if (problems.isNotEmpty()) fail(problems.joinToString("\n"))
     }
 
+    /** Real phone screenshot (user report): phone held upright, game as a band in the middle, HUD on top. */
+    @Test
+    fun portraitPhoneWithLetterboxedGame() {
+        val r = DraftFrameAnalyzer().analyze(TestAssets.liveFrame("phone-portrait-ban-bounty-hideout.jpg"))
+        println("portrait → ${r.diagnosticSummary}")
+        assertTrue(r.diagnosticSummary, r.isDraftScreen && r.isBanPhase)
+        assertEquals("BOUNTY", r.modeColorHint)
+        assertTrue("no phantom bans ${r.bans.map { it.matchedKey }}", r.bans.all { it.matchedKey == null })
+        assertNotNull(r.mapHeaderNormalizedRect)
+    }
+
     @Test
     fun trackerLocksPicksAndBansOnAWidePhone() {
         val frame = TestAssets.liveFrame(PICK, 2400, 1080, Fit.HEIGHT_LEFT)
