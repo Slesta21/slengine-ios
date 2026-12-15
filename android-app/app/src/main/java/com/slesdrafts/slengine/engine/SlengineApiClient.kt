@@ -18,10 +18,8 @@ import com.slesdrafts.slengine.model.TeamColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -32,7 +30,6 @@ object SlengineApiClient {
     private const val ENGINE_URL = "https://slesdrafts.com/.netlify/functions/bs-slengine"
     private const val SKELETON_URL = "https://slesdrafts.com/.netlify/functions/bs-slengine?skelett=1"
     private const val BAN_PLANS_URL = "https://slesdrafts.com/assets/ban-plaene.json"
-    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -168,33 +165,21 @@ object SlengineApiClient {
         }
 
         val activeTeam = draft.currentTurnTeam
-        // iOS: evaluate() falls back to evaluateViaGETFallback when the POST fails. The server
-        // answers app POSTs with 403 ("nur slesdrafts.com"), so after a 403 the POST is skipped
-        // for a while instead of costing two round trips per change.
-        val postBlocked = now - postForbiddenAtMs < 10 * 60_000L
-        val result = try {
-            if (postBlocked) throw IllegalStateException("POST gesperrt")
-            evaluateViaPost(draft, settings, p11Keys, favoriteKeys, activeTeam)
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            if (e.message == "HTTP 403") postForbiddenAtMs = now
-            evaluateViaGetFallback(draft, activeTeam, settings)
-        }
+        val activeSide = if (activeTeam == TeamColor.RED) "b" else "a"
+        val root = fetchGet(getUrl(draft, activeSide, settings))
+        val result = parseGetResponse(root, draft, activeTeam, settings, p11Keys, favoriteKeys)
 
         if (evalCache.size > 32) evalCache.clear()
         evalCache[cacheKey] = CachedEval(result, now)
         result
     }
 
-    @Volatile
-    private var postForbiddenAtMs: Long = 0L
-
-    /** Port of iOS `evaluateViaGETFallback`: GET bs-slengine?map=…&erst=…&n=5&schmal=1. */
-    private fun evaluateViaGetFallback(
-        draft: DraftSnapshot,
-        activeTeam: TeamColor?,
-        settings: SlengineSettings
-    ): SlengineEvaluation {
+    /**
+     * The server refuses app POSTs ("nur slesdrafts.com"), so the apps use the GET API
+     * (Build 816): `bs-slengine?map&erst&a&b&bans&seite&ra&rb&modell&stil&fak&n&voll=1`.
+     * It answers with chance, vorschlaege (sieg, jetzt, linie), sicher and matchups.
+     */
+    internal fun getUrl(draft: DraftSnapshot, side: String, settings: SlengineSettings): String {
         val url = StringBuilder(ENGINE_URL)
         fun q(name: String, value: String) {
             url.append(if (url.contains('?')) '&' else '?')
@@ -202,102 +187,65 @@ object SlengineApiClient {
         }
         q("map", draft.mapKey)
         q("erst", if (draft.firstPick == TeamColor.BLUE) "a" else "b")
-        q("n", "5")
-        q("schmal", "1")
         if (draft.bluePicks.isNotEmpty()) q("a", draft.bluePicks.joinToString(","))
         if (draft.redPicks.isNotEmpty()) q("b", draft.redPicks.joinToString(","))
         if (draft.bans.isNotEmpty()) q("bans", draft.bans.joinToString(","))
-        if (activeTeam != null) q("seite", if (activeTeam == TeamColor.BLUE) "a" else "b")
+        q("seite", side)
+        if (settings.rankBlue > 0) q("ra", settings.rankBlue.toString())
+        if (settings.rankRed > 0) q("rb", settings.rankRed.toString())
+        q("modell", if (settings.model == "pro") "pro" else "ranked")
+        q("stil", settings.style.apiValue)
+        q("fak", "111111")
+        q("n", "40")
+        q("voll", "1")
+        return url.toString()
+    }
 
-        val req = Request.Builder().url(url.toString()).get().build()
-        val root = client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-            JSONObject(resp.body?.string() ?: throw IllegalStateException("Empty body"))
+    private suspend fun fetchGet(url: String): JSONObject {
+        var lastError: Exception = IllegalStateException("Slengine request failed")
+        for (attempt in 0 until 2) {
+            try {
+                val req = Request.Builder().url(url).get().build()
+                val root = client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                    JSONObject(resp.body?.string() ?: throw IllegalStateException("Empty body"))
+                }
+                if (!root.optBoolean("ok", false)) {
+                    throw IllegalStateException(root.optString("error", root.optString("fehler", "unbekannt")))
+                }
+                return root
+            } catch (e: Exception) {
+                lastError = e
+                if (e.message == "HTTP 429") break
+                if (attempt == 0) delay(250L)
+            }
         }
-        if (!root.optBoolean("ok", false)) {
-            throw IllegalStateException(root.optString("error", root.optString("fehler", "unbekannt")))
-        }
-        return parseGetResponse(root, draft, activeTeam, settings)
+        throw lastError
     }
 
     internal fun parseGetResponse(
         root: JSONObject,
         draft: DraftSnapshot,
         activeTeam: TeamColor?,
-        settings: SlengineSettings
-    ): SlengineEvaluation {
-        val arr = root.optJSONArray("vorschlaege") ?: JSONArray()
-        val picks = (0 until minOf(5, arr.length())).mapNotNull { i ->
-            val item = arr.optJSONObject(i) ?: return@mapNotNull null
-            val raw = item.optString("k")
-            if (raw.isEmpty()) return@mapNotNull null
-            val key = BrawlerCatalog.canonicalKey(raw)
-            val sieg = item.optDouble("sieg", 0.5)
-            val jetzt = if (item.has("jetzt")) item.optDouble("jetzt", sieg) else sieg
-            PickRecommendation(
-                key = key,
-                displayName = BrawlerCatalog.displayName(key),
-                winChance = sieg,
-                rawScore = sieg,
-                instantDelta = (jetzt - sieg) * 100.0
-            )
-        }
-        val bans = if (draft.phase == DraftPhase.BAN || draft.totalPicks == 0) {
-            banRecommendations(draft, settings.english)
-        } else emptyList()
-        return SlengineEvaluation(
-            mapKey = draft.mapKey,
-            blueWinChance = root.optDouble("chance", 0.5).let { if (it.isNaN()) 0.5 else it },
-            confidence = 0.7,
-            activeTeam = activeTeam,
-            picks = picks,
-            bans = bans
-        )
-    }
-
-    private suspend fun evaluateViaPost(
-        draft: DraftSnapshot,
         settings: SlengineSettings,
-        p11Keys: Set<String>,
-        favoriteKeys: Set<String>,
-        activeTeam: TeamColor?
+        p11Keys: Set<String> = emptySet(),
+        favoriteKeys: Set<String> = emptySet()
     ): SlengineEvaluation {
         val activeSide = if (activeTeam == TeamColor.RED) "b" else "a"
-        val stateObj = buildStateObject(draft, settings)
-
-        val calls = JSONArray()
-        calls.put(makeCall("pA", JSONArray()))
-        calls.put(makeCall("sicher", JSONArray().apply {
-            put(JSONArray(draft.bluePicks))
-            put(JSONArray(draft.redPicks))
-        }))
-        val zuegeIdx = if (draft.totalPicks < 6) {
-            val idx = calls.length()
-            calls.put(makeCall("zuege", JSONArray().put(activeSide)))
-            idx
-        } else null
-
-        val matchupsIdx = if (draft.bluePicks.isNotEmpty() && draft.redPicks.isNotEmpty()) {
-            val idx = calls.length()
-            calls.put(makeCall("matchups", JSONArray().put("a")))
-            idx
-        } else null
-
-        val batch1 = postFern(stateObj, calls)
-        val blueWin = extractDouble(batch1.optJSONObject(0))?.coerceIn(0.01, 0.99) ?: 0.5
-        val confidence = extractConfidence(batch1.optJSONObject(1))
+        val blueWin = root.optDouble("chance", 0.5).let { if (it.isNaN()) 0.5 else it }.coerceIn(0.01, 0.99)
+        val confidence = root.optJSONObject("sicher")?.optDouble("q", 0.7)?.coerceIn(0.0, 1.0) ?: 0.7
 
         val usedKeys = (draft.bluePicks + draft.redPicks + draft.bans)
             .map { BrawlerCatalog.canonicalKey(it) }
             .toSet()
 
-        var picks = mutableListOf<PickRecommendation>()
+        var picks: List<PickRecommendation> = emptyList()
         var p11LostPoints: Double? = null
         var p11SkippedBest: String? = null
 
-        if (zuegeIdx != null && batch1.length() > zuegeIdx) {
+        if (draft.totalPicks < 6) {
             val fullMeta = extractRecommendations(
-                entry = batch1.optJSONObject(zuegeIdx),
+                entry = JSONObject().put("v", root.optJSONArray("vorschlaege") ?: JSONArray()),
                 limit = 60,
                 activeSide = activeSide,
                 isDoublePick = draft.isDoublePickTurn,
@@ -344,77 +292,29 @@ object SlengineApiClient {
                 }
                 working = buildDuoPairs(working, partnerPool, teamPicks, isFP, usedKeys)
             }
-
-            picks = working.take(16).toMutableList()
+            picks = working.take(16)
         }
 
-        val matchups = if (matchupsIdx != null && batch1.length() > matchupsIdx) {
-            extractMatchups(batch1.optJSONObject(matchupsIdx))
-        } else null
-
-        // Batch 2: reasons (`gruende`) for top 4 + counter gain (`lvKonter`) + `lastPickGefahr`
-        var danger: DangerWarning? = null
-        val topDetailCount = minOf(4, picks.size)
-        if (topDetailCount > 0) {
-            val detailCalls = JSONArray()
-            for (i in 0 until topDetailCount) {
-                detailCalls.put(makeCall("gruende", JSONArray().put(activeSide).put(picks[i].key)))
-            }
-            val queryKonter = draft.totalPicks >= 3
-            val konterStart = detailCalls.length()
-            val konterCount = minOf(2, topDetailCount)
-            if (queryKonter) {
-                for (i in 0 until konterCount) {
-                    detailCalls.put(makeCall("lvKonter", JSONArray().put(activeSide).put(picks[i].key)))
-                }
-            }
-            val dangerIdx = if (draft.totalPicks in 4..5) {
-                val idx = detailCalls.length()
-                detailCalls.put(makeCall("lastPickGefahr", JSONArray().put(activeSide).put(picks[0].key)))
-                idx
-            } else null
-
-            try {
-                val batch2 = postFern(stateObj, detailCalls)
-                for (i in 0 until minOf(topDetailCount, batch2.length())) {
-                    val reasons = extractReasons(batch2.optJSONObject(i))
-                    picks[i] = picks[i].copy(reasons = reasons)
-                }
-                if (queryKonter) {
-                    for (i in 0 until konterCount) {
-                        val gain = extractCounterGain(batch2.optJSONObject(konterStart + i))
-                        if (gain != null) {
-                            picks[i] = picks[i].copy(counterGain = gain)
-                        }
-                    }
-                }
-                if (dangerIdx != null && batch2.length() > dangerIdx) {
-                    danger = extractDanger(batch2.optJSONObject(dangerIdx))
-                }
-            } catch (_: Exception) {
-            }
-        }
-
+        val mu = root.optJSONObject("matchups")
         val bans = if (draft.phase == DraftPhase.BAN || draft.totalPicks == 0) {
             banRecommendations(draft, settings.english)
         } else emptyList()
 
-        val result = SlengineEvaluation(
+        return SlengineEvaluation(
             mapKey = draft.mapKey,
             blueWinChance = blueWin,
             confidence = confidence,
             activeTeam = activeTeam,
             picks = picks,
             bans = bans,
-            matchups = matchups,
-            dangerWarning = danger,
+            matchups = extractMatchups(mu, activeSide),
+            dangerWarning = extractThreat(mu, usedKeys),
             p11LostWinPoints = p11LostPoints,
             p11SkippedBestName = p11SkippedBest
         )
-        return result
     }
 
-    /** Exact chess-style pick grader comparing the picked brawler against pre-pick `zuege`. */
+    /** Chess-style pick grade: the picked brawler against the suggestions before the pick. */
     suspend fun gradePick(
         beforeDraft: DraftSnapshot,
         pickedKey: String,
@@ -424,33 +324,21 @@ object SlengineApiClient {
     ): PickHistoryEntry? = withContext(Dispatchers.IO) {
         try {
             val side = if (team == TeamColor.RED) "b" else "a"
-            val beforeState = buildStateObject(beforeDraft, settings)
             val afterDraft = if (team == TeamColor.BLUE) {
                 beforeDraft.copy(bluePicks = beforeDraft.bluePicks + pickedKey)
             } else {
                 beforeDraft.copy(redPicks = beforeDraft.redPicks + pickedKey)
             }
-            val afterState = buildStateObject(afterDraft, settings)
+            val before = fetchGet(getUrl(beforeDraft, side, settings))
+            val afterSide = if (afterDraft.currentTurnTeam == TeamColor.RED) "b" else "a"
+            val after = fetchGet(getUrl(afterDraft, afterSide, settings))
 
-            val calls = JSONArray().apply {
-                put(makeCall("pA", JSONArray(), 0))
-                put(makeCall("zuege", JSONArray().put(side), 0))
-                put(makeCall("pA", JSONArray(), 1))
-            }
-            val bodyObj = JSONObject().apply {
-                put("df", "all")
-                put("sts", JSONArray().put(beforeState).put(afterState))
-                put("c", calls)
-            }
-            val results = postRawBody(bodyObj)
-            if (results.length() < 3) return@withContext null
-
-            val pBeforeBlue = extractDouble(results.optJSONObject(0)) ?: 0.5
-            val pAfterBlue = extractDouble(results.optJSONObject(2)) ?: pBeforeBlue
+            val pBeforeBlue = before.optDouble("chance", 0.5)
+            val pAfterBlue = after.optDouble("chance", pBeforeBlue)
             val pBeforeTeam = if (team == TeamColor.BLUE) pBeforeBlue else 1.0 - pBeforeBlue
             val pAfterTeam = if (team == TeamColor.BLUE) pAfterBlue else 1.0 - pAfterBlue
 
-            val arr = results.optJSONObject(1)?.optJSONArray("v") ?: JSONArray()
+            val arr = before.optJSONArray("vorschlaege") ?: JSONArray()
             val canonPicked = BrawlerCatalog.canonicalKey(pickedKey)
             var bestKey: String? = null
             var bestWert = 0.5
@@ -461,7 +349,7 @@ object SlengineApiClient {
             for (i in 0 until arr.length()) {
                 val item = arr.optJSONObject(i) ?: continue
                 val k = BrawlerCatalog.canonicalKey(item.optString("k"))
-                val w = if (item.has("wert")) item.optDouble("wert", 0.5) else item.optDouble("sieg", 0.5)
+                val w = item.optDouble("sieg", 0.5)
                 if (i == 0) {
                     bestKey = k
                     bestWert = w
@@ -473,6 +361,7 @@ object SlengineApiClient {
                     pickedRank = i + 1
                 }
             }
+            if (pickedWert == null) pickedWert = arr.optJSONObject(arr.length() - 1)?.optDouble("sieg", bestWert)
 
             val lossPoints = ((bestWert - (pickedWert ?: bestWert)) * 100.0).coerceAtLeast(0.0)
             val leadOverSecond = ((bestWert - secondWert) * 100.0).coerceAtLeast(0.0)
@@ -540,87 +429,6 @@ object SlengineApiClient {
         return if (result.isEmpty()) recs else result
     }
 
-    private fun buildStateObject(draft: DraftSnapshot, settings: SlengineSettings): JSONObject {
-        val fak = JSONObject().apply {
-            put("map", true)
-            put("synergie", true)
-            put("konter", true)
-            put("rolle", true)
-            put("meta", true)
-        }
-        val sObj = JSONObject().apply {
-            put("a", JSONArray(draft.bluePicks))
-            put("b", JSONArray(draft.redPicks))
-            put("bans", JSONArray(draft.bans))
-            put("ma", draft.mapKey)
-            put("mo", draft.modeKey)
-            put("erst", if (draft.firstPick == TeamColor.BLUE) "a" else "b")
-            put("ra", settings.rankBlue)
-            put("rb", settings.rankRed)
-            put("modell", settings.model)
-            put("stil", settings.style.apiValue)
-            put("fak", fak)
-        }
-        return JSONObject().apply {
-            put("S", sObj)
-            put("gb", JSONArray())
-            put("so", 0)
-            put("lang", if (settings.english) "en" else "de")
-        }
-    }
-
-    private fun makeCall(name: String, args: JSONArray, stateIndex: Int = 0): JSONArray =
-        JSONArray().apply {
-            put(name)
-            put(args)
-            put(stateIndex)
-        }
-
-    private suspend fun postFern(stateObj: JSONObject, calls: JSONArray): JSONArray {
-        val bodyObj = JSONObject().apply {
-            put("df", "all")
-            put("sts", JSONArray().put(stateObj))
-            put("c", calls)
-        }
-        return postRawBody(bodyObj)
-    }
-
-    private suspend fun postRawBody(bodyObj: JSONObject): JSONArray {
-        val bodyBytes = bodyObj.toString().toRequestBody(JSON_MEDIA)
-        var lastError: Exception = IllegalStateException("Slengine request failed")
-        for (attempt in 0 until 2) {
-            try {
-                val req = Request.Builder()
-                    .url(ENGINE_URL)
-                    .post(bodyBytes)
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                    val text = resp.body?.string() ?: throw IllegalStateException("Empty body")
-                    val root = JSONObject(text)
-                    if (!root.optBoolean("ok", false)) throw IllegalStateException("Slengine !ok")
-                    return root.optJSONArray("r") ?: JSONArray()
-                }
-            } catch (e: Exception) {
-                lastError = e
-                if (attempt == 0) delay(250L)
-            }
-        }
-        throw lastError
-    }
-
-    private fun extractDouble(entry: JSONObject?): Double? {
-        if (entry == null || !entry.has("v")) return null
-        val v = entry.optDouble("v", Double.NaN)
-        return if (v.isNaN()) null else v
-    }
-
-    private fun extractConfidence(entry: JSONObject?): Double {
-        val v = entry?.optJSONObject("v") ?: return 0.7
-        val q = v.optDouble("q", 0.7)
-        return q.coerceIn(0.0, 1.0)
-    }
-
     private fun extractRecommendations(
         entry: JSONObject?,
         limit: Int,
@@ -673,53 +481,59 @@ object SlengineApiClient {
         return out
     }
 
-    private fun extractReasons(entry: JSONObject?): List<String> {
-        val list = entry?.optJSONObject("v")?.optJSONArray("l") ?: return emptyList()
-        val out = mutableListOf<String>()
-        for (i in 0 until minOf(3, list.length())) {
-            val txt = list.optJSONObject(i)?.optString("txt") ?: continue
-            if (txt.isNotEmpty()) out.add(txt)
-        }
-        return out
-    }
-
-    private fun extractCounterGain(entry: JSONObject?): Int? {
-        val v = entry?.optJSONObject("v") ?: return null
-        val gain = v.optInt("g", Int.MIN_VALUE)
-        return if (gain == Int.MIN_VALUE) null else gain
-    }
-
-    private fun extractDanger(entry: JSONObject?): DangerWarning? {
-        val v = entry?.optJSONObject("v") ?: return null
-        val kRaw = v.optString("k")
-        if (kRaw.isEmpty()) return null
-        val key = BrawlerCatalog.canonicalKey(kRaw)
-        val cost = v.optDouble("d", 0.0) * 100.0
-        if (cost < 3.5) return null
-        return DangerWarning(key, BrawlerCatalog.displayName(key), cost)
-    }
-
-    private fun extractMatchups(entry: JSONObject?): MatchupSummary? {
-        val arr = entry?.optJSONArray("v") ?: return null
+    /** `matchups` of the GET answer: mx[i][j] is the logit of our pick i against their pick j. */
+    private fun extractMatchups(m: JSONObject?, side: String): MatchupSummary? {
+        m ?: return null
+        val tau = m.optDouble("tau", 1.0)
+        val wir = m.optJSONArray("wir") ?: return null
+        val sie = m.optJSONArray("sie") ?: return null
+        val mx = m.optJSONArray("mx") ?: return null
+        val sign = if (side == "a") 1.0 else -1.0
         var blueAdv = 0
         var redAdv = 0
         var even = 0
-        val details = mutableListOf<String>()
-        for (i in 0 until arr.length()) {
-            val item = arr.optJSONObject(i) ?: continue
-            val diff = item.optDouble("d", 0.0)
-            when {
-                diff > 0.03 -> blueAdv++
-                diff < -0.03 -> redAdv++
-                else -> even++
-            }
-            val a = item.optString("a")
-            val b = item.optString("b")
-            if (a.isNotEmpty() && b.isNotEmpty() && details.size < 4) {
-                val sign = if (diff >= 0) "+" else ""
-                details.add("${BrawlerCatalog.displayName(a)} vs ${BrawlerCatalog.displayName(b)} ($sign${Math.round(diff * 100)}%)")
+        val cells = mutableListOf<Triple<String, String, Double>>()
+        for (i in 0 until wir.length()) {
+            val row = mx.optJSONArray(i) ?: continue
+            for (j in 0 until sie.length()) {
+                val pts = row.optDouble(j, 0.0) * tau * 25.0 * sign
+                when {
+                    pts > 1.5 -> blueAdv++
+                    pts < -1.5 -> redAdv++
+                    else -> even++
+                }
+                val blue = if (side == "a") wir.optString(i) else sie.optString(j)
+                val red = if (side == "a") sie.optString(j) else wir.optString(i)
+                cells.add(Triple(blue, red, pts))
             }
         }
+        if (cells.isEmpty()) return null
+        val details = cells.sortedByDescending { kotlin.math.abs(it.third) }.take(4).map { (a, b, pts) ->
+            val s = if (pts >= 0) "+" else ""
+            "${BrawlerCatalog.displayName(a)} vs ${BrawlerCatalog.displayName(b)} ($s${Math.round(pts)})"
+        }
         return MatchupSummary(blueAdv, redAdv, even, details)
+    }
+
+    /** Strongest open counter against our picks (`schlecht`), as iOS `topThreatToUs` (≥ 2.2 points). */
+    private fun extractThreat(m: JSONObject?, usedKeys: Set<String>): DangerWarning? {
+        m ?: return null
+        val tau = m.optDouble("tau", 1.0)
+        val schlecht = m.optJSONArray("schlecht") ?: return null
+        var best: DangerWarning? = null
+        for (i in 0 until schlecht.length()) {
+            val list = schlecht.optJSONArray(i) ?: continue
+            for (j in 0 until list.length()) {
+                val e = list.optJSONArray(j) ?: continue
+                val key = BrawlerCatalog.canonicalKey(e.optString(0))
+                if (key.isEmpty() || key in usedKeys) continue
+                val pts = kotlin.math.abs(e.optDouble(1, 0.0)) * tau * 25.0
+                if (pts >= 2.2 && (best == null || pts > best.costPoints)) {
+                    best = DangerWarning(key, BrawlerCatalog.displayName(key), pts)
+                }
+                break
+            }
+        }
+        return best
     }
 }

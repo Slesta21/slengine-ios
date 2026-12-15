@@ -103,6 +103,11 @@ object SlengineSessionStore {
 
         val isNewMap = lastDraftMapKey != null && lastDraftMapKey != effectiveSnap.mapKey
         val prev = _state.value.snapshot
+        // iOS `LiveDraftHold`: after the draft the finished board stays until a really new draft shows up.
+        if (prev != null && prev.phase == DraftPhase.FINISHED && !isNewMap && shouldKeepHeld(prev, effectiveSnap)) {
+            _state.update { it.copy(diagnosticText = diagnostic) }
+            return
+        }
         val isFreshReset = (prev != null && prev.totalPicks > 0 && effectiveSnap.totalPicks == 0)
         if (isNewMap || isFreshReset) {
             lastDraftMapKey = effectiveSnap.mapKey
@@ -147,6 +152,17 @@ object SlengineSessionStore {
         }
 
         triggerEvaluate(effectiveSnap, force = false)
+    }
+
+    /** Port of iOS `LiveDraftHold.shouldKeepHeld` (true = ignore `incoming`, keep `held`). */
+    internal fun shouldKeepHeld(held: DraftSnapshot, incoming: DraftSnapshot): Boolean {
+        fun keys(d: DraftSnapshot) = (d.bluePicks + d.redPicks + d.bans + d.blueBans + d.redBans)
+            .map { BrawlerCatalog.canonicalKey(it) }.toSet()
+        if (held.totalPicks == 0) return false
+        val inKeys = keys(incoming)
+        if (inKeys.isEmpty()) return true
+        if (!keys(held).containsAll(inKeys)) return false
+        return incoming.totalPicks < held.totalPicks
     }
 
     fun applyManualDraft(snapshot: DraftSnapshot) {

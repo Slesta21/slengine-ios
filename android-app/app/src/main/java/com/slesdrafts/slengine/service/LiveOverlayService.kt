@@ -491,6 +491,7 @@ class LiveOverlayService : Service() {
         stateCollectJob = serviceScope.launch {
             SlengineSessionStore.state.collect { s ->
                 hudView?.updateState(s)
+                updateRecommendationNotification(s)
             }
         }
     }
@@ -650,7 +651,40 @@ class LiveOverlayService : Service() {
         }
     }
 
-    private fun buildNotification(): Notification {
+    private var lastNotifText: String? = null
+
+    /** iOS `DraftNotificationService.postRecommendationBanner`: the top suggestion in the (silent) service notification. */
+    private fun updateRecommendationNotification(s: com.slesdrafts.slengine.model.OverlayHudState) {
+        val snap = s.snapshot ?: return
+        val eval = s.evaluation ?: return
+        if (eval.mapKey != snap.mapKey) return
+        val eng = s.settings.english
+        val text = when {
+            snap.phase == com.slesdrafts.slengine.model.DraftPhase.BAN -> eval.bans.firstOrNull()?.let {
+                (if (eng) "Top ban: " else "Top-Ban: ") + it.displayName
+            }
+            snap.phase == com.slesdrafts.slengine.model.DraftPhase.FINISHED ->
+                (if (eng) "Draft done · Blue " else "Draft fertig · Blau ") + "${eval.bluePercent}%"
+            eval.activeTeam != snap.currentTurnTeam -> null
+            else -> eval.picks.firstOrNull()?.let { top ->
+                val name = if (snap.isDoublePickTurn && top.partnerName != null) "${top.displayName} + ${top.partnerName}" else top.displayName
+                val who = if (eval.activeTeam == com.slesdrafts.slengine.model.TeamColor.RED) (if (eng) "Enemy: " else "Gegner: ") else "#1 Pick: "
+                "$who$name · ${top.winPercent}%"
+            }
+        } ?: return
+        if (text == lastNotifText) return
+        lastNotifText = text
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        try {
+            nm.notify(NOTIF_ID, buildNotification("${snap.mapName} · Slengine", text))
+        } catch (_: SecurityException) {
+        }
+    }
+
+    private fun buildNotification(
+        title: String = "Slengine Live-Overlay aktiv",
+        text: String = "Erkennt Brawl Stars Drafts in Echtzeit"
+    ): Notification {
         val openIntent = Intent(this, MainActivity::class.java)
         val openPi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE)
         val stopIntent = Intent(this, LiveOverlayService::class.java).apply { action = ACTION_STOP }
@@ -658,8 +692,9 @@ class LiveOverlayService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Slengine Live-Overlay aktiv")
-            .setContentText("Erkennt Brawl Stars Drafts in Echtzeit")
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOnlyAlertOnce(true)
             .setContentIntent(openPi)
             .addAction(0, "Stoppen", stopPi)
             .setOngoing(true)
