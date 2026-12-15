@@ -45,14 +45,19 @@ data class DraftSnapshot(
             firstPick.opponent
         )
 
+    /** iOS `DraftModels.swift`: snake order, corrected when one team already has all 3 picks. */
     val currentTurnTeam: TeamColor?
         get() {
             if (phase == DraftPhase.FINISHED || totalPicks >= 6) return null
-            return pickOrder.getOrNull(totalPicks)
+            val candidate = pickOrder[totalPicks]
+            if (candidate == TeamColor.BLUE && bluePicks.size >= 3 && redPicks.size < 3) return TeamColor.RED
+            if (candidate == TeamColor.RED && redPicks.size >= 3 && bluePicks.size < 3) return TeamColor.BLUE
+            return candidate
         }
 
+    /** iOS: `pickOrder[n] == pickOrder[n + 1]`. */
     val isDoublePickTurn: Boolean
-        get() = phase == DraftPhase.PICK && (totalPicks == 1 || totalPicks == 3)
+        get() = totalPicks + 1 < 6 && pickOrder[totalPicks] == pickOrder[totalPicks + 1]
 
     val myPickNumber: Int?
         get() {
