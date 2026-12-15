@@ -268,5 +268,7 @@ data class OverlayHudState(
     val settings: SlengineSettings = SlengineSettings(),
     val account: ConnectedAccount? = null,
     val isEvaluating: Boolean = false,
-    val newDraftBannerMap: String? = null
+    val newDraftBannerMap: String? = null,
+    /** Why the last evaluation failed (shown in the HUD instead of a silent "Warte auf Draft …"). */
+    val evaluationError: String? = null
 )

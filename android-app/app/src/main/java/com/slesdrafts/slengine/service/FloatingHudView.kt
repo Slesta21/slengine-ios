@@ -594,7 +594,11 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.color = cMuted
             textPaint.textSize = dp(11f)
-            val msg = if (state.isEvaluating) "Rechne …" else "Warte auf Draft …"
+            val msg = when {
+                state.isEvaluating -> "Rechne …"
+                state.evaluationError != null && snap != null -> state.evaluationError!!
+                else -> "Warte auf Draft …"
+            }
             canvas.drawText(msg, rightRect.centerX(), rightRect.centerY(), textPaint)
             return
         }

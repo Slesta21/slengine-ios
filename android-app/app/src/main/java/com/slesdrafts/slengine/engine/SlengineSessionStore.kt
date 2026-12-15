@@ -47,6 +47,7 @@ object SlengineSessionStore {
 
     private var evalJob: Job? = null
     private var lastEvalSignature: String = ""
+    private var lastEvalFailMs = 0L
     private var previousSnapshotForGrading: DraftSnapshot? = null
     private var lastDraftMapKey: String? = null
     private var manualMyBlueSlot: Int? = null
@@ -313,7 +314,9 @@ object SlengineSessionStore {
         val p11Keys = _state.value.account?.ownedP11Keys ?: emptySet()
         val favKeys = curSettings.favoriteBrawlerKeys.map { BrawlerCatalog.canonicalKey(it) }.toSet()
         val sig = "${snapshot.changeSignature}|${curSettings.style}|${curSettings.onlyPower11}|${curSettings.onlyFavorites}|${favKeys.size}|${p11Keys.size}|${curSettings.rankBlue}"
-        if (!force && sig == lastEvalSignature) return
+        // Same draft: skip, unless the last request failed more than 8 s ago (retry without hammering).
+        val retryFailed = _state.value.evaluationError != null && System.currentTimeMillis() - lastEvalFailMs > 8_000L
+        if (!force && sig == lastEvalSignature && !retryFailed) return
         lastEvalSignature = sig
 
         evalJob?.cancel()
@@ -321,9 +324,17 @@ object SlengineSessionStore {
             _state.update { it.copy(isEvaluating = true) }
             try {
                 val eval = SlengineApiClient.evaluate(snapshot, curSettings, p11Keys, favKeys)
-                _state.update { it.copy(evaluation = eval, isEvaluating = false) }
-            } catch (_: Exception) {
-                _state.update { it.copy(isEvaluating = false) }
+                _state.update { it.copy(evaluation = eval, isEvaluating = false, evaluationError = null) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastEvalFailMs = System.currentTimeMillis()
+                val msg = e.message.orEmpty()
+                val text = when {
+                    "403" in msg -> "Bewertung gesperrt (Server antwortet 403)"
+                    else -> "Bewertung nicht erreichbar"
+                }
+                _state.update { it.copy(isEvaluating = false, evaluationError = text) }
             }
         }
     }

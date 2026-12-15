@@ -356,6 +356,7 @@ private fun LiveControlCard(
                     fontWeight = FontWeight.Black
                 )
                 Text(state.statusText, color = SlesColors.TextSecondary, fontSize = 12.sp)
+                state.evaluationError?.let { Text(it, color = SlesColors.Red, fontSize = 11.sp) }
             }
             Text(
                 "Reset",
