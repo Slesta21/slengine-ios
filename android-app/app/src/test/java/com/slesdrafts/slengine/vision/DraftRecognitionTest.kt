@@ -1,9 +1,11 @@
 package com.slesdrafts.slengine.vision
 
-import android.graphics.RectF
 import com.slesdrafts.slengine.model.MapCatalog
 import com.slesdrafts.slengine.model.TeamColor
 import com.slesdrafts.slengine.vision.TestAssets.Fit
+import com.slesdrafts.slengine.vision.core.NormRect
+import com.slesdrafts.slengine.vision.core.RgbaFrame
+import com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer as CoreAnalyzer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -85,14 +87,24 @@ class DraftRecognitionTest {
     }
 
     /**
+     * The core analyzer with the HUD area set as the service does. (Its result uses plain Kotlin rects:
+     * `android.graphics.RectF` is an empty stub in JVM unit tests.)
+     */
+    private fun analyzeCore(name: String, hud: NormRect): com.slesdrafts.slengine.vision.core.FrameAnalysisResult {
+        val f = TestAssets.liveFrame(name)
+        val rgba = RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) }
+        val a = CoreAnalyzer()
+        a.occlusion = hud
+        return a.analyze(rgba)
+    }
+
+    /**
      * Real 20:9 phone screenshot (user report "nothing recognized, not even the map"): the game scales the
      * draft by height and cuts its bottom, so the lower probes are off-screen; the HUD sits over the grid.
      */
     @Test
     fun widePhoneWithCutGridAndHud() {
-        val a = DraftFrameAnalyzer()
-        a.setOcclusion(RectF(1043f / 2000, 645f / 923, 1985f / 2000, 915f / 923))
-        val r = a.analyze(TestAssets.liveFrame("phone-wide-pick-brawlball-centerstage.jpg"))
+        val r = analyzeCore("phone-wide-pick-brawlball-centerstage.jpg", NormRect(1043.0 / 2000, 645.0 / 923, 942.0 / 2000, 270.0 / 923))
         println("wide phone → ${r.diagnosticSummary} bans=${r.bans.map { it.matchedKey }}")
         assertTrue(r.diagnosticSummary, r.isDraftScreen && r.isPickPhase)
         assertEquals("BRAWLBALL", r.modeColorHint)
@@ -101,7 +113,7 @@ class DraftRecognitionTest {
         assertEquals(TeamColor.RED, r.detectedTurnTeam)
         // Map header crop must land on the "BRAWL BALL / Center Stage" pill (OCR reads it from there).
         val m = r.mapHeaderNormalizedRect!!
-        assertTrue("map rect $m", m.left in 0.37f..0.45f && m.top < 0.03f && m.right in 0.52f..0.60f && m.bottom in 0.08f..0.14f)
+        assertTrue("map rect $m", m.x in 0.37..0.45 && m.y < 0.03 && m.x + m.width in 0.52..0.60 && m.y + m.height in 0.08..0.14)
     }
 
     /**
@@ -110,9 +122,7 @@ class DraftRecognitionTest {
      */
     @Test
     fun tabletWithHudOverTheBlueTeam() {
-        val a = DraftFrameAnalyzer()
-        a.setOcclusion(RectF(5f / 2000, 352f / 1335, 675f / 2000, 775f / 1335))
-        val r = a.analyze(TestAssets.liveFrame("ipad-pick-brawlball-centerstage-shellyban.jpg"))
+        val r = analyzeCore("ipad-pick-brawlball-centerstage-shellyban.jpg", NormRect(5.0 / 2000, 352.0 / 1335, 670.0 / 2000, 423.0 / 1335))
         println("tablet + HUD → ${r.diagnosticSummary} bans=${r.bans.map { it.matchedKey }}")
         assertTrue(r.diagnosticSummary, r.isDraftScreen && r.isPickPhase)
         assertEquals("BRAWLBALL", r.modeColorHint)
@@ -121,7 +131,7 @@ class DraftRecognitionTest {
         // Slots under the HUD carry no information: neither empty nor a brawler.
         assertTrue(!r.picks[1].isEmpty && !r.picks[2].isEmpty)
         val m = r.mapHeaderNormalizedRect!!
-        assertTrue("map rect $m", m.left in 0.40f..0.50f && m.top < 0.03f && m.right in 0.58f..0.66f)
+        assertTrue("map rect $m", m.x in 0.40..0.50 && m.y < 0.03 && m.x + m.width in 0.58..0.66)
     }
 
     /** Real phone screenshot (user report): phone held upright, game as a band in the middle, HUD on top. */
