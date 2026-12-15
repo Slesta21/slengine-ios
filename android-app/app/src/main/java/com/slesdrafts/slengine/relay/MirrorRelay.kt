@@ -4,9 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
-import com.slesdrafts.slengine.vision.RgbaFrame
 import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
 
 /**
  * App-wide owner of the PC Wi-Fi mirror (iOS: `WiFiStreamRelayServer` + the toggle in
@@ -64,33 +62,31 @@ object MirrorRelay {
         listeners -= l
     }
 
-    // ── Encoding (capture thread) ──
+    // ── Encoding (relay thread) ──
 
-    private var bitmap: Bitmap? = null
     private val jpegOut = ByteArrayOutputStream(64 * 1024)
 
-    /** Encodes an already downscaled frame and hands it to the server. Capture thread only. */
-    fun encodeAndPush(frame: RgbaFrame) {
-        val w = frame.width
-        val h = frame.height
-        if (w <= 0 || h <= 0) return
-        var bmp = bitmap
-        if (bmp == null || bmp.width != w || bmp.height != h) {
-            bmp?.recycle()
-            bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            bitmap = bmp
+    /**
+     * Scales the captured frame ([width]×[height] inside a possibly row-padded [bitmap]) to the profile's
+     * long side (640 / 960 px), encodes it as JPEG and hands it to the server. Relay thread only.
+     */
+    fun encodeAndPush(bitmap: Bitmap, width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        val q = quality
+        val scale = minOf(1.0, q.maxLongSide.toDouble() / maxOf(width, height))
+        val tw = maxOf(1, (width * scale).toInt())
+        val th = maxOf(1, (height * scale).toInt())
+        val src = if (bitmap.width != width || bitmap.height != height) Bitmap.createBitmap(bitmap, 0, 0, width, height) else bitmap
+        val scaled = if (tw != width || th != height) Bitmap.createScaledBitmap(src, tw, th, true) else src
+        try {
+            jpegOut.reset()
+            if (scaled.compress(Bitmap.CompressFormat.JPEG, q.jpegQuality, jpegOut)) {
+                server.pushJpeg(jpegOut.toByteArray())
+            }
+        } finally {
+            if (scaled !== bitmap && scaled !== src) scaled.recycle()
+            if (src !== bitmap) src.recycle()
         }
-        // RgbaFrame holds tightly packed RGBA bytes, the in-memory layout of ARGB_8888.
-        bmp!!.copyPixelsFromBuffer(ByteBuffer.wrap(frame.pixels, 0, w * h * 4))
-        jpegOut.reset()
-        if (bmp.compress(Bitmap.CompressFormat.JPEG, quality.jpegQuality, jpegOut)) {
-            server.pushJpeg(jpegOut.toByteArray())
-        }
-    }
-
-    fun releaseEncoder() {
-        bitmap?.recycle()
-        bitmap = null
     }
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

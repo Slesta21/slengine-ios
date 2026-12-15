@@ -1,29 +1,27 @@
 package com.slesdrafts.slengine.model
 
-/** Port of `Shared/Models/BrawlerCatalog.swift`. */
-enum class BrawlerRole(val raw: String, val displayNameDE: String) {
+enum class BrawlerRole(val rawValue: String, val displayNameDe: String) {
     TANK("Tank", "Tank"),
     SNIPER("Sniper", "Sniper"),
     THROWER("Thrower", "Werfer"),
     SUPPORT("Support", "Support"),
     CONTROL("Control", "Kontrolle"),
     ANTI_TANK("AntiTank", "Anti-Tank"),
-    ASSASSIN("SpA", "Assassine"),
+    ASSASSIN("SpA", "Assassine")
 }
 
 data class BrawlerInfo(
     val key: String,
     val displayName: String,
     val role: BrawlerRole,
-    val brawlifyId: Int?,
+    val brawlifyId: Int?
 ) {
     val portraitUrl: String?
         get() = brawlifyId?.let { "https://cdn.brawlify.com/brawlers/borderless/$it.png" }
 }
 
 object BrawlerCatalog {
-    /** Canonical key aliases matching `bs-slengine.js` (`GLEICH`) and `live-ui.js` (`LV_KANON`). */
-    private val aliases: Map<String, String> = mapOf(
+    private val aliases = mapOf(
         "DYNA" to "DYNAMIKE",
         "PRIMO" to "ELPRIMO",
         "CORD" to "CORDELIUS",
@@ -34,26 +32,32 @@ object BrawlerCatalog {
         "BIT" to "8BIT",
         "8-BIT" to "8BIT",
         "R-T" to "RT",
-        "JAE-YONG" to "JAEYONG",
+        "JAE-YONG" to "JAEYONG"
     )
 
-    /** Normalize a string the same way `nk()` does in `bs-slengine.js`: upper-case A–Z and 0–9 only. */
+    private val customPortraitSlugs = mapOf(
+        "COSMO" to "cosmo",
+        "VINCE" to "vince",
+        "THUNDERFROGS" to "thunderfrogs"
+    )
+
     fun normalizeKey(raw: String): String {
-        val upper = raw.uppercase()
-        val sb = StringBuilder(upper.length)
-        for (c in upper) {
-            if (c in 'A'..'Z' || c in '0'..'9') sb.append(c)
+        val sb = StringBuilder(raw.length)
+        for (ch in raw.uppercase()) {
+            if (ch in 'A'..'Z' || ch in '0'..'9') {
+                sb.append(ch)
+            }
         }
         return sb.toString()
     }
 
-    /** Canonical Slengine brawler key matching `kn()` in `bs-slengine.js`. */
     fun canonicalKey(raw: String): String {
         val k = normalizeKey(raw)
         return aliases[k] ?: k
     }
 
     val all: List<BrawlerInfo> = listOf(
+        // Throwers
         BrawlerInfo("BARLEY", "Barley", BrawlerRole.THROWER, 16000006),
         BrawlerInfo("DYNAMIKE", "Dynamike", BrawlerRole.THROWER, 16000009),
         BrawlerInfo("LARRYLAWRIE", "Larry & Lawrie", BrawlerRole.THROWER, 16000077),
@@ -65,6 +69,8 @@ object BrawlerCatalog {
         BrawlerInfo("JUJU", "Juju", BrawlerRole.THROWER, 16000087),
         BrawlerInfo("WILLOW", "Willow", BrawlerRole.THROWER, 16000067),
         BrawlerInfo("BERRY", "Berry", BrawlerRole.THROWER, 16000082),
+
+        // Tanks
         BrawlerInfo("TRUNK", "Trunk", BrawlerRole.TANK, 16000096),
         BrawlerInfo("DRACO", "Draco", BrawlerRole.TANK, 16000080),
         BrawlerInfo("FRANK", "Frank", BrawlerRole.TANK, 16000020),
@@ -75,6 +81,8 @@ object BrawlerCatalog {
         BrawlerInfo("JACKY", "Jacky", BrawlerRole.TANK, 16000034),
         BrawlerInfo("ROSA", "Rosa", BrawlerRole.TANK, 16000024),
         BrawlerInfo("ASH", "Ash", BrawlerRole.TANK, 16000051),
+
+        // Assassins
         BrawlerInfo("BULL", "Bull", BrawlerRole.ASSASSIN, 16000002),
         BrawlerInfo("BIBI", "Bibi", BrawlerRole.ASSASSIN, 16000026),
         BrawlerInfo("OLLIE", "Ollie", BrawlerRole.ASSASSIN, 16000090),
@@ -95,6 +103,8 @@ object BrawlerCatalog {
         BrawlerInfo("MELODIE", "Melodie", BrawlerRole.ASSASSIN, 16000078),
         BrawlerInfo("DARRYL", "Darryl", BrawlerRole.ASSASSIN, 16000018),
         BrawlerInfo("STARRNOVA", "Starr Nova", BrawlerRole.ASSASSIN, 16000105),
+
+        // Anti-Tank
         BrawlerInfo("CHESTER", "Chester", BrawlerRole.ANTI_TANK, 16000063),
         BrawlerInfo("NITA", "Nita", BrawlerRole.ANTI_TANK, 16000008),
         BrawlerInfo("MOE", "Moe", BrawlerRole.ANTI_TANK, 16000084),
@@ -123,6 +133,8 @@ object BrawlerCatalog {
         BrawlerInfo("MEG", "Meg", BrawlerRole.ANTI_TANK, 16000052),
         BrawlerInfo("NORI", "Nori", BrawlerRole.ANTI_TANK, 16000107),
         BrawlerInfo("WENDY", "Wendy", BrawlerRole.ANTI_TANK, 16000108),
+
+        // Support
         BrawlerInfo("KIT", "Kit", BrawlerRole.SUPPORT, 16000076),
         BrawlerInfo("MAX", "Max", BrawlerRole.SUPPORT, 16000032),
         BrawlerInfo("GRAY", "Gray", BrawlerRole.SUPPORT, 16000064),
@@ -130,6 +142,8 @@ object BrawlerCatalog {
         BrawlerInfo("JAEYONG", "Jae-Yong", BrawlerRole.SUPPORT, 16000093),
         BrawlerInfo("DOUG", "Doug", BrawlerRole.SUPPORT, 16000071),
         BrawlerInfo("GLOWY", "Glowy", BrawlerRole.SUPPORT, 16000101),
+
+        // Snipers
         BrawlerInfo("MANDY", "Mandy", BrawlerRole.SNIPER, 16000065),
         BrawlerInfo("RT", "R-T", BrawlerRole.SNIPER, 16000066),
         BrawlerInfo("GUS", "Gus", BrawlerRole.SNIPER, 16000061),
@@ -142,6 +156,8 @@ object BrawlerCatalog {
         BrawlerInfo("BELLE", "Belle", BrawlerRole.SNIPER, 16000046),
         BrawlerInfo("BEA", "Bea", BrawlerRole.SNIPER, 16000029),
         BrawlerInfo("BOLT", "Bolt", BrawlerRole.SNIPER, 16000106),
+
+        // Control & newer brawlers
         BrawlerInfo("AMBER", "Amber", BrawlerRole.CONTROL, 16000040),
         BrawlerInfo("MEEPLE", "Meeple", BrawlerRole.CONTROL, 16000089),
         BrawlerInfo("LEON", "Leon", BrawlerRole.CONTROL, 16000023),
@@ -164,33 +180,29 @@ object BrawlerCatalog {
         BrawlerInfo("VINCE", "Vince", BrawlerRole.CONTROL, 16000110),
         BrawlerInfo("THUNDERFROGS", "Thunder Frogs", BrawlerRole.CONTROL, 16000111),
         BrawlerInfo("REY", "Rey", BrawlerRole.CONTROL, 16000112),
-        BrawlerInfo("RUBY", "Ruby", BrawlerRole.CONTROL, 16000113),
+        BrawlerInfo("RUBY", "Ruby", BrawlerRole.CONTROL, 16000113)
     )
 
     private val byKey: Map<String, BrawlerInfo> = all.associateBy { it.key }
 
+    val sortedAlphabetically: List<BrawlerInfo> by lazy {
+        all.sortedBy { it.displayName.lowercase() }
+    }
+
     fun info(rawKey: String): BrawlerInfo? = byKey[canonicalKey(rawKey)]
 
     fun displayName(rawKey: String): String {
-        val key = canonicalKey(rawKey)
-        byKey[key]?.let { return it.displayName }
-        if (key.isEmpty()) return "?"
-        return key.substring(0, 1).uppercase() + key.substring(1).lowercase()
+        val k = canonicalKey(rawKey)
+        byKey[k]?.let { return it.displayName }
+        if (k.isEmpty()) return "?"
+        return k.first().uppercaseChar() + k.drop(1).lowercase()
     }
-
-    /** Portraits hosted on slesdrafts.com for the newest brawlers (`live-ui.js` line 1495). */
-    private val customPortraitSlugs = mapOf(
-        "COSMO" to "cosmo",
-        "VINCE" to "vince",
-        "THUNDERFROGS" to "thunderfrogs",
-    )
 
     fun portraitUrl(rawKey: String): String? {
-        val key = canonicalKey(rawKey)
-        customPortraitSlugs[key]?.let { return "https://slesdrafts.com/img/brawler/$it.png" }
-        return byKey[key]?.portraitUrl
+        val k = canonicalKey(rawKey)
+        customPortraitSlugs[k]?.let { slug ->
+            return "https://slesdrafts.com/img/brawler/$slug.png"
+        }
+        return byKey[k]?.portraitUrl
     }
-
-    val sortedAlphabetically: List<BrawlerInfo>
-        get() = all.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayName })
 }

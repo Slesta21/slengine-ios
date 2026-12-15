@@ -102,50 +102,32 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
 
 ## 6. Aktueller Stand
 
-- **Phase 1 erledigt (Dezember 2026):** WebView-Hülle entfernt. Native `MainActivity` („Live starten“,
-  Overlay-Recht, MediaProjection-Dialog), `capture/ScreenCaptureService` (Vordergrund-Dienst
-  `mediaProjection`, `ImageReader` RGBA auf Thread `slengine-vision`, `FramePacer` ≈ 3,5 FPS,
-  ein wiederverwendeter `vision/RgbaFrame`, Aufnahme max. 2000 px lange Seite, Drehung → `resize`),
-  `overlay/OverlayController` + `OverlayRenderer` (Canvas, Klar-Stil, ziehen / tippen = Voll↔Kompakt /
-  X = Live beenden), Status über `live/LiveStatusBus` (ein Prozess, kein IPC).
-- Das Overlay läuft **im** `ScreenCaptureService` (kein eigener `OverlayService` mehr; spart einen
-  zweiten Vordergrund-Dienst). Phase 5 ersetzt nur den Inhalt von `OverlayRenderer`.
-- **Phase 2 erledigt (Dezember 2026):** `vision/ReferenceMatcher`, `DraftFrameAnalyzer`, `FrameExtractor`,
-  `DraftStateTracker`, `MapRecognitionResult`, `ReferenceStore` (Assets → Cache → alle 6 h
-  `sle-ref.json` / `bs-live-muster` wie iOS) sowie `model/BrawlerCatalog`, `MapCatalog`, `DraftModels` und
-  `util/MiniJson` (reines Kotlin, damit dieselbe Logik in JVM-Tests läuft). Logik, Schwellen und Koordinaten
-  1:1 aus Swift; `rnd()` bildet Swifts `.rounded()` (halb weg von 0) nach.
-- Live: Aufnahme ≤ 2000 px, Analyse auf **960 px** lange Kante (Flächenmittel), ~3,5 FPS im Draft, ~1,2 FPS
-  nach 20 Nicht-Draft-Frames. Status zeigt bis zur Map-OCR „Draft erkannt · Lese Map …“ + erkannte Picks/Bans.
-- Testbild `screens/ipad-pick-knockout-flaringphoenix.jpg` (iPad, Pick 6, Knockout): Picks Mandy/Max/Barley
-  vs. Najia/Berry, Bans Brock/Mr. P/Amber vs. Colette/Brock/Gus, First Pick Blau, Zug Rot – alles erkannt bei
-  1000 px und 960 px. **Bekannte Lücke (identisch zu iOS):** roter Ban 2 (Brock) bleibt leer, weil das
-  Shift-Gitter den Abstand unter die Schwelle drückt (Mitte allein: 0,854). In `tolerateUnrecognized`.
-- Map-Erkennung fehlt noch: `live-standard.json` enthält keine `m`-Vektoren, also liefert der Tracker erst mit
-  Phase 3 (OCR) einen `DraftSnapshot`. `forceRescanRect` (iOS: nach 4 Frames ohne Map) kommt mit Phase 3.
-- Weitere Screenshots einfach als `screens/<name>.jpg|png` + `<name>.expected.json` ablegen
-  (Felder: `image`, `layout`, `phase`, `mode`, `map`, `firstPick`, `turn`, `bluePicks`, `redPicks`,
-  `blueBans`, `redBans`, `tolerateUnrecognized`). Erwünscht: echter Handy-Screenshot (20:9), fertiger Draft.
-- **Bildschirmgrößen (Dezember 2026, bewusste Abweichung von iOS):** Android-Geräte haben viele Seitenverhältnisse.
-  `vollTab` nimmt die Rasterhöhe immer als `w · 1397/2000` (das Spiel schneidet auf flacheren Bildschirmen unten ab,
-  z. B. 2000×1335), lässt −15 %…+20 % Seitenverhältnis zu, prüft zusätzlich vertikal zentriert und überspringt
-  Proben außerhalb des Bildes. Bei Bildern flacher als die Referenz läuft zuerst die Rote-Box-Suche (`suchRectBreit`),
-  die den echten Maßstab misst (Handys 20:9 / 16:9, 16:10-Tablets). Live-Frames behalten eine kurze Seite von
-  ≥ 670 px (lange Seite ≤ 1600), sonst war das Draft auf 20:9 nur ~430 px hoch und die Porträts trafen nicht.
-  `ScreenSizeVariantsTest` setzt beide Testbilder auf 20:9, 19,5:9, 16:9, 16:10 und 4:3 um und prüft Picks/Bans.
-  Bekannte Lücke: 4:3 mit vertikal zentriertem Raster liest die leere Ban-Phase als Pick-Phase (Anker-Verschiebung).
-- Testbild `screens/ipad-ban-empty-gemgrab-hardrockmine.jpg` (2000×1335, Ban-Phase am Anfang, Gem Grab):
-  Ban-Phase, Modus und leere Slots werden erkannt.
-- **PC-Spiegelung (WLAN), wie iOS „PC WLAN-Stream-Relay“:** `relay/MirrorRelayServer` (reines `java.net`,
-  Port 47822, `/stream` MJPEG, `/obs`, `/Slengine-Live.bat`, `/Slengine-Live.html`, `/status`, `/health`,
-  `/frame.jpg`, `/manifest.webmanifest`; Seiten aus `WiFiStreamRelayServer.swift` in `relay/RelayPages`),
-  `relay/MirrorRelay` (Schalter + Qualität in SharedPreferences, JPEG-Encoder), Karte in `MainActivity`:
-  IP verdeckt als `http://•••.•••.•••.•••:47822`, Auge zum Aufdecken, „Link kopieren“, „OBS-Link“,
-  „30 FPS Flüssig“ / „HD Scharf“, „Neu starten“ bei Fehlern. Die Aufnahme läuft jetzt auf Thread
-  `slengine-capture`, die Analyse auf `slengine-vision`, damit die Spiegelung nicht auf die Analyse wartet.
-  Unterschied zu iOS: kein Loopback-Ingest-Socket (Aufnahme und Server sind ein Prozess) und keine
-  `.local`-Adresse (Android veröffentlicht keinen mDNS-Hostnamen).
-- **Overlay oben links + einklappbar (wie iPad-Bild-in-Bild):** startet bei jedem Live-Start oben links. Pfeil neben dem X
-  oder Wischen über den linken Rand klappt es zu einer schmalen Lasche am Rand ein (Pfeil + Status-Punkt, am Rand
-  hoch/runter ziehbar); Tippen auf die Lasche klappt es wieder auf.
-- **Nächste offene Phase: 3 (Map-OCR mit ML Kit).**
+- **Vollständig native Android-App** (WebView-Hülle vollständig ersetzt):
+  - `service/LiveOverlayService.kt`: Android 14/15 `mediaProjection` Foreground-Service + `ImageReader` (~5 FPS im Draft, ~1 FPS im Menü) + automatischer Portrait/Landscape-Wechsel.
+  - `vision/`: `ReferenceMatcher` (`sle-ref.json`, `live-standard.json`, `bs-live-muster`), `DraftFrameAnalyzer` (Tablet + breites Android-Handy + Discord-Streams, Flash-Hold, Slant-Bans, Checkmark-ROI), `MapOcrRecognizer` (ML Kit on-device Map-OCR + eigene `DU`-Slot-Erkennung), `DraftStateTracker` (2-Frame-Lock, Draft nach Match halten, unveränderlicher First/Last Pick).
+  - `engine/`: `SlengineApiClient` (`bs-slengine`, `ban-plaene.json`, `buildDuoPairs`, Schach-Bewertung `gradePick`, P11/Favoriten-Filter), `AccountEloService` (`bs-player`, `bs-draft`, 2:0/2:1/1:2/0:2 ELO), `SlengineSessionStore`.
+  - `service/FloatingHudView.kt`: Direkt verschiebbares, interaktives Canvas-Overlay (Standard 2-Spalten, Kompakt, Bubble-Modus) mit echten Portraits, Duo-Picks, Schach-Noten & Bo3-ELO.
+  - `ui/`: Native Jetpack Compose Oberfläche inkl. Screenshot-Tester, Map-/Brawler-/Favoriten-Picker & Account-Verbindung.
+- Signiert mit dem festen `app/slengine-hobby.jks` Schlüssel → Updates installieren direkt über die alte APK (`android-latest` → `Slengine.apk`).
+- **Fix Dezember 2026 – Picks/Bans wurden nie erkannt:** Der alte Lader in `ReferenceMatcher` erwartete
+  `{"b":{…},"r":{…},"x":{…}}`, die Dateien sind aber `{"p":[{k,v:base64}],"pb":[…]}` bzw. `{"p":[{k,v:[…]}],"b":[…]}`.
+  Ergebnis: 0 Referenzen, jeder Slot „belegt“, aber ohne Brawler – nur die Map (OCR) kam an.
+  Jetzt: `ReferenceMatcher` = Fassade über `ReferenceEngine` (iOS-genaue Portierung inkl. Schwellen, `util/MiniJson`),
+  Netz-Aktualisierung alle 6 h mit Cache. `DraftFrameAnalyzer` ist ein Adapter auf `vision/core/DraftFrameAnalyzer`
+  (1:1 aus `DraftFrameAnalyzer.swift`), die Typen für Tracker/OCR/Dienst sind unverändert.
+- **Bildschirmgrößen (bewusste Abweichung von iOS):** `vision/LiveCaptureSize` hält die kurze Seite der Aufnahme bei
+  ≥ 670 px (lange Seite ≤ 1600), sonst ist das Draft auf 20:9 nur ~430 px hoch. `core.DraftFrameAnalyzer.vollTab`
+  rechnet die Rasterhöhe immer als `w · 1397/2000` (das Spiel schneidet flachere Bildschirme unten ab), prüft auch
+  vertikal zentriert und überspringt Proben außerhalb; flachere Bilder versuchen zuerst die Rote-Box-Suche.
+- **Tests (laufen in Actions vor dem Build):** `DraftRecognitionTest` – beide Screenshots nativ und umgesetzt auf
+  20:9, 19,5:9, 16:9, 16:10, 4:3 (Picks Mandy/Max/Barley vs. Najia/Berry, ≥ 5/6 Bans, First Pick, Zug, Modus,
+  leere Ban-Phase), Tracker sperrt Picks/Bans auf 20:9, Referenzen > 1000. `MirrorRelayServerTest` für die Spiegelung.
+- **Overlay:** startet oben rechts. „—“ oder Wischen über den rechten Rand klappt es zu einer schmalen Lasche am
+  rechten Rand ein (wie iPad-Bild-in-Bild; Pfeil + Punkt in Gewinnchancen-Farbe, am Rand hoch/runter ziehbar),
+  Tippen klappt es an der alten Stelle wieder auf.
+- **PC WLAN-Spiegelung (wie iOS „PC WLAN-Stream-Relay“):** `relay/MirrorRelayServer` (Port 47822, `/stream` MJPEG,
+  `/obs`, `/Slengine-Live.bat`, `/Slengine-Live.html`, `/status`, …; Seiten aus `WiFiStreamRelayServer.swift`),
+  `relay/MirrorRelay` (Schalter/Qualität, JPEG auf eigenem Thread `SlengineRelay`), Karte `ui/RelayCard`:
+  IP verdeckt `http://•••.•••.•••.•••:47822`, Auge, „Link kopieren“, „OBS-Link“, „30 FPS Flüssig“ / „HD Scharf“.
+  Kein `.local`-Name (Android veröffentlicht keinen mDNS-Hostnamen).
+- Offen: echter Handy-Screenshot (20:9) mitten im Draft als weiterer Testfall; Emulator-Smoke-Test in Actions.

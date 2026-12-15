@@ -1,405 +1,97 @@
 package com.slesdrafts.slengine.vision
 
-import com.slesdrafts.slengine.model.BrawlerCatalog
-import com.slesdrafts.slengine.model.MapCatalog
-import com.slesdrafts.slengine.util.MiniJson
-import com.slesdrafts.slengine.util.jsonArray
-import com.slesdrafts.slengine.util.jsonObject
-import java.util.Base64
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.sqrt
-
-/** Contiguous row-major float matrix (`rows × dim`). */
-internal class ReferenceMatrix(val keys: List<String>, val data: FloatArray, val dim: Int) {
-    val count: Int get() = keys.size
-    val isEmpty: Boolean get() = keys.isEmpty()
-
-    companion object {
-        val EMPTY = ReferenceMatrix(emptyList(), FloatArray(0), 300)
-    }
-}
-
-data class ReferenceMatch(val key: String, val score: Float, val secondScore: Float)
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
- * Port of `Shared/Vision/ReferenceMatcher.swift`: 10×10 RGB portrait vectors, cosine matching
- * across shift grids, sources `sle-ref.json` (`p`/`pb`), `live-standard.json` (`p`/`b`/`m`) and the
- * community vectors of `bs-live-muster` (`p2`/`b2`/`m2`). Thresholds are identical to iOS.
+ * App-wide reference vectors (`sle-ref.json` + `live-standard.json` + `bs-live-muster`), backed by the
+ * iOS-exact [ReferenceEngine].
  *
- * Loading is byte-based (assets, cache files, network) and lives outside this class
- * (`ReferenceStore` on Android, plain files in tests).
+ * The previous loader expected objects keyed by brawler (`{"b":{…},"r":{…},"x":{…}}`), but the files are
+ * `{"p":[{k,v:base64}],"pb":[…]}` and `{"p":[{k,v:[…]}],"b":[…]}`. It loaded 0 references, so every slot
+ * was seen as "locked" but never matched to a brawler – only the map (OCR) was recognized.
  */
-class ReferenceMatcher {
-    private val lock = Any()
-    private var redMatrix = ReferenceMatrix.EMPTY            // `p` in sle-ref.json
-    private var blueMatrix = ReferenceMatrix.EMPTY           // `pb` in sle-ref.json
-    private var standardPickMatrix = ReferenceMatrix.EMPTY   // `standard.p`
-    private var standardBanMatrix = ReferenceMatrix.EMPTY    // `standard.b`
-    private var standardMapMatrix = ReferenceMatrix.EMPTY    // `standard.m` (480-dim)
-    private var communityPickMatrix = ReferenceMatrix.EMPTY  // `p2`
-    private var communityBanMatrix = ReferenceMatrix.EMPTY   // `b2`
-    private var communityMapMatrix = ReferenceMatrix.EMPTY   // `m2` (480-dim)
-    private var version = 0
-    private var catalogVersionValue = 0
+object ReferenceMatcher {
+    /** Shared engine (also used directly by [com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer]). */
+    val engine = ReferenceEngine()
+    private var loadedBundled = false
+    private var cacheDir: File? = null
+    @Volatile private var lastRemoteMs = 0L
 
-    val catalogVersion: Int get() = synchronized(lock) { catalogVersionValue }
+    private const val REF_URL = "https://slesdrafts.com/sle-ref.json?v=4"
+    private const val STANDARD_URL = "https://slesdrafts.com/.netlify/functions/bs-live-muster?standard=1"
+    private const val COMMUNITY_URL = "https://slesdrafts.com/.netlify/functions/bs-live-muster"
+    private const val REMOTE_INTERVAL_MS = 6L * 60 * 60 * 1000
 
-    val isLoaded: Boolean get() = synchronized(lock) { !redMatrix.isEmpty && !blueMatrix.isEmpty }
+    val catalogVersion: Int get() = engine.catalogVersion
 
-    val hasAuxiliaryMatrices: Boolean
-        get() = synchronized(lock) { !standardBanMatrix.isEmpty && !communityBanMatrix.isEmpty }
+    val totalReferenceCount: Int get() = engine.referenceCount
 
-    val referenceCount: Int
-        get() = synchronized(lock) {
-            redMatrix.count + blueMatrix.count + standardPickMatrix.count + standardBanMatrix.count +
-                standardMapMatrix.count + communityPickMatrix.count + communityBanMatrix.count + communityMapMatrix.count
+    /** Cached network copies first (newer), bundled assets otherwise. */
+    fun loadBundledIfNeeded(context: Context) {
+        synchronized(this) {
+            if (loadedBundled) return
+            loadedBundled = true
+            cacheDir = context.applicationContext.cacheDir
         }
-
-    // ── Decoding ──
-
-    /** `sle-ref.json` (`{v, p:[{k,v:base64}], pb:[…]}`). @return true if stored. */
-    fun loadRef(json: String): Boolean {
-        val root = runCatching { MiniJson.parse(json).jsonObject() }.getOrNull() ?: return false
-        val p = root["p"].jsonArray() ?: return false
-        val pb = root["pb"].jsonArray() ?: return false
-        if (p.isEmpty() || pb.isEmpty()) return false
-        val red = decodeBase64Matrix(p)
-        val blue = decodeBase64Matrix(pb)
-        if (red.isEmpty || blue.isEmpty) return false
-        synchronized(lock) {
-            version = (root["v"] as? Double)?.toInt() ?: 0
-            redMatrix = red
-            blueMatrix = blue
-            catalogVersionValue++
+        fun asset(name: String) = runCatching { context.assets.open(name).bufferedReader().use { it.readText() } }.getOrNull()
+        if (readCache("sle-ref.json")?.let { engine.loadRef(it) } != true) {
+            asset("sle-ref.json")?.let { engine.loadRef(it) }
         }
-        return true
+        if (readCache("live-standard.json")?.let { engine.loadStandard(it) } != true) {
+            asset("live-standard.json")?.let { engine.loadStandard(it) }
+        }
+        readCache("community.json")?.let { engine.loadCommunity(it) }
     }
 
-    /** Wrapped `{standard:{p,b,m}}` (`bs-live-muster?standard=1`) or flat `{p,b,m}` (bundled `live-standard.json`). */
-    fun loadStandard(json: String): Boolean {
-        val root = runCatching { MiniJson.parse(json).jsonObject() }.getOrNull() ?: return false
-        val body = root["standard"].jsonObject() ?: root
-        val picks = decodeStandardMatrix(entries(body["p"]), 300, normalizeBrawlerKey = true)
-        val bans = decodeStandardMatrix(entries(body["b"]), 300, normalizeBrawlerKey = true)
-        val maps = decodeStandardMatrix(entries(body["m"]), 480, normalizeBrawlerKey = false)
-        if (picks.isEmpty && bans.isEmpty && maps.isEmpty) return false
-        synchronized(lock) {
-            if (!picks.isEmpty) standardPickMatrix = picks
-            if (!bans.isEmpty) standardBanMatrix = bans
-            if (!maps.isEmpty) standardMapMatrix = maps
-            catalogVersionValue++
-        }
-        return true
+    /** JVM unit tests (no assets / Context). */
+    fun loadFromJsonText(sleRef: String?, liveStandard: String?) {
+        synchronized(this) { loadedBundled = true }
+        sleRef?.let { engine.loadRef(it) }
+        liveStandard?.let { engine.loadStandard(it) }
     }
 
-    /** Community vectors `{muster:[{art:"b2"|"p2"|"m2", k, v}]}` from `bs-live-muster`. */
-    fun loadCommunity(json: String): Boolean {
-        val root = runCatching { MiniJson.parse(json).jsonObject() }.getOrNull() ?: return false
-        val list = root["muster"].jsonArray() ?: return false
-        if (list.isEmpty()) return false
-        val rawPicks = ArrayList<Pair<String, List<Any?>>>()
-        val rawBans = ArrayList<Pair<String, List<Any?>>>()
-        val rawMaps = ArrayList<Pair<String, List<Any?>>>()
-        for (e in list) {
-            val o = e.jsonObject() ?: continue
-            val k = o["k"] as? String ?: continue
-            val v = o["v"].jsonArray() ?: continue
-            when (o["art"] as? String) {
-                "b2" -> rawBans.add(k to v)
-                "p2" -> rawPicks.add(k to v)
-                "m2" -> rawMaps.add(k to v)
-            }
-        }
-        // Cap to the newest vectors.
-        val bans = decodeStandardMatrix(rawBans.take(1200), 300, normalizeBrawlerKey = true)
-        val picks = decodeStandardMatrix(rawPicks.take(1200), 300, normalizeBrawlerKey = true)
-        val maps = decodeStandardMatrix(rawMaps.take(600), 480, normalizeBrawlerKey = false)
-        if (bans.isEmpty && picks.isEmpty && maps.isEmpty) return false
-        synchronized(lock) {
-            if (!bans.isEmpty) communityBanMatrix = bans
-            if (!picks.isEmpty) communityPickMatrix = picks
-            if (!maps.isEmpty) communityMapMatrix = maps
-            catalogVersionValue++
-        }
-        return true
+    /** Fresh `sle-ref.json`, standard and community vectors, at most every 6 h (like iOS). */
+    suspend fun refreshCommunityVectors() = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (now - lastRemoteMs < REMOTE_INTERVAL_MS) return@withContext
+        lastRemoteMs = now
+        val client = OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .build()
+        fun fetch(url: String): String? = runCatching {
+            client.newCall(Request.Builder().url(url).build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+        }.getOrNull()
+        fetch(REF_URL)?.let { if (engine.loadRef(it)) writeCache("sle-ref.json", it) }
+        fetch(STANDARD_URL)?.let { if (engine.loadStandard(it)) writeCache("live-standard.json", it) }
+        fetch(COMMUNITY_URL)?.let { if (engine.loadCommunity(it)) writeCache("community.json", it) }
     }
 
-    private fun entries(node: Any?): List<Pair<String, List<Any?>>> {
-        val arr = node.jsonArray() ?: return emptyList()
-        val out = ArrayList<Pair<String, List<Any?>>>(arr.size)
-        for (e in arr) {
-            val o = e.jsonObject() ?: continue
-            val k = o["k"] as? String ?: continue
-            val v = o["v"].jsonArray() ?: continue
-            out.add(k to v)
-        }
-        return out
+    private fun readCache(name: String): String? = cacheDir?.let { File(it, "refs-$name") }?.takeIf { it.isFile }?.let {
+        runCatching { it.readText() }.getOrNull()
     }
 
-    // ── Matching ──
-
-    /** Exact port of `lvFinden` + `lvRefFinden(f, blau)` from `live-ui.js` (with `p2` community picks). */
-    fun matchPick(
-        featureVectors: List<FloatArray>,
-        isBlue: Boolean,
-        excludedKeys: Set<String> = emptySet(),
-    ): ReferenceMatch? {
-        val first = featureVectors.firstOrNull()
-        if (first != null && !hasRealPortraitChannels(first, isBlue)) return null
-        val stdPicks: ReferenceMatrix
-        val commPicks: ReferenceMatrix
-        val refs: ReferenceMatrix
-        val altRefs: ReferenceMatrix
-        synchronized(lock) {
-            stdPicks = standardPickMatrix
-            commPicks = communityPickMatrix
-            refs = if (isBlue) blueMatrix else redMatrix
-            altRefs = if (isBlue) redMatrix else blueMatrix
-        }
-
-        // 1) Curated standard vectors.
-        val stdHit = bestAcrossShifts(featureVectors, stdPicks, excludedKeys)
-        if (stdHit != null) {
-            val gap = stdHit.score - stdHit.secondScore
-            if ((stdHit.score > 0.85f && gap > 0.035f) || (stdHit.score > 0.78f && gap > 0.16f)) return stdHit
-        }
-
-        // 2) Community-learned `p2` vectors.
-        val commHit = bestAcrossShifts(featureVectors, commPicks, excludedKeys)
-        if (commHit != null) {
-            val gap = commHit.score - commHit.secondScore
-            if ((commHit.score > 0.88f && gap > 0.035f) || (commHit.score > 0.80f && gap > 0.18f)) return commHit
-        }
-
-        // 3) Side-specific `sle-ref.json`.
-        val top = bestAcrossShifts(featureVectors, refs, excludedKeys)
-        if (top != null) {
-            val gap = top.score - top.secondScore
-            val minScore = if (isBlue) 0.50f else 0.52f
-            val minGap = if (isBlue) 0.12f else 0.080f
-            if ((top.score >= 0.68f && gap >= 0.065f) ||
-                (top.score >= minScore && gap >= minGap) ||
-                (top.score >= 0.43f && gap >= 0.20f)
-            ) return top
-            // Cross-source consensus.
-            if (top.score >= 0.46f && gap >= 0.055f) {
-                if (stdHit != null && stdHit.key == top.key && stdHit.score >= 0.72f) {
-                    return ReferenceMatch(top.key, max(stdHit.score, top.score), top.secondScore)
-                }
-                if (commHit != null && commHit.key == top.key && commHit.score >= 0.74f) {
-                    return ReferenceMatch(top.key, max(commHit.score, top.score), top.secondScore)
-                }
-            }
-        }
-
-        // 4) Strict high-confidence cross-side fallback only.
-        val alt = bestAcrossShifts(featureVectors, altRefs, excludedKeys)
-        if (alt != null && alt.score >= 0.74f && (alt.score - alt.secondScore) >= 0.14f) {
-            return ReferenceMatch(alt.key, alt.score * 0.94f, alt.secondScore)
-        }
-        return null
+    private fun writeCache(name: String, text: String) {
+        val dir = cacheDir ?: return
+        runCatching { File(dir, "refs-$name").writeText(text) }
     }
 
-    /** 480-dim `schrift()` map-header matching against `standard.m` and `m2`. */
-    fun matchMap(featureVectors: List<FloatArray>, modeColorHint: String?): ReferenceMatch? {
-        val stdMaps: ReferenceMatrix
-        val commMaps: ReferenceMatrix
-        synchronized(lock) {
-            stdMaps = standardMapMatrix
-            commMaps = communityMapMatrix
-        }
-        fun accept(r: ReferenceMatch?, minScore: Float, minGap: Float): ReferenceMatch? {
-            if (r == null) return null
-            val gap = r.score - r.secondScore
-            var effective = r.score
-            if (modeColorHint != null && MapCatalog.map(r.key)?.modeKey == modeColorHint) effective += 0.04f
-            if (effective < minScore || gap < minGap) return null
-            return ReferenceMatch(r.key, min(0.95f, effective), r.secondScore)
-        }
-        accept(bestAcrossShifts(featureVectors, stdMaps), 0.84f, 0.08f)?.let { return it }
-        accept(bestAcrossShifts(featureVectors, commMaps), 0.86f, 0.10f)?.let { return it }
-        return null
-    }
+    fun dotProduct(a: FloatArray, b: FloatArray): Float = ReferenceEngine.dotProduct(a, b)
 
-    /** Ban icon matching: curated `b`, community `b2`, then strict `sle-ref.json` fallback + consensus. */
-    fun matchBan(
-        featureVectors: List<FloatArray>,
-        fullCropVectors: List<FloatArray> = emptyList(),
-        isBlueSide: Boolean = false,
-        excludedKeys: Set<String> = emptySet(),
-    ): ReferenceMatch? {
-        val first = featureVectors.firstOrNull()
-        if (first != null && !hasRealPortraitChannels(first, isBlueSide)) return null
-        val stdBans: ReferenceMatrix
-        val commBans: ReferenceMatrix
-        val primaryRefs: ReferenceMatrix
-        val secondaryRefs: ReferenceMatrix
-        synchronized(lock) {
-            stdBans = standardBanMatrix
-            commBans = communityBanMatrix
-            primaryRefs = if (isBlueSide) blueMatrix else redMatrix
-            secondaryRefs = if (isBlueSide) redMatrix else blueMatrix
-        }
+    fun hasRealPortraitChannels(vec: FloatArray, isBlue: Boolean): Boolean = ReferenceEngine.hasRealPortraitChannels(vec, isBlue)
 
-        val stdHit = bestAcrossShifts(featureVectors, stdBans, excludedKeys)
-        if (stdHit != null) {
-            val gap = stdHit.score - stdHit.secondScore
-            if ((stdHit.score > 0.86f && gap > 0.035f) || (stdHit.score > 0.78f && gap > 0.14f)) return stdHit
-        }
+    fun matchPick(featureVectors: List<FloatArray>, isBlue: Boolean, excludedKeys: Set<String> = emptySet()): ReferenceMatch? =
+        engine.matchPick(featureVectors, isBlue, excludedKeys)
 
-        val commHit = bestAcrossShifts(featureVectors, commBans, excludedKeys)
-        if (commHit != null) {
-            val gap = commHit.score - commHit.secondScore
-            if ((commHit.score > 0.88f && gap > 0.035f) || (commHit.score > 0.82f && gap > 0.16f)) return commHit
-        }
+    fun matchBan(featureVectors: List<FloatArray>, isBlueSide: Boolean, excludedKeys: Set<String> = emptySet()): ReferenceMatch? =
+        engine.matchBan(featureVectors, emptyList(), isBlueSide, excludedKeys)
 
-        val refVectors = if (fullCropVectors.isEmpty()) featureVectors else fullCropVectors + featureVectors
-        val refA = bestAcrossShifts(refVectors, primaryRefs, excludedKeys)
-        val refB = bestAcrossShifts(refVectors, secondaryRefs, excludedKeys)
-        val top = when {
-            refA != null && refB != null -> if (refA.score >= refB.score) refA else refB
-            else -> refA ?: refB
-        }
-        if (top != null) {
-            val gap = top.score - top.secondScore
-            if (top.score >= 0.72f && gap >= 0.14f) return top
-            if (top.score >= 0.56f && gap >= 0.06f) {
-                if (stdHit != null && stdHit.key == top.key && stdHit.score >= 0.72f) {
-                    return ReferenceMatch(top.key, max(stdHit.score, top.score), top.secondScore)
-                }
-                if (commHit != null && commHit.key == top.key && commHit.score >= 0.74f) {
-                    return ReferenceMatch(top.key, max(commHit.score, top.score), top.secondScore)
-                }
-            }
-        }
-        return null
-    }
-
-    companion object {
-        /** App-wide instance (filled by `ReferenceStore`). */
-        val shared = ReferenceMatcher()
-
-        private fun decodeBase64Matrix(entries: List<Any?>): ReferenceMatrix {
-            val keys = ArrayList<String>(entries.size)
-            val data = FloatArray(entries.size * 300)
-            var o = 0
-            val dec = Base64.getDecoder()
-            for (e in entries) {
-                val obj = e.jsonObject() ?: continue
-                val k = obj["k"] as? String ?: continue
-                val v = obj["v"] as? String ?: continue
-                val raw = runCatching { dec.decode(v) }.getOrNull() ?: continue
-                if (raw.size != 300) continue
-                keys.add(BrawlerCatalog.canonicalKey(k))
-                for (i in 0 until 300) data[o++] = raw[i].toFloat() / 127f // Int8 bit pattern
-            }
-            return ReferenceMatrix(keys, if (o == data.size) data else data.copyOf(o), 300)
-        }
-
-        private fun decodeStandardMatrix(
-            entries: List<Pair<String, List<Any?>>>,
-            dim: Int,
-            normalizeBrawlerKey: Boolean,
-        ): ReferenceMatrix {
-            val keys = ArrayList<String>(entries.size)
-            val data = FloatArray(entries.size * dim)
-            var o = 0
-            val scratch = FloatArray(dim)
-            for ((k, v) in entries) {
-                if (v.size != dim) continue
-                var normSq = 0f
-                var ok = true
-                for (i in 0 until dim) {
-                    val d = v[i] as? Double
-                    if (d == null) { ok = false; break }
-                    val f = (d / 1000.0).toFloat()
-                    scratch[i] = f
-                    normSq += f * f
-                }
-                if (!ok) continue
-                val norm = sqrt(normSq)
-                if (norm > 0.01f) {
-                    val inv = 1f / norm
-                    keys.add(if (normalizeBrawlerKey) BrawlerCatalog.canonicalKey(k) else BrawlerCatalog.normalizeKey(k))
-                    for (i in 0 until dim) data[o++] = scratch[i] * inv
-                }
-            }
-            return ReferenceMatrix(keys, if (o == data.size) data else data.copyOf(o), dim)
-        }
-
-        /** Dot product (`LDK.aehnlich`); -2 for mismatched or empty vectors. */
-        fun dotProduct(a: FloatArray, b: FloatArray): Float {
-            if (a.size != b.size || a.isEmpty()) return -2f
-            var r = 0f
-            for (i in a.indices) r += a[i] * b[i]
-            return r
-        }
-
-        /**
-         * True if a 300-dim 10×10 RGB vector shows real portrait detail rather than an empty
-         * team-colored slot (empty red `?` boxes have max(stdG, stdB) ≈ 0.005).
-         */
-        fun hasRealPortraitChannels(vec: FloatArray, isBlue: Boolean): Boolean {
-            if (vec.size != 300) return false
-            var sr = 0f; var sg = 0f; var sb = 0f
-            var sr2 = 0f; var sg2 = 0f; var sb2 = 0f
-            for (k in 0 until 100) {
-                val r = vec[k * 3]; val g = vec[k * 3 + 1]; val b = vec[k * 3 + 2]
-                sr += r; sg += g; sb += b
-                sr2 += r * r; sg2 += g * g; sb2 += b * b
-            }
-            val inv = 0.01f
-            val stdR = sqrt(max(0f, sr2 * inv - (sr * inv) * (sr * inv)))
-            val stdG = sqrt(max(0f, sg2 * inv - (sg * inv) * (sg * inv)))
-            val stdB = sqrt(max(0f, sb2 * inv - (sb * inv) * (sb * inv)))
-            return if (isBlue) {
-                max(stdR, stdG) >= 0.022f
-            } else {
-                stdR >= 0.022f && max(stdG, stdB) >= 0.020f
-            }
-        }
-
-        /** Global top-2 distinct keys across all rows and all shifts (`vDSP_mmul` on iOS, plain loops here). */
-        internal fun bestAcrossShifts(
-            featureVectors: List<FloatArray>,
-            matrix: ReferenceMatrix,
-            excludedKeys: Set<String> = emptySet(),
-        ): ReferenceMatch? {
-            val rows = matrix.count
-            val dim = matrix.dim
-            if (rows == 0 || dim == 0 || featureVectors.isEmpty()) return null
-            val shifts = featureVectors.filter { it.size == dim }
-            if (shifts.isEmpty()) return null
-
-            val bestByKey = HashMap<String, Float>(min(rows, 140) * 2)
-            val data = matrix.data
-            for (i in 0 until rows) {
-                val k = matrix.keys[i]
-                if (excludedKeys.isNotEmpty() && k in excludedKeys) continue
-                val base = i * dim
-                var rowMax = Float.NEGATIVE_INFINITY
-                for (s in shifts) {
-                    var acc = 0f
-                    for (d in 0 until dim) acc += data[base + d] * s[d]
-                    if (acc > rowMax) rowMax = acc
-                }
-                val prev = bestByKey[k]
-                if (prev == null || rowMax > prev) bestByKey[k] = rowMax
-            }
-
-            var b1Key: String? = null
-            var b1 = -2f
-            var b2 = -2f
-            for ((k, s) in bestByKey) {
-                if (s > b1) {
-                    b2 = b1; b1 = s; b1Key = k
-                } else if (s > b2) {
-                    b2 = s
-                }
-            }
-            val top = b1Key ?: return null
-            return ReferenceMatch(top, b1, max(0f, b2))
-        }
-    }
+    fun matchMap(featureVectors: List<FloatArray>, modeColorHint: String?): ReferenceMatch? =
+        engine.matchMap(featureVectors, modeColorHint)
 }
