@@ -30,28 +30,33 @@ import com.slesdrafts.slengine.live.LiveStatus
 import com.slesdrafts.slengine.live.LiveStatusBus
 import com.slesdrafts.slengine.model.BrawlerCatalog
 import com.slesdrafts.slengine.overlay.OverlayController
+import com.slesdrafts.slengine.relay.MirrorRelay
 import com.slesdrafts.slengine.vision.DraftFrameAnalyzer
 import com.slesdrafts.slengine.vision.DraftStateTracker
 import com.slesdrafts.slengine.vision.FrameExtractor
 import com.slesdrafts.slengine.vision.ReferenceMatcher
 import com.slesdrafts.slengine.vision.ReferenceStore
 import com.slesdrafts.slengine.vision.RgbaFrame
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Screen recording for live draft recognition (Android counterpart of
  * `SlengineBroadcast/SampleHandler.swift`).
  *
- * MediaProjection mirrors the screen into an [ImageReader]. Frames arrive on the dedicated
- * `slengine-vision` thread; [FramePacer] lets ~3.5 frames per second through during a draft
- * (~1.2 per second in menus / matches, like iOS), which are scaled into one reused 960 px
- * [RgbaFrame] and run through [DraftFrameAnalyzer] + [DraftStateTracker]. The floating overlay
- * lives in this same service, so capture, recognition and overlay share one process.
+ * MediaProjection mirrors the screen into an [ImageReader]. Frames arrive on the `slengine-capture`
+ * thread; [FramePacer] lets ~3.5 frames per second through during a draft (~1.2 per second in menus /
+ * matches, like iOS), which are scaled into one reused [RgbaFrame] and run through [DraftFrameAnalyzer]
+ * + [DraftStateTracker] on the `slengine-vision` thread. While the PC Wi-Fi mirror is on, the capture
+ * thread also encodes 640/960 px JPEGs for [MirrorRelay] (up to 30 / 20 FPS), so a slow analysis never
+ * stalls the mirror. The floating overlay lives in this same service.
  */
 class ScreenCaptureService : Service() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var visionThread: HandlerThread
     private lateinit var visionHandler: Handler
+    private lateinit var captureThread: HandlerThread
+    private lateinit var captureHandler: Handler
 
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -59,9 +64,14 @@ class ScreenCaptureService : Service() {
     private var captureSize: CaptureSize? = null
     private var overlay: OverlayController? = null
 
-    // Only touched on the vision thread.
+    // Capture thread writes [frame] only while [analysisBusy] is false; the vision thread reads it while true.
     private val frame = RgbaFrame()
+    private val analysisBusy = AtomicBoolean(false)
     private val pacer = FramePacer(FramePacer.LIVE_INTERVAL_MS)
+    // Capture thread only.
+    private val relayFrame = RgbaFrame()
+    private var lastRelayMs = 0L
+    // Vision thread only.
     private val analyzer = DraftFrameAnalyzer(ReferenceMatcher.shared)
     private val tracker = DraftStateTracker()
     private var framesAnalyzed = 0L
@@ -83,6 +93,8 @@ class ScreenCaptureService : Service() {
         super.onCreate()
         visionThread = HandlerThread("slengine-vision", Process.THREAD_PRIORITY_DISPLAY).also { it.start() }
         visionHandler = Handler(visionThread.looper)
+        captureThread = HandlerThread("slengine-capture", Process.THREAD_PRIORITY_DISPLAY).also { it.start() }
+        captureHandler = Handler(captureThread.looper)
         overlay = OverlayController(this) { stopLive() }
         // Bundled / cached reference vectors first (vision thread), then a network refresh on its own thread.
         val store = ReferenceStore(this)
@@ -140,11 +152,12 @@ class ScreenCaptureService : Service() {
         super.onConfigurationChanged(newConfig)
         overlay?.onConfigurationChanged()
         // Rotation: mirror at the new orientation so the analyzer always sees an upright frame.
-        if (projection != null) visionHandler.post { resizeCaptureIfNeeded() }
+        if (projection != null) captureHandler.post { resizeCaptureIfNeeded() }
     }
 
     override fun onDestroy() {
         stopLive()
+        captureThread.quitSafely()
         visionThread.quitSafely()
         super.onDestroy()
     }
@@ -174,16 +187,17 @@ class ScreenCaptureService : Service() {
             "slengine-capture",
             size.width, size.height, resources.displayMetrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            reader.surface, null, visionHandler
+            reader.surface, null, captureHandler
         )
+        MirrorRelay.server.isIngestActive = true
     }
 
     private fun newReader(size: CaptureSize): ImageReader =
         ImageReader.newInstance(size.width, size.height, PixelFormat.RGBA_8888, 2).also { reader ->
-            reader.setOnImageAvailableListener({ onImageAvailable(it) }, visionHandler)
+            reader.setOnImageAvailableListener({ onImageAvailable(it) }, captureHandler)
         }
 
-    /** Vision thread. */
+    /** Capture thread. */
     private fun resizeCaptureIfNeeded() {
         val vd = virtualDisplay ?: return
         val size = currentCaptureSize()
@@ -199,22 +213,47 @@ class ScreenCaptureService : Service() {
         pacer.reset()
     }
 
-    /** Vision thread. */
+    /** Capture thread: feeds the PC mirror and, when paced and idle, the analyzer. */
     private fun onImageAvailable(reader: ImageReader) {
         val image = try {
             reader.acquireLatestImage()
         } catch (e: IllegalStateException) {
             null
         } ?: return
+        var analyze = false
         try {
-            if (!pacer.shouldRun(SystemClock.uptimeMillis())) return
+            val now = SystemClock.uptimeMillis()
             val plane = image.planes[0]
-            // 960 px longest edge, like `extractRGBA(from: sampleBuffer, maxWidth: 960)` on iOS.
-            FrameExtractor.fromPlane(plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride, frame)
+            if (MirrorRelay.wantsFrames) {
+                val q = MirrorRelay.quality
+                if (now - lastRelayMs >= q.intervalMs) {
+                    lastRelayMs = now
+                    FrameExtractor.fromPlane(plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride, relayFrame, q.maxLongSide)
+                    try {
+                        MirrorRelay.encodeAndPush(relayFrame)
+                    } catch (e: RuntimeException) {
+                        Log.w(TAG, "relay encode failed", e)
+                    }
+                }
+            }
+            if (!analysisBusy.get() && pacer.shouldRun(now)) {
+                // ~960 px (short side ≥ 670 px), like `extractRGBA(from: sampleBuffer, maxWidth: 960)` on iOS.
+                FrameExtractor.fromPlane(plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride, frame)
+                analyze = true
+            }
         } finally {
             image.close()
         }
-        analyzeFrame()
+        if (analyze) {
+            analysisBusy.set(true)
+            visionHandler.post {
+                try {
+                    analyzeFrame()
+                } finally {
+                    analysisBusy.set(false)
+                }
+            }
+        }
     }
 
     /**
@@ -277,24 +316,30 @@ class ScreenCaptureService : Service() {
         virtualDisplay = null
         imageReader = null
         captureSize = null
-        // Release on the vision thread so no frame callback runs against a closed reader.
-        if (visionThread.isAlive) {
-            visionHandler.post {
+        MirrorRelay.server.isIngestActive = false
+        // Release on the capture thread so no frame callback runs against a closed reader.
+        if (captureThread.isAlive) {
+            captureHandler.post {
                 reader?.setOnImageAvailableListener(null, null)
                 vd?.release()
                 reader?.close()
-                framesAnalyzed = 0
-                nonDraftStreak = 0
-                wasInDraft = false
-                lastDraftText = ""
                 pacer.reset()
-                pacer.intervalMs = FramePacer.LIVE_INTERVAL_MS
-                analyzer.resetCache()
-                tracker.reset()
+                MirrorRelay.releaseEncoder()
             }
         } else {
             vd?.release()
             reader?.close()
+        }
+        if (visionThread.isAlive) {
+            visionHandler.post {
+                framesAnalyzed = 0
+                nonDraftStreak = 0
+                wasInDraft = false
+                lastDraftText = ""
+                pacer.intervalMs = FramePacer.LIVE_INTERVAL_MS
+                analyzer.resetCache()
+                tracker.reset()
+            }
         }
         projection?.let {
             it.unregisterCallback(projectionCallback)

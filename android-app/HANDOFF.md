@@ -125,5 +125,24 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   Phase 3 (OCR) einen `DraftSnapshot`. `forceRescanRect` (iOS: nach 4 Frames ohne Map) kommt mit Phase 3.
 - Weitere Screenshots einfach als `screens/<name>.jpg|png` + `<name>.expected.json` ablegen
   (Felder: `image`, `layout`, `phase`, `mode`, `map`, `firstPick`, `turn`, `bluePicks`, `redPicks`,
-  `blueBans`, `redBans`, `tolerateUnrecognized`). Erwünscht: Ban-Phase, Handy-Layout, fertiger Draft.
+  `blueBans`, `redBans`, `tolerateUnrecognized`). Erwünscht: echter Handy-Screenshot (20:9), fertiger Draft.
+- **Bildschirmgrößen (Dezember 2026, bewusste Abweichung von iOS):** Android-Geräte haben viele Seitenverhältnisse.
+  `vollTab` nimmt die Rasterhöhe immer als `w · 1397/2000` (das Spiel schneidet auf flacheren Bildschirmen unten ab,
+  z. B. 2000×1335), lässt −15 %…+20 % Seitenverhältnis zu, prüft zusätzlich vertikal zentriert und überspringt
+  Proben außerhalb des Bildes. Bei Bildern flacher als die Referenz läuft zuerst die Rote-Box-Suche (`suchRectBreit`),
+  die den echten Maßstab misst (Handys 20:9 / 16:9, 16:10-Tablets). Live-Frames behalten eine kurze Seite von
+  ≥ 670 px (lange Seite ≤ 1600), sonst war das Draft auf 20:9 nur ~430 px hoch und die Porträts trafen nicht.
+  `ScreenSizeVariantsTest` setzt beide Testbilder auf 20:9, 19,5:9, 16:9, 16:10 und 4:3 um und prüft Picks/Bans.
+  Bekannte Lücke: 4:3 mit vertikal zentriertem Raster liest die leere Ban-Phase als Pick-Phase (Anker-Verschiebung).
+- Testbild `screens/ipad-ban-empty-gemgrab-hardrockmine.jpg` (2000×1335, Ban-Phase am Anfang, Gem Grab):
+  Ban-Phase, Modus und leere Slots werden erkannt.
+- **PC-Spiegelung (WLAN), wie iOS „PC WLAN-Stream-Relay“:** `relay/MirrorRelayServer` (reines `java.net`,
+  Port 47822, `/stream` MJPEG, `/obs`, `/Slengine-Live.bat`, `/Slengine-Live.html`, `/status`, `/health`,
+  `/frame.jpg`, `/manifest.webmanifest`; Seiten aus `WiFiStreamRelayServer.swift` in `relay/RelayPages`),
+  `relay/MirrorRelay` (Schalter + Qualität in SharedPreferences, JPEG-Encoder), Karte in `MainActivity`:
+  IP verdeckt als `http://•••.•••.•••.•••:47822`, Auge zum Aufdecken, „Link kopieren“, „OBS-Link“,
+  „30 FPS Flüssig“ / „HD Scharf“, „Neu starten“ bei Fehlern. Die Aufnahme läuft jetzt auf Thread
+  `slengine-capture`, die Analyse auf `slengine-vision`, damit die Spiegelung nicht auf die Analyse wartet.
+  Unterschied zu iOS: kein Loopback-Ingest-Socket (Aufnahme und Server sind ein Prozess) und keine
+  `.local`-Adresse (Android veröffentlicht keinen mDNS-Hostnamen).
 - **Nächste offene Phase: 3 (Map-OCR mit ML Kit).**
