@@ -6,12 +6,14 @@ import com.slesdrafts.slengine.model.DraftSnapshot
 import com.slesdrafts.slengine.model.TeamColor
 
 /**
- * Exact Kotlin port of `DraftStateTracker.swift`:
- * - Freezes completely during transient brightness flashes
- * - Keeps finished 6-pick drafts visible until a brand-new draft/map starts!
- * - Multi-frame (>= 2) confirmation before locking picks/bans + continuous self-correction + instant 1-frame Pick 6
- * - Permanently locks First/Last Pick once proven by actual locked picks
- * - Enforces strict uniqueness across all 6 picks and 6 bans!
+ * Line-by-line port of `ios-app/Shared/Vision/DraftStateTracker.swift` (temporal stabilizer and draft state
+ * machine from `lvAuswerten` / `lvGlaetten` in `live-ui.js`). Order of checks, frame counts and score
+ * thresholds are identical to iOS; the previous Android tracker had been written separately and differed
+ * (First Pick, phase switching, unlocking, ban self-correction).
+ *
+ * Mapping of reading fields: iOS `SlotReading.isLocked` = [SlotReading.isLocked] (green checkmark), iOS
+ * `BanReading.isLocked` (red ban badge) = [BanReading.hasSymbol]. iOS manual overrides from the main app
+ * have no Android counterpart yet.
  */
 class DraftStateTracker {
     private enum class SlotStatus { EMPTY, HOVERING, LOCKED }
@@ -19,7 +21,7 @@ class DraftStateTracker {
     private data class SlotState(
         var status: SlotStatus = SlotStatus.EMPTY,
         var brawlerKey: String? = null,
-        var confidence: Float = 0f
+        var confidence: Float = 0f,
     )
 
     private data class Vote(val key: String, val score: Float)
@@ -31,23 +33,27 @@ class DraftStateTracker {
     private var phase: DraftPhase = DraftPhase.NONE
     private var firstPick: TeamColor = TeamColor.BLUE
     private var firstPickConfirmed = false
+    /** Once First Pick is proven by actual locked picks, noisy digit reads never flip it mid-draft. */
     private var firstPickLockedByPick = false
-    private var fpContradictions = 0
     private var fpCandidate: TeamColor? = null
     private var fpCandidateCount = 0
 
+    // 6 pick slots (0..2 = Blue, 3..5 = Red) + score-weighted 4-frame sliding vote history
     private val slots = Array(6) { SlotState() }
     private val pickVotes = HashMap<String, MutableList<Vote>>()
     private val unlockMissCounts = IntArray(6)
 
+    // 6 ban slots (0..2 = Blue, 3..5 = Red) + score-weighted 4-frame sliding vote history
     private val banSlots = Array(6) { SlotState() }
     private val banVotes = HashMap<String, MutableList<Vote>>()
 
     private var nonDraftStreak = 0
+    private var banPhaseStreak = 0
     private var emptyBoardStreak = 0
 
     val currentMapInfo: DraftMapInfo? get() = currentMap
 
+    /** True when a different map was just detected and needs fast verification frames to switch cleanly. */
     val hasPendingMapSwitch: Boolean
         get() {
             val cur = currentMap ?: return false
@@ -55,21 +61,20 @@ class DraftStateTracker {
             return cand != cur.key && mapCandidateCount > 0
         }
 
+    /** Rock-solid locks only (`>= 0.78` picks, `>= 0.82` bans) for constraint propagation in the analyzer. */
     val confirmedExclusions: Pair<Map<Int, String>, Set<String>>
         get() {
             val picks = HashMap<Int, String>()
             for (i in 0 until 6) {
                 val s = slots[i]
-                if (s.status == SlotStatus.LOCKED && s.confidence >= 0.78f && s.brawlerKey != null) {
-                    picks[i] = s.brawlerKey!!
-                }
+                val k = s.brawlerKey
+                if (s.status == SlotStatus.LOCKED && s.confidence >= 0.78f && k != null) picks[i] = k
             }
             val bans = HashSet<String>()
             for (i in 0 until 6) {
                 val b = banSlots[i]
-                if (b.status == SlotStatus.LOCKED && b.confidence >= 0.82f && b.brawlerKey != null) {
-                    bans.add(b.brawlerKey!!)
-                }
+                val k = b.brawlerKey
+                if (b.status == SlotStatus.LOCKED && b.confidence >= 0.82f && k != null) bans.add(k)
             }
             return picks to bans
         }
@@ -82,9 +87,15 @@ class DraftStateTracker {
         firstPick = TeamColor.BLUE
         firstPickConfirmed = false
         firstPickLockedByPick = false
-        fpContradictions = 0
         fpCandidate = null
         fpCandidateCount = 0
+        clearSlots()
+        nonDraftStreak = 0
+        banPhaseStreak = 0
+        emptyBoardStreak = 0
+    }
+
+    private fun clearSlots() {
         for (i in 0 until 6) {
             slots[i] = SlotState()
             banSlots[i] = SlotState()
@@ -92,59 +103,66 @@ class DraftStateTracker {
         }
         pickVotes.clear()
         banVotes.clear()
-        nonDraftStreak = 0
-        emptyBoardStreak = 0
     }
 
+    /**
+     * Processes one analyzed frame + optional map match. Returns a [DraftSnapshot] whenever a valid draft
+     * with a recognized map is active.
+     */
     fun update(
         analysis: FrameAnalysisResult,
         mapResult: MapRecognitionResult?,
-        immediate: Boolean = false
+        immediate: Boolean = false,
     ): DraftSnapshot? {
-        if (analysis.isTransientFlash) {
-            return buildSnapshotIfMapReady()
-        }
+        // Transient ~1 s bright flash: freeze all state and counters.
+        if (analysis.isTransientFlash) return buildSnapshotIfMapReady()
 
         if (!analysis.isDraftScreen) {
             nonDraftStreak++
+            // Keep a finished draft while the match plays; reset an incomplete one only after ≥ 48 frames.
             if (nonDraftStreak >= 48 && phase != DraftPhase.FINISHED) {
                 reset()
+            } else if (nonDraftStreak >= 32 && phase != DraftPhase.NONE && phase != DraftPhase.FINISHED) {
+                if (slots.all { it.status == SlotStatus.EMPTY } && banSlots.all { it.status == SlotStatus.EMPTY }) {
+                    phase = DraftPhase.NONE
+                }
             }
-            return if (phase == DraftPhase.FINISHED) buildSnapshotIfMapReady() else null
+            return null
         }
 
         nonDraftStreak = 0
 
-        // 1) Map confirmation & clean new-map transition
+        // 1) Map (instant initial lock; 2–3 frame confirmation when switching to a new map)
         if (mapResult != null) {
+            val cur = currentMap
             if (immediate) {
-                if (currentMap != null && currentMap!!.key != mapResult.map.key && hasDraftContent()) {
+                if (cur != null && cur.key != mapResult.map.key && hasDraftContent()) {
                     resetForNewDraft(mapResult.map)
                 } else {
                     currentMap = mapResult.map
                 }
             } else {
-                val switching = currentMap != null && currentMap!!.key != mapResult.map.key && hasDraftContent()
-                if (switching) {
-                    val needed = if (hasLockedPicks()) 3 else 2
+                val isSwitchingActiveDraft = cur != null && cur.key != mapResult.map.key && hasDraftContent()
+                if (isSwitchingActiveDraft) {
+                    val neededFrames = if (hasLockedPicks()) 3 else 2
                     val minConf = if (hasLockedPicks()) 0.75 else 0.70
                     if (mapResult.confidence >= minConf) {
-                        if (mapCandidateKey == mapResult.map.key) mapCandidateCount++
-                        else {
+                        if (mapCandidateKey == mapResult.map.key) {
+                            mapCandidateCount++
+                        } else {
                             mapCandidateKey = mapResult.map.key
                             mapCandidateCount = 1
                         }
-                        if (mapCandidateCount >= needed) {
-                            resetForNewDraft(mapResult.map)
-                        }
+                        if (mapCandidateCount >= neededFrames) resetForNewDraft(mapResult.map)
                     } else {
                         mapCandidateKey = null
                         mapCandidateCount = 0
                     }
                 } else {
                     val required = if (mapResult.confidence >= 0.64) 1 else 2
-                    if (mapCandidateKey == mapResult.map.key) mapCandidateCount++
-                    else {
+                    if (mapCandidateKey == mapResult.map.key) {
+                        mapCandidateCount++
+                    } else {
                         mapCandidateKey = mapResult.map.key
                         mapCandidateCount = 1
                     }
@@ -157,251 +175,101 @@ class DraftStateTracker {
             }
         }
 
-        // Check if a completely empty Ban Phase arrived after a finished draft (new draft on SAME map!)
-        val frameHasAnyLockedPick = analysis.picks.any { it.isLocked }
-        val frameAllPicksEmpty = analysis.picks.all { it.isEmpty }
-        if (phase == DraftPhase.FINISHED) {
-            if (analysis.isBanPhase && frameAllPicksEmpty) {
-                emptyBoardStreak++
-                if (emptyBoardStreak >= 4) {
-                    resetForNewDraft(currentMap)
+        // 2) First Pick detection (never flips once proven by locked picks)
+        val detectedFP = analysis.detectedFirstPick
+        if (detectedFP != null && !firstPickLockedByPick) {
+            if (immediate) {
+                firstPick = detectedFP
+                firstPickConfirmed = true
+            } else {
+                if (fpCandidate == detectedFP) {
+                    fpCandidateCount++
                 } else {
-                    return buildSnapshotIfMapReady()
+                    fpCandidate = detectedFP
+                    fpCandidateCount = 1
+                }
+                // 3 steady frames for the initial lock, 5 to change it before Pick 1.
+                val needed = if (firstPickConfirmed) 5 else 3
+                if (fpCandidateCount >= needed) {
+                    firstPick = detectedFP
+                    firstPickConfirmed = true
+                }
+            }
+        }
+
+        // 3) Ban phase vs pick phase
+        if (analysis.isBanPhase) {
+            banPhaseStreak++
+            if ((phase == DraftPhase.PICK || phase == DraftPhase.FINISHED) && hasLockedPicks()) {
+                // With picks locked, a brief flash can make `isBanPhase` flicker: only ≥ 18 consecutive
+                // ban-phase frames (~3 s) start a new draft.
+                if (immediate || banPhaseStreak >= 18) {
+                    resetForNewDraft(currentMap)
+                    phase = DraftPhase.BAN
+                    updateBans(analysis.bans, immediate)
+                }
+            } else {
+                phase = DraftPhase.BAN
+                updateBans(analysis.bans, immediate)
+            }
+        } else if (analysis.isPickPhase) {
+            banPhaseStreak = 0
+            // A finished draft is frozen (prep / loadout frames drop the checkmarks).
+            if (phase == DraftPhase.FINISHED && !immediate) {
+                enforceUniqueness()
+                return buildSnapshotIfMapReady()
+            }
+            // 20 sustained empty-board frames before resetting incomplete locked picks.
+            if (!immediate && hasLockedPicks() && analysis.picks.size == 6 && analysis.picks.all { it.isEmpty }) {
+                emptyBoardStreak++
+                if (emptyBoardStreak >= 20) {
+                    resetForNewDraft(currentMap)
+                    phase = DraftPhase.PICK
                 }
             } else {
                 emptyBoardStreak = 0
-                return buildSnapshotIfMapReady()
             }
-        } else {
-            emptyBoardStreak = 0
+            updateBans(analysis.bans, immediate)
+            updatePicks(analysis.picks, immediate)
+
+            val blueLocked = (0 until 3).count { slots[it].status == SlotStatus.LOCKED && slots[it].brawlerKey != null }
+            val redLocked = (3 until 6).count { slots[it].status == SlotStatus.LOCKED && slots[it].brawlerKey != null }
+            val lockedCount = blueLocked + redLocked
+
+            // First Pick proven by locked picks (1-2-2-1 snake order), then locked for the draft.
+            if (!firstPickLockedByPick) {
+                val proven: TeamColor? = when {
+                    blueLocked == 1 && redLocked == 0 -> TeamColor.BLUE
+                    redLocked == 1 && blueLocked == 0 -> TeamColor.RED
+                    blueLocked == 2 && redLocked == 1 -> TeamColor.RED
+                    redLocked == 2 && blueLocked == 1 -> TeamColor.BLUE
+                    blueLocked == 3 && redLocked == 2 -> TeamColor.BLUE
+                    redLocked == 3 && blueLocked == 2 -> TeamColor.RED
+                    else -> null
+                }
+                if (proven != null) {
+                    firstPick = proven
+                    firstPickConfirmed = true
+                    firstPickLockedByPick = true
+                }
+            }
+            phase = if (lockedCount >= 6) DraftPhase.FINISHED else DraftPhase.PICK
         }
 
-        // 2) Update bans
-        updateBans(analysis, immediate)
-
-        // 3) Update picks
-        if (analysis.isBanPhase && !hasLockedPicks()) {
-            phase = DraftPhase.BAN
-        } else {
-            phase = DraftPhase.PICK
-            updatePicks(analysis, immediate)
-        }
-
+        // A brawler cannot be both banned and picked, or picked twice.
         enforceUniqueness()
 
-        // 4) Infer / lock First Pick
-        val blueCount = (0 until 3).count { slots[it].status == SlotStatus.LOCKED && slots[it].brawlerKey != null }
-        val redCount = (3 until 6).count { slots[it].status == SlotStatus.LOCKED && slots[it].brawlerKey != null }
-        val totalLocked = blueCount + redCount
-
-        if (!firstPickLockedByPick) {
-            if (blueCount == 1 && redCount == 0) {
-                firstPick = TeamColor.BLUE
-                firstPickConfirmed = true
-                firstPickLockedByPick = true
-            } else if (redCount == 1 && blueCount == 0) {
-                firstPick = TeamColor.RED
-                firstPickConfirmed = true
-                firstPickLockedByPick = true
-            } else if (totalLocked == 3) {
-                if (redCount == 2 && blueCount == 1) {
-                    firstPick = TeamColor.BLUE
-                    firstPickConfirmed = true
-                    firstPickLockedByPick = true
-                } else if (blueCount == 2 && redCount == 1) {
-                    firstPick = TeamColor.RED
-                    firstPickConfirmed = true
-                    firstPickLockedByPick = true
-                }
-            }
-        }
-
-        // Android addition: a First Pick confirmed from one reading (e.g. a misread ban-phase digit) used to
-        // stick for the whole draft. Three consecutive frames that agree on the other team now correct it.
-        val det = analysis.detectedFirstPick
-        if (!firstPickLockedByPick && firstPickConfirmed && det != null && det != firstPick) {
-            fpContradictions++
-            if (fpContradictions >= 3) {
-                firstPick = det
-                fpContradictions = 0
-            }
-        } else if (det != null) {
-            fpContradictions = 0
-        }
-
-        if (!firstPickLockedByPick && analysis.detectedFirstPick != null) {
-            if (immediate) {
-                firstPick = analysis.detectedFirstPick
-                firstPickConfirmed = true
-            } else if (!firstPickConfirmed) {
-                if (fpCandidate == analysis.detectedFirstPick) fpCandidateCount++
-                else {
-                    fpCandidate = analysis.detectedFirstPick
-                    fpCandidateCount = 1
-                }
-                if (fpCandidateCount >= 2) {
-                    firstPick = analysis.detectedFirstPick
-                    firstPickConfirmed = true
-                }
-            }
-        }
-
-        if (totalLocked >= 6) {
-            phase = DraftPhase.FINISHED
-        }
-
         return buildSnapshotIfMapReady()
-    }
-
-    private fun updatePicks(analysis: FrameAnalysisResult, immediate: Boolean) {
-        if (analysis.picks.size != 6) return
-        val lockedBefore = slots.count { it.status == SlotStatus.LOCKED && it.brawlerKey != null }
-
-        for (i in 0 until 6) {
-            val r = analysis.picks[i]
-            val id = "p$i"
-            if (r.isLocked && r.matchedKey != null) {
-                unlockMissCounts[i] = 0
-                val key = r.matchedKey
-                if (immediate || (lockedBefore == 5 && r.matchScore >= 0.72f)) {
-                    slots[i] = SlotState(SlotStatus.LOCKED, key, r.matchScore)
-                    pickVotes.remove(id)
-                    continue
-                }
-                if (slots[i].status == SlotStatus.LOCKED) {
-                    if (slots[i].brawlerKey == key) {
-                        if (r.matchScore > slots[i].confidence) slots[i].confidence = r.matchScore
-                        pickVotes.remove(id)
-                    } else {
-                        // Continuous self-correction if a better brawler consistently beats the old lock
-                        val history = pickVotes.getOrPut(id) { mutableListOf() }
-                        history.add(Vote(key, r.matchScore))
-                        if (history.size > 4) history.removeAt(0)
-                        val same = history.filter { it.key == key }
-                        val maxScore = same.maxOfOrNull { it.score } ?: 0f
-                        if (same.size >= 2 && maxScore > slots[i].confidence + 0.04f) {
-                            slots[i] = SlotState(SlotStatus.LOCKED, key, maxScore)
-                            pickVotes.remove(id)
-                        }
-                    }
-                    continue
-                }
-
-                val history = pickVotes.getOrPut(id) { mutableListOf() }
-                history.add(Vote(key, r.matchScore))
-                if (history.size > 4) history.removeAt(0)
-                val same = history.filter { it.key == key }
-                val sumScore = same.sumOf { it.score.toDouble() }
-                if (same.size >= 2 && sumScore >= 1.32) {
-                    val best = same.maxOfOrNull { it.score } ?: r.matchScore
-                    slots[i] = SlotState(SlotStatus.LOCKED, key, best)
-                    pickVotes.remove(id)
-                } else {
-                    slots[i] = SlotState(SlotStatus.HOVERING, key, r.matchScore)
-                }
-            } else if (!r.isEmpty && r.matchedKey != null) {
-                if (slots[i].status != SlotStatus.LOCKED) {
-                    slots[i] = SlotState(SlotStatus.HOVERING, r.matchedKey, r.matchScore)
-                }
-            } else if (r.isEmpty) {
-                if (slots[i].status == SlotStatus.HOVERING) {
-                    slots[i] = SlotState()
-                }
-            }
-        }
-    }
-
-    private fun updateBans(analysis: FrameAnalysisResult, immediate: Boolean) {
-        if (analysis.bans.size != 6) return
-        for (i in 0 until 6) {
-            val r = analysis.bans[i]
-            val id = "b$i"
-            if (r.isEmpty || r.matchedKey == null) continue
-            // In live mode, require red 🚫 symbol before locking any ban
-            if (!immediate && !r.hasSymbol) continue
-            val key = r.matchedKey
-
-            if (immediate) {
-                banSlots[i] = SlotState(SlotStatus.LOCKED, key, r.matchScore)
-                continue
-            }
-            if (banSlots[i].status == SlotStatus.LOCKED) {
-                if (banSlots[i].brawlerKey == key) {
-                    if (r.matchScore > banSlots[i].confidence) banSlots[i].confidence = r.matchScore
-                    banVotes.remove(id)
-                } else {
-                    val history = banVotes.getOrPut(id) { mutableListOf() }
-                    history.add(Vote(key, r.matchScore))
-                    if (history.size > 4) history.removeAt(0)
-                    val same = history.filter { it.key == key }
-                    val best = same.maxOfOrNull { it.score } ?: 0f
-                    if (same.size >= 2 && best > banSlots[i].confidence + 0.04f) {
-                        banSlots[i] = SlotState(SlotStatus.LOCKED, key, best)
-                        banVotes.remove(id)
-                    }
-                }
-                continue
-            }
-
-            val history = banVotes.getOrPut(id) { mutableListOf() }
-            history.add(Vote(key, r.matchScore))
-            if (history.size > 4) history.removeAt(0)
-            val same = history.filter { it.key == key }
-            val sumScore = same.sumOf { it.score.toDouble() }
-            if (same.size >= 2 && sumScore >= 1.36) {
-                val best = same.maxOfOrNull { it.score } ?: r.matchScore
-                banSlots[i] = SlotState(SlotStatus.LOCKED, key, best)
-                banVotes.remove(id)
-            }
-        }
-    }
-
-    private fun enforceUniqueness() {
-        val bestPickSlot = HashMap<String, Int>()
-        for (i in 0 until 6) {
-            val s = slots[i]
-            if (s.status != SlotStatus.LOCKED || s.brawlerKey == null) continue
-            val k = s.brawlerKey!!
-            val prev = bestPickSlot[k]
-            if (prev != null) {
-                if (s.confidence > slots[prev].confidence) {
-                    slots[prev].brawlerKey = null
-                    bestPickSlot[k] = i
-                } else {
-                    slots[i].brawlerKey = null
-                }
-            } else {
-                bestPickSlot[k] = i
-            }
-        }
-        val used = HashSet<String>(bestPickSlot.keys)
-        for (i in 0 until 6) {
-            val bk = banSlots[i].brawlerKey ?: continue
-            val pIdx = bestPickSlot[bk]
-            if (pIdx != null) {
-                if (slots[pIdx].confidence >= banSlots[i].confidence) {
-                    banSlots[i].brawlerKey = null
-                } else {
-                    slots[pIdx].brawlerKey = null
-                    used.add(bk)
-                }
-            } else {
-                used.add(bk)
-            }
-        }
-        for (i in 0 until 6) {
-            if (slots[i].status == SlotStatus.HOVERING && slots[i].brawlerKey in used) {
-                slots[i] = SlotState()
-            }
-        }
     }
 
     private fun buildSnapshotIfMapReady(): DraftSnapshot? {
         val map = currentMap ?: return null
         val bluePicks = (0 until 3).mapNotNull { if (slots[it].status == SlotStatus.LOCKED) slots[it].brawlerKey else null }
         val redPicks = (3 until 6).mapNotNull { if (slots[it].status == SlotStatus.LOCKED) slots[it].brawlerKey else null }
-        val hoverBlue = (0 until 3).firstOrNull { slots[it].status == SlotStatus.HOVERING && slots[it].brawlerKey != null }?.let { slots[it].brawlerKey }
-        val hoverRed = (3 until 6).firstOrNull { slots[it].status == SlotStatus.HOVERING && slots[it].brawlerKey != null }?.let { slots[it].brawlerKey }
+        val hoveringBlue = (0 until 3).firstOrNull { slots[it].status == SlotStatus.HOVERING && slots[it].brawlerKey != null }
+            ?.let { slots[it].brawlerKey }
+        val hoveringRed = (3 until 6).firstOrNull { slots[it].status == SlotStatus.HOVERING && slots[it].brawlerKey != null }
+            ?.let { slots[it].brawlerKey }
         val blueBans = (0 until 3).mapNotNull { if (banSlots[it].status == SlotStatus.LOCKED) banSlots[it].brawlerKey else null }
         val redBans = (3 until 6).mapNotNull { if (banSlots[it].status == SlotStatus.LOCKED) banSlots[it].brawlerKey else null }
         val uniqueBans = (blueBans + redBans).distinct()
@@ -417,12 +285,13 @@ class DraftStateTracker {
             bans = uniqueBans,
             blueBans = blueBans,
             redBans = redBans,
-            hoveringBlue = hoverBlue,
-            hoveringRed = hoverRed
+            hoveringBlue = hoveringBlue,
+            hoveringRed = hoveringRed,
         )
     }
 
     private fun hasDraftContent(): Boolean = hasLockedPicks() || banSlots.any { it.brawlerKey != null }
+
     private fun hasLockedPicks(): Boolean = slots.any { it.status == SlotStatus.LOCKED && it.brawlerKey != null }
 
     private fun resetForNewDraft(newMap: DraftMapInfo?) {
@@ -431,18 +300,213 @@ class DraftStateTracker {
         mapCandidateCount = 0
         firstPickConfirmed = false
         firstPickLockedByPick = false
-        fpContradictions = 0
         fpCandidate = null
         fpCandidateCount = 0
-        for (i in 0 until 6) {
-            slots[i] = SlotState()
-            banSlots[i] = SlotState()
-            unlockMissCounts[i] = 0
-        }
-        pickVotes.clear()
-        banVotes.clear()
+        clearSlots()
+        banPhaseStreak = 0
         emptyBoardStreak = 0
         nonDraftStreak = 0
         phase = DraftPhase.BAN
+    }
+
+    private fun pushVote(map: HashMap<String, MutableList<Vote>>, id: String, key: String, score: Float): List<Vote> {
+        val hist = map.getOrPut(id) { mutableListOf() }
+        hist.add(Vote(key, score))
+        while (hist.size > 4) hist.removeAt(0)
+        return hist
+    }
+
+    private fun updatePicks(readings: List<SlotReading>, immediate: Boolean) {
+        if (readings.size != 6) return
+        val alreadyLockedCount = slots.count { it.status == SlotStatus.LOCKED && it.brawlerKey != null }
+        val visibleCheckmarksCount = readings.count { it.isLocked }
+
+        for (i in 0 until 6) {
+            val r = readings[i]
+            val prev = slots[i]
+            val id = "p$i"
+
+            // Self-correction on locked slots: unlock after ≥ 3 frames without checkmark while still picking
+            // (not when all checkmarks vanish at once = prep screen); replace a consistently different brawler.
+            val prevKey = prev.brawlerKey
+            if (prev.status == SlotStatus.LOCKED && prevKey != null) {
+                if (!immediate && !r.isLocked) {
+                    val isGlobalCheckmarkDrop = alreadyLockedCount >= 2 && visibleCheckmarksCount == 0
+                    if (phase != DraftPhase.FINISHED && alreadyLockedCount < 6 && !isGlobalCheckmarkDrop) {
+                        unlockMissCounts[i]++
+                        if (unlockMissCounts[i] >= 3) {
+                            unlockMissCounts[i] = 0
+                            pickVotes.remove(id)
+                            val hoverKey = r.matchedKey
+                            slots[i] = if (!r.isEmpty && hoverKey != null && r.matchScore >= 0.60f) {
+                                SlotState(SlotStatus.HOVERING, hoverKey, r.matchScore)
+                            } else {
+                                SlotState()
+                            }
+                        }
+                    }
+                    continue
+                }
+                unlockMissCounts[i] = 0
+
+                val freshKey = r.matchedKey
+                if (freshKey != null) {
+                    if (freshKey == prevKey) {
+                        if (r.matchScore > prev.confidence) slots[i] = SlotState(SlotStatus.LOCKED, prevKey, r.matchScore)
+                        pickVotes.remove(id)
+                    } else if (prev.confidence < 0.999f) {
+                        if (immediate) {
+                            if (r.matchScore >= prev.confidence + 0.05f) {
+                                slots[i] = SlotState(SlotStatus.LOCKED, freshKey, r.matchScore)
+                            }
+                        } else {
+                            val hist = pushVote(pickVotes, id, freshKey, r.matchScore)
+                            val matching = hist.filter { it.key == freshKey }
+                            val bestFresh = matching.maxOfOrNull { it.score } ?: r.matchScore
+                            val needed = if (bestFresh >= 0.80f) 2 else 3
+                            if (matching.size >= needed && (bestFresh >= 0.72f || bestFresh >= prev.confidence + 0.06f)) {
+                                slots[i] = SlotState(SlotStatus.LOCKED, freshKey, bestFresh)
+                                pickVotes.remove(id)
+                            }
+                        }
+                    }
+                }
+                continue
+            }
+
+            unlockMissCounts[i] = 0
+
+            if (r.isEmpty) {
+                if (immediate || prev.status == SlotStatus.HOVERING) slots[i] = SlotState()
+                pickVotes.remove(id)
+                continue
+            }
+
+            val newStatus = if (r.isLocked) SlotStatus.LOCKED else SlotStatus.HOVERING
+            // Newly locked without a fresh match: carry over the hovered key only if confident.
+            val key = r.matchedKey ?: (if (newStatus == SlotStatus.LOCKED && prev.confidence >= 0.68f) prev.brawlerKey else null)
+
+            if (immediate) {
+                slots[i] = SlotState(newStatus, key, r.matchScore)
+                continue
+            }
+
+            val resolvedKey = key ?: continue
+
+            if (newStatus == SlotStatus.HOVERING) {
+                // Switching hovered brawlers never locks a stale brawler.
+                pickVotes.remove(id)
+                if (r.matchScore >= 0.60f) slots[i] = SlotState(SlotStatus.HOVERING, resolvedKey, r.matchScore)
+                continue
+            }
+
+            // Pick 6 fast lock: the game leaves the draft < 1 s after the last pick.
+            if (alreadyLockedCount == 5 && r.matchScore >= 0.72f) {
+                slots[i] = SlotState(SlotStatus.LOCKED, resolvedKey, r.matchScore)
+                pickVotes.remove(id)
+                continue
+            }
+
+            // Picks 1–5: ≥ 2 confirmed locked frames.
+            val history = pushVote(pickVotes, id, resolvedKey, r.matchScore)
+            val matching = history.filter { it.key == resolvedKey }
+            val scoreSum = matching.sumOf { it.score.toDouble() }
+            if (matching.size >= 2 && scoreSum >= 0.88) {
+                val bestScore = matching.maxOfOrNull { it.score } ?: r.matchScore
+                slots[i] = SlotState(SlotStatus.LOCKED, resolvedKey, bestScore)
+                pickVotes.remove(id)
+            }
+        }
+    }
+
+    private fun updateBans(readings: List<BanReading>, immediate: Boolean) {
+        if (readings.size != 6) return
+        for (i in 0 until 6) {
+            val r = readings[i]
+            val prev = banSlots[i]
+            val key = r.matchedKey
+            if (!r.hasSymbol || key == null) continue
+            val id = "b$i"
+
+            // Self-correction on locked bans: replace a wrong ban once 3 frames agree (≥ 0.78).
+            val prevKey = prev.brawlerKey
+            if (prev.status == SlotStatus.LOCKED && prevKey != null) {
+                if (prevKey == key) {
+                    if (r.matchScore > prev.confidence) banSlots[i] = SlotState(SlotStatus.LOCKED, key, r.matchScore)
+                    banVotes.remove(id)
+                    continue
+                }
+                if (prev.confidence >= 0.999f) continue
+                if (immediate) {
+                    if (r.matchScore >= prev.confidence + 0.06f) banSlots[i] = SlotState(SlotStatus.LOCKED, key, r.matchScore)
+                    continue
+                }
+                val hist = pushVote(banVotes, id, key, r.matchScore)
+                val matching = hist.filter { it.key == key }
+                val bestFresh = matching.maxOfOrNull { it.score } ?: r.matchScore
+                if (matching.size >= 3 && bestFresh >= 0.78f) {
+                    banSlots[i] = SlotState(SlotStatus.LOCKED, key, bestFresh)
+                    banVotes.remove(id)
+                }
+                continue
+            }
+
+            if (immediate) {
+                banSlots[i] = SlotState(SlotStatus.LOCKED, key, r.matchScore)
+                banVotes.remove(id)
+                continue
+            }
+
+            // ≥ 2 confirmed frames before locking any ban.
+            val history = pushVote(banVotes, id, key, r.matchScore)
+            val matching = history.filter { it.key == key }
+            val scoreSum = matching.sumOf { it.score.toDouble() }
+            if (matching.size >= 2 && scoreSum >= 1.36) {
+                val bestScore = matching.maxOfOrNull { it.score } ?: r.matchScore
+                banSlots[i] = SlotState(SlotStatus.LOCKED, key, bestScore)
+                banVotes.remove(id)
+            }
+        }
+    }
+
+    private fun enforceUniqueness() {
+        val bestPickSlotForKey = HashMap<String, Int>()
+        for (i in 0 until 6) {
+            val s = slots[i]
+            val k = s.brawlerKey
+            if (s.status != SlotStatus.LOCKED || k == null) continue
+            val prevIdx = bestPickSlotForKey[k]
+            if (prevIdx != null) {
+                if (s.confidence > slots[prevIdx].confidence) {
+                    slots[prevIdx].brawlerKey = null
+                    bestPickSlotForKey[k] = i
+                } else {
+                    slots[i].brawlerKey = null
+                }
+            } else {
+                bestPickSlotForKey[k] = i
+            }
+        }
+
+        val usedKeys = HashSet<String>(bestPickSlotForKey.keys)
+        for (i in 0 until 6) {
+            val bk = banSlots[i].brawlerKey ?: continue
+            val pickIdx = bestPickSlotForKey[bk]
+            if (pickIdx != null) {
+                if (slots[pickIdx].confidence >= banSlots[i].confidence) {
+                    banSlots[i].brawlerKey = null
+                } else {
+                    slots[pickIdx].brawlerKey = null
+                    usedKeys.add(bk)
+                }
+            } else {
+                usedKeys.add(bk)
+            }
+        }
+        // Clear any hovering slot that duplicates a locked pick or ban.
+        for (i in 0 until 6) {
+            val hk = slots[i].brawlerKey
+            if (slots[i].status == SlotStatus.HOVERING && hk != null && hk in usedKeys) slots[i] = SlotState()
+        }
     }
 }

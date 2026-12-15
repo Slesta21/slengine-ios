@@ -145,7 +145,8 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
 - **Gem-Grab-Screenshots (Dezember 2026):** Der Bull-Bann wurde erkannt, das HUD zeichnete ihn aber 20 dp klein mit
   rotem Strich übers Gesicht. Bans jetzt 27 dp mit Bann-Zeichen in der Ecke. First Pick: in der Pick-Phase wird
   jetzt auch die Reihenfolge-Ziffer der ersten blauen Reihe gelesen („1“ = Blau, „2“ = Rot), wenn Zeile 3 keine 5/6
-  zeigt. Der Tracker korrigiert ein einmal falsch bestätigtes First Pick, sobald 3 Frames in Folge das andere Team
-  zeigen. HUD-Größe: Pinch auf der Karte oder Griff unten rechts, 0,55–1,35, Standard 0,82, gespeichert in
+  zeigt. `DraftStateTracker.kt` ist jetzt eine Zeile-für-Zeile-Portierung von `DraftStateTracker.swift` (vorher
+  eigenständig geschrieben, u. a. First Pick: iOS braucht 3 stabile Frames zum Setzen und 5 zum Ändern, Phasen-
+  wechsel erst nach 18 Ban-Frames, Pick-Entsperren nach 3 Frames ohne Haken, Ban-Selbstkorrektur nach 3 Frames). HUD-Größe: Pinch auf der Karte oder Griff unten rechts, 0,55–1,35, Standard 0,82, gespeichert in
   `slengine_hud/hud_scale`.
 - Offen: Emulator-Smoke-Test in Actions.

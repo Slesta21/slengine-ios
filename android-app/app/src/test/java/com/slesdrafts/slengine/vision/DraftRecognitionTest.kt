@@ -199,12 +199,12 @@ class DraftRecognitionTest {
         val mr = MapRecognitionResult(map, 0.9, map.name)
         val frame = TestAssets.liveFrame("phone-pick-gemgrab-empty.jpg")
         val real = analyzer.analyze(frame)
-        // Two frames claiming Red (e.g. a misread digit) confirm Red ...
-        repeat(2) { tracker.update(real.copy(detectedFirstPick = TeamColor.RED), mr) }
+        // Three frames claiming Red (e.g. a misread digit) confirm Red (iOS: 3 steady frames) ...
+        repeat(3) { tracker.update(real.copy(detectedFirstPick = TeamColor.RED), mr) }
         assertEquals(TeamColor.RED, tracker.update(real.copy(detectedFirstPick = null), mr)!!.firstPick)
-        // ... then the real frames (badge "1" → Blue) win.
+        // ... then the real frames (badge "1" → Blue) win after 5 steady frames, as on iOS.
         var snap: com.slesdrafts.slengine.model.DraftSnapshot? = null
-        repeat(4) {
+        repeat(6) {
             val (picks, bans) = tracker.confirmedExclusions
             snap = tracker.update(analyzer.analyze(frame, picks, bans), mr)
         }
