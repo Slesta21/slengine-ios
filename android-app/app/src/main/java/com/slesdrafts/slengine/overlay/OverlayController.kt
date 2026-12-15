@@ -22,8 +22,16 @@ class OverlayController(
     private val renderer = OverlayRenderer(context).apply {
         onDrag = { dx, dy -> moveBy(dx, dy) }
         onClose = { onCloseRequested() }
-        onToggleSize = { applySize(); update() }
+        onToggleSize = { applySize(); clamp(); update() }
+        onStash = { stash() }
+        onUnstash = { unstash() }
+        onDragEnd = { totalDx ->
+            // Flicking the card into the left edge tucks it away (iPad PiP gesture).
+            if (!stashed && params.x <= dp(2) && totalDx < -dp(STASH_DRAG_DP)) stash()
+        }
     }
+    private val stashed: Boolean get() = renderer.stashed
+    private var restoreX = 0
     private val statusListener: (LiveStatus) -> Unit = { renderer.status = it }
 
     private val params = WindowManager.LayoutParams(
@@ -34,14 +42,22 @@ class OverlayController(
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.START
-        x = dp(12)
-        y = dp(12)
+        x = dp(MARGIN_DP)
+        y = dp(MARGIN_DP)
+        // Let the tab sit flush with the edge even next to a camera cutout.
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
     }
 
     val isShowing: Boolean get() = renderer.isAttachedToWindow
 
     fun show() {
         if (isShowing || !Settings.canDrawOverlays(context)) return
+        // Every live start begins open in the top-left corner.
+        renderer.stashed = false
+        params.x = dp(MARGIN_DP)
+        params.y = dp(MARGIN_DP)
         applySize()
         clamp()
         windowManager.addView(renderer, params)
@@ -60,7 +76,31 @@ class OverlayController(
         update()
     }
 
+    private fun stash() {
+        if (stashed) return
+        restoreX = params.x
+        renderer.stashed = true
+        applySize()
+        params.x = 0
+        clamp()
+        update()
+    }
+
+    private fun unstash() {
+        if (!stashed) return
+        renderer.stashed = false
+        applySize()
+        params.x = maxOf(dp(MARGIN_DP), restoreX)
+        clamp()
+        update()
+    }
+
     private fun applySize() {
+        if (stashed) {
+            params.width = dp(STASH_W_DP)
+            params.height = dp(STASH_H_DP)
+            return
+        }
         params.width = dp(if (renderer.compact) COMPACT_W_DP else FULL_W_DP)
         params.height = dp(if (renderer.compact) COMPACT_H_DP else FULL_H_DP)
     }
@@ -74,6 +114,7 @@ class OverlayController(
 
     private fun clamp() {
         val dm = context.resources.displayMetrics
+        if (stashed) params.x = 0
         params.x = params.x.coerceIn(0, maxOf(0, dm.widthPixels - params.width))
         params.y = params.y.coerceIn(0, maxOf(0, dm.heightPixels - params.height))
     }
@@ -89,5 +130,9 @@ class OverlayController(
         const val FULL_H_DP = 96
         const val COMPACT_W_DP = 220
         const val COMPACT_H_DP = 40
+        const val STASH_W_DP = 22
+        const val STASH_H_DP = 64
+        const val MARGIN_DP = 12
+        private const val STASH_DRAG_DP = 48
     }
 }

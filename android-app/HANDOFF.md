@@ -145,4 +145,7 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   `slengine-capture`, die Analyse auf `slengine-vision`, damit die Spiegelung nicht auf die Analyse wartet.
   Unterschied zu iOS: kein Loopback-Ingest-Socket (Aufnahme und Server sind ein Prozess) und keine
   `.local`-Adresse (Android veröffentlicht keinen mDNS-Hostnamen).
+- **Overlay oben links + einklappbar (wie iPad-Bild-in-Bild):** startet bei jedem Live-Start oben links. Pfeil neben dem X
+  oder Wischen über den linken Rand klappt es zu einer schmalen Lasche am Rand ein (Pfeil + Status-Punkt, am Rand
+  hoch/runter ziehbar); Tippen auf die Lasche klappt es wieder auf.
 - **Nächste offene Phase: 3 (Map-OCR mit ML Kit).**

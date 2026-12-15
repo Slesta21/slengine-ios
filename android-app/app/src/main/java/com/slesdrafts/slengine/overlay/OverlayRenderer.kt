@@ -18,7 +18,9 @@ import kotlin.math.abs
 /**
  * Canvas renderer of the floating window, "Klar" style: one flat card, hairline border,
  * no gradients, vector glyphs only. Drag anywhere to move, tap to switch full/compact,
- * tap the X to end live recognition.
+ * tap the X to end live recognition, tap the chevron (or drag the card past the left edge) to tuck it
+ * away into a slim tab at the screen edge – like stashing the iPad picture-in-picture window.
+ * Tapping the tab brings the card back; the tab can be dragged up and down the edge.
  */
 class OverlayRenderer(context: Context) : View(context) {
 
@@ -31,13 +33,25 @@ class OverlayRenderer(context: Context) : View(context) {
     var compact = false
         private set
 
+    /** Tucked into the left screen edge (iPad PiP "stash"). */
+    var stashed = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     var onDrag: ((Float, Float) -> Unit)? = null
     var onClose: (() -> Unit)? = null
     var onToggleSize: (() -> Unit)? = null
+    var onStash: (() -> Unit)? = null
+    var onUnstash: (() -> Unit)? = null
+    /** Drag finished; [totalDx] is the horizontal finger travel of the whole gesture. */
+    var onDragEnd: ((totalDx: Float) -> Unit)? = null
 
     private val d = resources.displayMetrics.density
     private val card = RectF()
     private val closeHit = RectF()
+    private val stashHit = RectF()
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -67,6 +81,10 @@ class OverlayRenderer(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (stashed) {
+            drawStashTab(canvas)
+            return
+        }
         val r = 14f * d
         card.set(0.5f * d, 0.5f * d, width - 0.5f * d, height - 0.5f * d)
         fill.color = KlarTheme.SURFACE
@@ -88,8 +106,13 @@ class OverlayRenderer(context: Context) : View(context) {
         canvas.drawLine(cx - s, headerMid + s, cx + s, headerMid - s, glyph)
         closeHit.set(cx - 18f * d, 0f, width.toFloat(), headerMid + 18f * d)
 
+        // Collapse chevron (pointing left, towards the edge it tucks into) next to the X.
+        val chx = cx - 26f * d
+        drawChevron(canvas, chx, headerMid, 4.5f * d, pointsRight = false)
+        stashHit.set(chx - 16f * d, 0f, cx - 12f * d, headerMid + 18f * d)
+
         val textLeft = pad + 14f * d
-        val textRight = cx - 14f * d
+        val textRight = chx - 14f * d
         val avail = (textRight - textLeft).coerceAtLeast(0f)
 
         if (compact) {
@@ -104,6 +127,27 @@ class OverlayRenderer(context: Context) : View(context) {
         heroPaint.color = heroColor
         drawLine(canvas, status.heroTitle, heroPaint, pad, 48f * d, fullAvail)
         drawLine(canvas, status.text, bodyPaint, pad, 72f * d, fullAvail)
+    }
+
+    /** Slim edge tab: flush with the left screen edge, rounded on the right, chevron + status dot. */
+    private fun drawStashTab(canvas: Canvas) {
+        val r = 10f * d
+        // Extend the rect past the left side so only the right corners look rounded.
+        card.set(-r, 0.5f * d, width - 0.5f * d, height - 0.5f * d)
+        fill.color = KlarTheme.SURFACE
+        canvas.drawRoundRect(card, r, r, fill)
+        stroke.color = KlarTheme.HAIRLINE_STRONG
+        canvas.drawRoundRect(card, r, r, stroke)
+        val cx = width / 2f
+        drawChevron(canvas, cx, height / 2f - 6f * d, 4.5f * d, pointsRight = true)
+        fill.color = dotColor()
+        canvas.drawCircle(cx, height / 2f + 12f * d, 3f * d, fill)
+    }
+
+    private fun drawChevron(canvas: Canvas, cx: Float, cy: Float, s: Float, pointsRight: Boolean) {
+        val dir = if (pointsRight) 1f else -1f
+        canvas.drawLine(cx - dir * s * 0.5f, cy - s, cx + dir * s * 0.5f, cy, glyph)
+        canvas.drawLine(cx + dir * s * 0.5f, cy, cx - dir * s * 0.5f, cy + s, glyph)
     }
 
     /** Draws one ellipsized line, vertically centered on [centerY]. */
@@ -135,13 +179,20 @@ class OverlayRenderer(context: Context) : View(context) {
                     dragging = true
                 }
                 if (dragging) {
-                    onDrag?.invoke(event.rawX - lastX, event.rawY - lastY)
+                    // The tab only slides along its edge.
+                    onDrag?.invoke(if (stashed) 0f else event.rawX - lastX, event.rawY - lastY)
                     lastX = event.rawX; lastY = event.rawY
                 }
             }
             MotionEvent.ACTION_UP -> {
-                if (!dragging) {
-                    if (closeHit.contains(event.x, event.y)) {
+                if (dragging) {
+                    onDragEnd?.invoke(event.rawX - downX)
+                } else if (stashed) {
+                    onUnstash?.invoke()
+                } else {
+                    if (stashHit.contains(event.x, event.y)) {
+                        onStash?.invoke()
+                    } else if (closeHit.contains(event.x, event.y)) {
                         onClose?.invoke()
                     } else {
                         compact = !compact
