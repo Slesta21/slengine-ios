@@ -165,6 +165,53 @@ class DraftRecognitionTest {
         assertTrue("bans ${s.bans}", s.bans.containsAll(listOf("BROCK", "MRP", "AMBER", "COLETTE", "GUS")))
     }
 
+    /**
+     * Real 20:9 phone screenshots, pick phase, Gem Grab (user report: "Bull ban not recognized, first pick
+     * wrong"). Blue's row shows the pick-order badge "1" = Blue picks first; Bull is banned by Blue.
+     */
+    @Test
+    fun phoneGemGrabBanAndFirstPick() {
+        val shots = listOf(
+            "phone-pick-gemgrab-hover-frank.jpg", "phone-pick-gemgrab-hover-bea.jpg",
+            "phone-pick-gemgrab-hover-leon.jpg", "phone-pick-gemgrab-empty.jpg",
+        )
+        val hud = NormRect(1125.0 / 2000, 0.0, 875.0 / 2000, 490.0 / 923)
+        var blueFp = 0
+        for (n in shots) {
+            val r = analyzeCore(n, hud)
+            println("$n → ${r.diagnosticSummary}")
+            assertTrue(r.diagnosticSummary, r.isDraftScreen && r.isPickPhase)
+            assertEquals("GEMGRAB", r.modeColorHint)
+            assertEquals(listOf("BULL", null, null, null, null, null), r.bans.map { it.matchedKey })
+            assertTrue("no pick locked", r.picks.none { it.isLocked })
+            assertTrue("never Red first: ${r.detectedFirstPick}", r.detectedFirstPick != TeamColor.RED)
+            if (r.detectedFirstPick == TeamColor.BLUE) blueFp++
+        }
+        assertTrue("Blue first pick read in $blueFp of 4", blueFp >= 3)
+    }
+
+    /** A wrongly confirmed First Pick is corrected once the frames keep showing the other team. */
+    @Test
+    fun trackerCorrectsAWrongFirstPick() {
+        val analyzer = DraftFrameAnalyzer()
+        val tracker = DraftStateTracker()
+        val map = MapCatalog.mapForKey("HARDROCKMINE") ?: error("map")
+        val mr = MapRecognitionResult(map, 0.9, map.name)
+        val frame = TestAssets.liveFrame("phone-pick-gemgrab-empty.jpg")
+        val real = analyzer.analyze(frame)
+        // Two frames claiming Red (e.g. a misread digit) confirm Red ...
+        repeat(2) { tracker.update(real.copy(detectedFirstPick = TeamColor.RED), mr) }
+        assertEquals(TeamColor.RED, tracker.update(real.copy(detectedFirstPick = null), mr)!!.firstPick)
+        // ... then the real frames (badge "1" → Blue) win.
+        var snap: com.slesdrafts.slengine.model.DraftSnapshot? = null
+        repeat(4) {
+            val (picks, bans) = tracker.confirmedExclusions
+            snap = tracker.update(analyzer.analyze(frame, picks, bans), mr)
+        }
+        assertEquals(TeamColor.BLUE, snap!!.firstPick)
+        assertEquals(listOf("BULL"), snap!!.blueBans)
+    }
+
     @Test
     fun captureSizeKeepsTheDraftLargeEnough() {
         assertEquals(960 to 670, LiveCaptureSize.fit(2000, 1397))

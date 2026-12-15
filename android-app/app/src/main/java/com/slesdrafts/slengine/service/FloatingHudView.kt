@@ -32,6 +32,7 @@ import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -68,7 +69,9 @@ class FloatingHudView(
         private set
 
     private val density = resources.displayMetrics.density
-    private fun dp(v: Float): Float = v * density
+    /** Layout unit: dp times the user's card scale (the collapsed tab keeps its size). */
+    private fun dp(v: Float): Float = v * density * (if (isMinimized) 1f else uiScale)
+    private val resizeGripRect = RectF()
 
     // Hit-test rects for interactive buttons directly inside the floating overlay!
     private val btnP11Rect = RectF()
@@ -84,6 +87,53 @@ class FloatingHudView(
     private var lastRawX = 0f
     private var lastRawY = 0f
     private var isDragging = false
+
+    // ── User-adjustable size (pinch the card, or drag the grip in its bottom-right corner) ──
+    private val prefs = context.getSharedPreferences("slengine_hud", Context.MODE_PRIVATE)
+    /** 1.0 = the original card; default a bit smaller (users found the card too big on phones). */
+    private var uiScale = prefs.getFloat(KEY_SCALE, DEFAULT_SCALE).coerceIn(MIN_SCALE, MAX_SCALE)
+    private var isResizing = false
+    private var isPinching = false
+    private val scaleDetector = android.view.ScaleGestureDetector(context, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(detector: android.view.ScaleGestureDetector): Boolean {
+            if (isMinimized) return false
+            isPinching = true
+            return true
+        }
+        override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
+            applyScale(uiScale * detector.scaleFactor)
+            return true
+        }
+        override fun onScaleEnd(detector: android.view.ScaleGestureDetector) {
+            persistScale()
+        }
+    })
+
+    private fun applyScale(newScale: Float) {
+        val sc = newScale.coerceIn(MIN_SCALE, MAX_SCALE)
+        if (abs(sc - uiScale) < 0.005f) return
+        uiScale = sc
+        val (w, h) = desiredSizePx()
+        onSizeChangedNeeded(w, h)
+        invalidate()
+    }
+
+    private fun persistScale() {
+        prefs.edit().putFloat(KEY_SCALE, uiScale).apply()
+    }
+
+    /** Real screen width (the service's `resources.displayMetrics` can be stale, see LiveOverlayService). */
+    private fun screenWidthPx(): Int {
+        return try {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+            val dm = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(dm)
+            if (dm.widthPixels > 0) dm.widthPixels else resources.displayMetrics.widthPixels
+        } catch (_: Exception) {
+            resources.displayMetrics.widthPixels
+        }
+    }
 
     // Slesdrafts theme colors (1:1 match with slesdrafts.com & iOS)
     private val cBg = Color.parseColor("#EE0A0A0C")
@@ -119,12 +169,11 @@ class FloatingHudView(
     }
 
     fun desiredSizePx(): Pair<Int, Int> {
-        val dm = resources.displayMetrics
         if (isMinimized) {
             // Slim tab flush with the right screen edge, like a stashed iPad PiP window.
             return dp(STASH_W_DP).toInt() to dp(STASH_H_DP).toInt()
         }
-        val maxW = (dm.widthPixels * 0.94f).toInt()
+        val maxW = (screenWidthPx() * 0.94f).toInt()
         return if (state.settings.compactOverlay) {
             min(maxW, dp(400f).toInt()) to dp(116f).toInt()
         } else {
@@ -202,6 +251,7 @@ class FloatingHudView(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        scaleDetector.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downRawX = event.rawX
@@ -209,11 +259,30 @@ class FloatingHudView(
                 lastRawX = event.rawX
                 lastRawY = event.rawY
                 isDragging = false
+                isPinching = false
+                isResizing = !isMinimized && resizeGripRect.contains(event.x, event.y)
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                isDragging = false
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.rawX - lastRawX
                 val dy = event.rawY - lastRawY
+                if (isPinching || event.pointerCount > 1) {
+                    lastRawX = event.rawX
+                    lastRawY = event.rawY
+                    return true
+                }
+                if (isResizing) {
+                    // Grip: right/down = bigger, left/up = smaller, relative to the current card width.
+                    val cw = max(1f, width.toFloat())
+                    applyScale(uiScale * (cw + (dx + dy) / 2f) / cw)
+                    lastRawX = event.rawX
+                    lastRawY = event.rawY
+                    return true
+                }
                 if (!isDragging && (abs(event.rawX - downRawX) > touchSlop || abs(event.rawY - downRawY) > touchSlop)) {
                     isDragging = true
                 }
@@ -225,7 +294,19 @@ class FloatingHudView(
                 }
                 return true
             }
+            MotionEvent.ACTION_CANCEL -> {
+                if (isResizing || isPinching) persistScale()
+                isResizing = false
+                isPinching = false
+                return true
+            }
             MotionEvent.ACTION_UP -> {
+                if (isResizing || isPinching) {
+                    persistScale()
+                    isResizing = false
+                    isPinching = false
+                    return true
+                }
                 if (!isDragging) {
                     handleTap(event.x, event.y)
                 } else {
@@ -276,6 +357,22 @@ class FloatingHudView(
         } else {
             drawStandardHud(canvas, w, h)
         }
+        drawResizeGrip(canvas, w, h)
+    }
+
+    /** Three short diagonal strokes in the bottom-right corner; the touch zone is larger than the mark. */
+    private fun drawResizeGrip(canvas: Canvas, w: Float, h: Float) {
+        val zone = max(dp(26f), density * 26f)
+        resizeGripRect.set(w - zone, h - zone, w, h)
+        strokePaint.color = cMuted
+        strokePaint.strokeWidth = density * 1.4f
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        val inset = density * 5f
+        for (i in 1..3) {
+            val o = density * 3.5f * i
+            canvas.drawLine(w - inset - o, h - inset, w - inset, h - inset - o, strokePaint)
+        }
+        strokePaint.strokeCap = Paint.Cap.BUTT
     }
 
     /**
@@ -676,9 +773,7 @@ class FloatingHudView(
                 if (i < bans.size) {
                     val k = BrawlerCatalog.canonicalKey(bans[i])
                     drawRoundedBitmap(canvas, bitmapCache.get("b:$k"), r, dp(10f), cBg, k.take(2))
-                    strokePaint.color = cRed
-                    strokePaint.strokeWidth = dp(2.4f)
-                    canvas.drawLine(r.left + dp(5f), r.bottom - dp(5f), r.right - dp(5f), r.top + dp(5f), strokePaint)
+                    drawBanBadge(canvas, r.right - banSize * 0.2f, r.bottom - banSize * 0.2f, banSize * 0.2f)
                 } else {
                     fillPaint.color = cBg
                     canvas.drawRoundRect(r, dp(10f), dp(10f), fillPaint)
@@ -691,7 +786,7 @@ class FloatingHudView(
         }
 
         // 3 Pick Portraits + small Ban column on right
-        val banColW = dp(24f)
+        val banColW = dp(30f)
         val picksAvailW = rect.right - contentLeft - banColW - dp(8f)
         val gap = dp(5f)
         val pickSize = min(dp(50f), min(rect.height() - dp(22f), (picksAvailW - gap * 2f) / 3f))
@@ -752,21 +847,31 @@ class FloatingHudView(
 
         // Small vertical ban stack on right side of row
         val banX = rect.right - banColW - dp(4f)
-        val miniS = min(dp(20f), (rect.height() - dp(14f)) / 3f)
+        val miniS = min(dp(27f), (rect.height() - dp(10f)) / 3f)
         val banStartY = rect.centerY() - (miniS * 3f + dp(4f)) / 2f
         for (i in 0 until 3) {
             val br = RectF(banX, banStartY + i * (miniS + dp(2f)), banX + miniS, banStartY + i * (miniS + dp(2f)) + miniS)
             if (i < bans.size) {
                 val k = BrawlerCatalog.canonicalKey(bans[i])
-                drawRoundedBitmap(canvas, bitmapCache.get("b:$k"), br, dp(4f), cBg, k.take(1))
-                strokePaint.color = cRed
-                strokePaint.strokeWidth = dp(1.5f)
-                canvas.drawLine(br.left + dp(2f), br.bottom - dp(2f), br.right - dp(2f), br.top + dp(2f), strokePaint)
+                drawRoundedBitmap(canvas, bitmapCache.get("b:$k"), br, dp(5f), cBg, k.take(2))
+                // Ban badge in the corner like the game (the old stroke across the face hid the brawler).
+                drawBanBadge(canvas, br.right - miniS * 0.22f, br.bottom - miniS * 0.22f, miniS * 0.24f)
             } else {
                 fillPaint.color = cBg
                 canvas.drawRoundRect(br, dp(4f), dp(4f), fillPaint)
             }
         }
+    }
+
+    /** Red "no" sign (circle + slash) with a dark ring, drawn as vectors. */
+    private fun drawBanBadge(canvas: Canvas, cx: Float, cy: Float, r: Float) {
+        fillPaint.color = cBg
+        canvas.drawCircle(cx, cy, r + dp(1.2f), fillPaint)
+        strokePaint.color = cRed
+        strokePaint.strokeWidth = max(dp(1.4f), r * 0.32f)
+        canvas.drawCircle(cx, cy, r * 0.78f, strokePaint)
+        val d = r * 0.55f
+        canvas.drawLine(cx - d, cy - d, cx + d, cy + d, strokePaint)
     }
 
     private fun drawCompactHud(canvas: Canvas, w: Float, h: Float) {
@@ -862,5 +967,9 @@ class FloatingHudView(
     companion object {
         const val STASH_W_DP = 22f
         const val STASH_H_DP = 64f
+        private const val KEY_SCALE = "hud_scale"
+        private const val DEFAULT_SCALE = 0.82f
+        private const val MIN_SCALE = 0.55f
+        private const val MAX_SCALE = 1.35f
     }
 }

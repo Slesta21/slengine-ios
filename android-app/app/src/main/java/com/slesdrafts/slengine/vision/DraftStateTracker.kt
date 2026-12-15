@@ -32,6 +32,7 @@ class DraftStateTracker {
     private var firstPick: TeamColor = TeamColor.BLUE
     private var firstPickConfirmed = false
     private var firstPickLockedByPick = false
+    private var fpContradictions = 0
     private var fpCandidate: TeamColor? = null
     private var fpCandidateCount = 0
 
@@ -81,6 +82,7 @@ class DraftStateTracker {
         firstPick = TeamColor.BLUE
         firstPickConfirmed = false
         firstPickLockedByPick = false
+        fpContradictions = 0
         fpCandidate = null
         fpCandidateCount = 0
         for (i in 0 until 6) {
@@ -212,6 +214,19 @@ class DraftStateTracker {
                     firstPickLockedByPick = true
                 }
             }
+        }
+
+        // Android addition: a First Pick confirmed from one reading (e.g. a misread ban-phase digit) used to
+        // stick for the whole draft. Three consecutive frames that agree on the other team now correct it.
+        val det = analysis.detectedFirstPick
+        if (!firstPickLockedByPick && firstPickConfirmed && det != null && det != firstPick) {
+            fpContradictions++
+            if (fpContradictions >= 3) {
+                firstPick = det
+                fpContradictions = 0
+            }
+        } else if (det != null) {
+            fpContradictions = 0
         }
 
         if (!firstPickLockedByPick && analysis.detectedFirstPick != null) {
@@ -416,6 +431,7 @@ class DraftStateTracker {
         mapCandidateCount = 0
         firstPickConfirmed = false
         firstPickLockedByPick = false
+        fpContradictions = 0
         fpCandidate = null
         fpCandidateCount = 0
         for (i in 0 until 6) {

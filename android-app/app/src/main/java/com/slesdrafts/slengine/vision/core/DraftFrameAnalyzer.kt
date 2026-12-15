@@ -1007,10 +1007,16 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val festB = pickReadings.takeLast(3).count { it.isLocked }
         val nF = festA + festB
 
+        // Android addition: the pick-order badge of the first blue row stays visible in the pick phase
+        // ("1" = Blue picks first, "2" = Red). Phones in solo queue often show no badge in row 3 (no 5/6),
+        // so this is the fallback before the 5-lock rule.
+        val zb1 = if (digit == null && !pickHidden[0]) readBanZiffer(frame, ::X, ::Y, ZEILE[0]) else null
+        val rowOneFp = zb1?.let { if (it <= 0.2) TeamColor.BLUE else if (it >= 0.35 && it <= 0.7) TeamColor.RED else null }
         val fp: TeamColor? = when {
             nF == 1 -> if (festA == 1) TeamColor.BLUE else TeamColor.RED
             nF == 3 && abs(festA - festB) == 1 -> if (festA > festB) TeamColor.RED else TeamColor.BLUE
             digit != null -> if (digit == 5) TeamColor.BLUE else TeamColor.RED
+            rowOneFp != null -> rowOneFp
             nF == 5 && abs(festA - festB) == 1 -> if (festA > festB) TeamColor.BLUE else TeamColor.RED
             else -> null
         }
@@ -1026,7 +1032,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             picks = pickReadings, bans = banReadings, detectedFirstPick = fp, detectedTurnTeam = zug,
             modeColorHint = modeHint, mapHeaderNormalizedRect = mapCrop,
             blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors,
-            diagnosticSummary = "$layoutTag $w×$h · Pick-Phase · P:$matchedPicks/6 B:$matchedBans/6 · Ank:${if (ank != null) "OK" else "–"}",
+            diagnosticSummary = "$layoutTag $w×$h · Pick-Phase · P:$matchedPicks/6 B:$matchedBans/6 · Ank:${if (ank != null) "OK" else "–"} · FP:${digit ?: zb1?.let { "z%.2f".format(it) } ?: "–"}",
         )
     }
 
