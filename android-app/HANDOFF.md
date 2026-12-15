@@ -102,7 +102,11 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
 
 ## 6. Aktueller Stand
 
-- `android-app/` enthält nur eine **WebView-Hülle** (slesdrafts.com + schwebendes Fenster).
-  Sie wird in Phase 1 durch die native App ersetzt.
-- Build & Release funktionieren: `android-latest` → `Slengine.apk`.
-- Keine Erkennung, keine nativen Ansichten, keine Tests.
+- **Vollständig native Android-App** (WebView-Hülle vollständig ersetzt):
+  - `service/LiveOverlayService.kt`: Android 14/15 `mediaProjection` Foreground-Service + `ImageReader` (~5 FPS im Draft, ~1 FPS im Menü) + automatischer Portrait/Landscape-Wechsel.
+  - `vision/`: `ReferenceMatcher` (`sle-ref.json`, `live-standard.json`, `bs-live-muster`), `DraftFrameAnalyzer` (Tablet + breites Android-Handy + Discord-Streams, Flash-Hold, Slant-Bans, Checkmark-ROI), `MapOcrRecognizer` (ML Kit on-device Map-OCR + eigene `DU`-Slot-Erkennung), `DraftStateTracker` (2-Frame-Lock, Draft nach Match halten, unveränderlicher First/Last Pick).
+  - `engine/`: `SlengineApiClient` (`bs-slengine`, `ban-plaene.json`, `buildDuoPairs`, Schach-Bewertung `gradePick`, P11/Favoriten-Filter), `AccountEloService` (`bs-player`, `bs-draft`, 2:0/2:1/1:2/0:2 ELO), `SlengineSessionStore`.
+  - `service/FloatingHudView.kt`: Direkt verschiebbares, interaktives Canvas-Overlay (Standard 2-Spalten, Kompakt, Bubble-Modus) mit echten Portraits, Duo-Picks, Schach-Noten & Bo3-ELO.
+  - `ui/`: Native Jetpack Compose Oberfläche inkl. Screenshot-Tester, Map-/Brawler-/Favoriten-Picker & Account-Verbindung.
+- Signiert mit dem festen `app/slengine-hobby.jks` Schlüssel → Updates installieren direkt über die alte APK (`android-latest` → `Slengine.apk`).
+- Offen für später: Phase 7 (JVM-Screenshot-Unit-Tests & Emulator-Smoke-Test in Actions).

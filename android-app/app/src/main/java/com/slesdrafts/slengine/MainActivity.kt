@@ -4,113 +4,122 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
+import android.graphics.BitmapFactory
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
-import android.view.ViewGroup
-import android.webkit.WebView
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.slesdrafts.slengine.engine.SlengineSessionStore
+import com.slesdrafts.slengine.service.LiveOverlayService
+import com.slesdrafts.slengine.ui.MainScreen
+import com.slesdrafts.slengine.ui.SlengineTheme
+import kotlinx.coroutines.launch
 
-/**
- * Full-screen Slengine (slesdrafts.com) plus a button that opens the floating window
- * above Brawl Stars.
- */
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
+    private var hasOverlayPermission by mutableStateOf(false)
+    private var screenshotFeedback by mutableStateOf<String?>(null)
 
-    private lateinit var webView: WebView
-    private var wantsOverlay = false
+    private val overlayPermLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        hasOverlayPermission = Settings.canDrawOverlays(this)
+    }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    private val notifPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(SlengineWeb.SURFACE)
-        }
-
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(8), dp(10), dp(8))
-            setBackgroundColor(SlengineWeb.SURFACE)
-        }
-        val title = TextView(this).apply {
-            text = "Slengine"
-            setTextColor(Color.WHITE)
-            textSize = 17f
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        val floatButton = TextView(this).apply {
-            text = "Schwebendes Fenster"
-            setTextColor(Color.BLACK)
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            background = GradientDrawable().apply {
-                setColor(SlengineWeb.GREEN)
-                cornerRadius = dp(18).toFloat()
+    private val screenCaptureLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val svcIntent = Intent(this, LiveOverlayService::class.java).apply {
+                action = LiveOverlayService.ACTION_START
+                putExtra(LiveOverlayService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(LiveOverlayService.EXTRA_RESULT_DATA, result.data)
             }
-            setOnClickListener { startOverlay() }
-        }
-        bar.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        bar.addView(floatButton)
-
-        webView = SlengineWeb.create(this)
-        root.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(webView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        setContentView(root)
-
-        if (savedInstanceState != null) {
-            webView.restoreState(savedInstanceState)
-        } else {
-            webView.loadUrl(SlengineWeb.HOME_URL)
-        }
-
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+            ContextCompat.startForegroundService(this, svcIntent)
         }
     }
 
-    private fun startOverlay() {
-        if (!Settings.canDrawOverlays(this)) {
-            wantsOverlay = true
-            Toast.makeText(this, "Bitte \"Über anderen Apps einblenden\" für Slengine erlauben.", Toast.LENGTH_LONG).show()
-            startActivity(
-                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-            )
-            return
+    private val screenshotPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch {
+            screenshotFeedback = "Analysiere Screenshot …"
+            val bmp = try {
+                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            } catch (_: Exception) {
+                null
+            }
+            if (bmp == null) {
+                screenshotFeedback = "Screenshot konnte nicht geladen werden."
+                return@launch
+            }
+            screenshotFeedback = try {
+                SlengineSessionStore.analyzeScreenshot(bmp)
+            } finally {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
         }
-        wantsOverlay = false
-        val intent = Intent(this, OverlayService::class.java)
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
-        Toast.makeText(this, "Slengine schwebt jetzt. Wechsle zu Brawl Stars.", Toast.LENGTH_SHORT).show()
-        moveTaskToBack(true)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        SlengineSessionStore.init(this)
+        hasOverlayPermission = Settings.canDrawOverlays(this)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+
+        setContent {
+            SlengineTheme {
+                MainScreen(
+                    hasOverlayPermission = hasOverlayPermission,
+                    screenshotFeedback = screenshotFeedback,
+                    onRequestOverlayPermission = { openOverlayPermissionSettings() },
+                    onStartLiveOverlay = { startLiveFlow() },
+                    onStopLiveOverlay = { LiveOverlayService.stop(this) },
+                    onPickScreenshot = { screenshotPickerLauncher.launch("image/*") }
+                )
+            }
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        // Coming back from the permission screen: start right away if it was granted.
-        if (wantsOverlay && Settings.canDrawOverlays(this)) startOverlay()
+        hasOverlayPermission = Settings.canDrawOverlays(this)
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        webView.saveState(outState)
+    private fun openOverlayPermissionSettings() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:$packageName")
+        )
+        overlayPermLauncher.launch(intent)
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
-        if (webView.canGoBack()) webView.goBack() else @Suppress("DEPRECATION") super.onBackPressed()
+    private fun startLiveFlow() {
+        if (!Settings.canDrawOverlays(this)) {
+            openOverlayPermissionSettings()
+            return
+        }
+        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
     }
-
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 }

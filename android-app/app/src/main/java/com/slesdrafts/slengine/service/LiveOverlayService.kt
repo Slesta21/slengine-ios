@@ -1,0 +1,499 @@
+package com.slesdrafts.slengine.service
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.DisplayMetrics
+import android.view.Gravity
+import android.view.WindowManager
+import androidx.core.app.NotificationCompat
+import com.slesdrafts.slengine.MainActivity
+import com.slesdrafts.slengine.R
+import com.slesdrafts.slengine.engine.SlengineSessionStore
+import com.slesdrafts.slengine.model.MapCatalog
+import com.slesdrafts.slengine.vision.ArgbFrameBuffer
+import com.slesdrafts.slengine.vision.DraftFrameAnalyzer
+import com.slesdrafts.slengine.vision.DraftStateTracker
+import com.slesdrafts.slengine.vision.MapOcrRecognizer
+import com.slesdrafts.slengine.vision.MapRecognitionResult
+import com.slesdrafts.slengine.vision.ReferenceMatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Android Foreground Service (`mediaProjection`) that:
+ * 1. Captures the live screen (Brawl Stars / Discord streams) via MediaProjection + ImageReader
+ * 2. Runs the full Slengine DraftFrameAnalyzer + ML Kit Map/Player OCR + DraftStateTracker pipeline
+ * 3. Renders the interactive, freely draggable `FloatingHudView` directly on top of Brawl Stars!
+ */
+class LiveOverlayService : Service() {
+    companion object {
+        const val ACTION_START = "com.slesdrafts.slengine.action.START"
+        const val ACTION_STOP = "com.slesdrafts.slengine.action.STOP"
+        const val EXTRA_RESULT_CODE = "result_code"
+        const val EXTRA_RESULT_DATA = "result_data"
+
+        private const val CHANNEL_ID = "slengine_live_channel"
+        private const val NOTIF_ID = 47821
+
+        fun stop(context: Context) {
+            val intent = Intent(context, LiveOverlayService::class.java).apply { action = ACTION_STOP }
+            context.startService(intent)
+        }
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var stateCollectJob: Job? = null
+
+    private var windowManager: WindowManager? = null
+    private var hudView: FloatingHudView? = null
+    private var hudParams: WindowManager.LayoutParams? = null
+
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+
+    private var visionThread: HandlerThread? = null
+    private var visionHandler: Handler? = null
+
+    private val frameBuffer = ArgbFrameBuffer()
+    private val analyzer = DraftFrameAnalyzer()
+    private val tracker = DraftStateTracker()
+    private val ocrRecognizer = MapOcrRecognizer()
+
+    @Volatile
+    private var isProcessingFrame = false
+    private var lastFrameMs = 0L
+    private var lastMapOcrMs = 0L
+    private var lastPlayerOcrMs = 0L
+    private var nonDraftStreak = 0
+    private var detectedMyBlueSlot: Int? = null
+    private var detectedSlotForMap: String? = null
+    private var captureW = 0
+    private var captureH = 0
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        SlengineSessionStore.init(this)
+        ReferenceMatcher.loadBundledIfNeeded(this)
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        createNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopEverything()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
+        val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+
+        if (resultCode != Activity.RESULT_OK || resultData == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        // CRITICAL for Android 14/15: MUST enter foreground with MEDIA_PROJECTION type BEFORE creating MediaProjection!
+        val notif = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(NOTIF_ID, notif)
+        }
+
+        startVisionThread()
+        showFloatingOverlayIfPermitted()
+        startMediaProjection(resultCode, resultData)
+
+        SlengineSessionStore.setLiveActive(true, "Live-Erkennung aktiv · Wechsle zu Brawl Stars")
+        return START_NOT_STICKY
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Rebuild capture surface automatically when user rotates Portrait <-> Landscape into Brawl Stars!
+        if (mediaProjection != null) {
+            mainHandler.postDelayed({
+                rebuildVirtualDisplay()
+                hudView?.let { v ->
+                    val (w, h) = v.desiredSizePx()
+                    resizeOverlay(w, h)
+                }
+            }, 220L)
+        }
+    }
+
+    override fun onDestroy() {
+        stopEverything()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun startVisionThread() {
+        if (visionThread != null) return
+        val thread = HandlerThread("SlengineVision", android.os.Process.THREAD_PRIORITY_BACKGROUND)
+        thread.start()
+        visionThread = thread
+        visionHandler = Handler(thread.looper)
+    }
+
+    private fun startMediaProjection(resultCode: Int, data: Intent) {
+        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val mp = mpm.getMediaProjection(resultCode, data) ?: run {
+            stopEverything()
+            stopSelf()
+            return
+        }
+        mp.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                mainHandler.post {
+                    stopEverything()
+                    stopSelf()
+                }
+            }
+        }, mainHandler)
+        mediaProjection = mp
+        rebuildVirtualDisplay()
+    }
+
+    private fun rebuildVirtualDisplay() {
+        val mp = mediaProjection ?: return
+        virtualDisplay?.release()
+        virtualDisplay = null
+        imageReader?.close()
+        imageReader = null
+
+        val dm = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        windowManager?.defaultDisplay?.getRealMetrics(dm)
+        val rawW = max(320, dm.widthPixels)
+        val rawH = max(320, dm.heightPixels)
+
+        // Scale longest edge cleanly to <= 960px (crisp ban icons, < 15 MB RAM!)
+        val scale = min(1.0, 960.0 / max(rawW, rawH).toDouble())
+        captureW = max(160, ((rawW * scale).roundToInt() / 2) * 2)
+        captureH = max(160, ((rawH * scale).roundToInt() / 2) * 2)
+
+        val reader = ImageReader.newInstance(captureW, captureH, PixelFormat.RGBA_8888, 2)
+        reader.setOnImageAvailableListener({ r ->
+            val img = try {
+                r.acquireLatestImage()
+            } catch (_: Exception) {
+                null
+            } ?: return@setOnImageAvailableListener
+
+            val now = SystemClock.elapsedRealtime()
+            val interval = if (nonDraftStreak >= 20) 850L else 190L
+            if (isProcessingFrame || now - lastFrameMs < interval) {
+                img.close()
+                return@setOnImageAvailableListener
+            }
+
+            isProcessingFrame = true
+            lastFrameMs = now
+
+            val bitmap = try {
+                val plane = img.planes[0]
+                val buffer = plane.buffer
+                val pixelStride = plane.pixelStride
+                val rowStride = plane.rowStride
+                val rowPadding = rowStride - pixelStride * captureW
+                val paddedW = captureW + rowPadding / pixelStride
+                val rawBmp = Bitmap.createBitmap(paddedW, captureH, Bitmap.Config.ARGB_8888)
+                rawBmp.copyPixelsFromBuffer(buffer)
+                if (paddedW != captureW) {
+                    val cropped = Bitmap.createBitmap(rawBmp, 0, 0, captureW, captureH)
+                    rawBmp.recycle()
+                    cropped
+                } else rawBmp
+            } catch (_: Exception) {
+                null
+            } finally {
+                img.close()
+            }
+
+            if (bitmap == null) {
+                isProcessingFrame = false
+                return@setOnImageAvailableListener
+            }
+
+            visionHandler?.post {
+                try {
+                    processCapturedBitmap(bitmap, now)
+                } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                    isProcessingFrame = false
+                }
+            } ?: run {
+                bitmap.recycle()
+                isProcessingFrame = false
+            }
+        }, mainHandler)
+
+        imageReader = reader
+        virtualDisplay = mp.createVirtualDisplay(
+            "SlengineCapture",
+            captureW,
+            captureH,
+            dm.densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            reader.surface,
+            null,
+            mainHandler
+        )
+    }
+
+    private fun processCapturedBitmap(bitmap: Bitmap, nowMs: Long) {
+        if (!frameBuffer.loadFromBitmap(bitmap, 960)) return
+        val (lockedPicks, lockedBans) = tracker.confirmedExclusions
+        val analysis = analyzer.analyze(frameBuffer, lockedPicks, lockedBans)
+
+        if (analysis.isTransientFlash) {
+            return
+        }
+
+        if (!analysis.isDraftScreen) {
+            nonDraftStreak++
+            tracker.update(analysis, null)
+            return
+        }
+
+        nonDraftStreak = 0
+
+        // 1) Map recognition (ML Kit OCR + fast 480-dim vector fallback)
+        var mapResult: MapRecognitionResult? = null
+        val ocrInterval = when {
+            tracker.currentMapInfo == null || tracker.hasPendingMapSwitch -> 550L
+            analysis.isBanPhase -> 1400L
+            else -> 3200L
+        }
+        if (tracker.currentMapInfo == null || nowMs - lastMapOcrMs >= ocrInterval) {
+            lastMapOcrMs = nowMs
+            analysis.mapHeaderNormalizedRect?.let { rect ->
+                frameBuffer.cropBitmap(rect)?.let { crop ->
+                    try {
+                        mapResult = ocrRecognizer.recognizeMap(crop, analysis.modeColorHint)
+                    } finally {
+                        if (!crop.isRecycled) crop.recycle()
+                    }
+                }
+            }
+        }
+        if (mapResult == null && tracker.currentMapInfo == null && analysis.mapTextVectors.isNotEmpty()) {
+            ReferenceMatcher.matchMap(analysis.mapTextVectors, analysis.modeColorHint)?.let { m ->
+                MapCatalog.mapForKey(m.key)?.let { info ->
+                    mapResult = MapRecognitionResult(info, m.score.toDouble(), info.name)
+                }
+            }
+        }
+
+        val snap = tracker.update(analysis, mapResult) ?: run {
+            mainHandler.post {
+                SlengineSessionStore.updateLiveStatus("Draft erkannt · Suche Map …", analysis.diagnosticSummary)
+            }
+            return
+        }
+
+        // 2) Auto-detect own Blue pick slot (`DU`) via ML Kit OCR on the 3 Blue player-name strips
+        var finalSnap = snap
+        val accountName = SlengineSessionStore.state.value.account?.name
+        if (!accountName.isNullOrBlank()) {
+            if (detectedSlotForMap != snap.mapKey) {
+                detectedSlotForMap = snap.mapKey
+                detectedMyBlueSlot = null
+                lastPlayerOcrMs = 0L
+            }
+            if (detectedMyBlueSlot != null) {
+                finalSnap = snap.copy(myBlueSlot = detectedMyBlueSlot)
+            } else if (nowMs - lastPlayerOcrMs >= 1400L && analysis.blueNameNormalizedRects.size == 3) {
+                lastPlayerOcrMs = nowMs
+                val strips = analysis.blueNameNormalizedRects.mapNotNull { frameBuffer.cropBitmap(it) }
+                try {
+                    if (strips.size == 3) {
+                        ocrRecognizer.recognizePlayerSlot(strips, accountName)?.let { slot ->
+                            detectedMyBlueSlot = slot
+                            finalSnap = snap.copy(myBlueSlot = slot)
+                        }
+                    }
+                } finally {
+                    strips.forEach { if (!it.isRecycled) it.recycle() }
+                }
+            }
+        }
+
+        mainHandler.post {
+            SlengineSessionStore.onLiveSnapshot(finalSnap, analysis.diagnosticSummary)
+        }
+    }
+
+    private fun showFloatingOverlayIfPermitted() {
+        if (!Settings.canDrawOverlays(this)) return
+        if (hudView != null) return
+
+        val view = FloatingHudView(
+            context = this,
+            onDragBy = { dx, dy -> dragOverlayBy(dx, dy) },
+            onSizeChangedNeeded = { w, h -> resizeOverlay(w, h) },
+            onToggleP11 = { SlengineSessionStore.updateSettings { it.copy(onlyPower11 = !it.onlyPower11) } },
+            onToggleFav = { SlengineSessionStore.updateSettings { it.copy(onlyFavorites = !it.onlyFavorites) } },
+            onToggleCompact = { SlengineSessionStore.updateSettings { it.copy(compactOverlay = !it.compactOverlay) } },
+            onStopRequested = {
+                stopEverything()
+                stopSelf()
+            }
+        )
+        val (w, h) = view.desiredSizePx()
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        val params = WindowManager.LayoutParams(
+            w,
+            h,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 24
+            y = 72
+        }
+
+        windowManager?.addView(view, params)
+        hudView = view
+        hudParams = params
+
+        stateCollectJob?.cancel()
+        stateCollectJob = serviceScope.launch {
+            SlengineSessionStore.state.collect { s ->
+                hudView?.updateState(s)
+            }
+        }
+    }
+
+    private fun dragOverlayBy(dx: Int, dy: Int) {
+        val wm = windowManager ?: return
+        val v = hudView ?: return
+        val p = hudParams ?: return
+        val dm = resources.displayMetrics
+        p.x = (p.x + dx).coerceIn(0, max(0, dm.widthPixels - p.width))
+        p.y = (p.y + dy).coerceIn(0, max(0, dm.heightPixels - p.height))
+        try {
+            wm.updateViewLayout(v, p)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun resizeOverlay(w: Int, h: Int) {
+        val wm = windowManager ?: return
+        val v = hudView ?: return
+        val p = hudParams ?: return
+        p.width = w
+        p.height = h
+        val dm = resources.displayMetrics
+        p.x = p.x.coerceIn(0, max(0, dm.widthPixels - w))
+        p.y = p.y.coerceIn(0, max(0, dm.heightPixels - h))
+        try {
+            wm.updateViewLayout(v, p)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopEverything() {
+        stateCollectJob?.cancel()
+        stateCollectJob = null
+        hudView?.let { v ->
+            try {
+                windowManager?.removeView(v)
+            } catch (_: Exception) {
+            }
+        }
+        hudView = null
+        hudParams = null
+
+        virtualDisplay?.release()
+        virtualDisplay = null
+        imageReader?.close()
+        imageReader = null
+        mediaProjection?.stop()
+        mediaProjection = null
+
+        visionThread?.quitSafely()
+        visionThread = null
+        visionHandler = null
+
+        tracker.reset()
+        analyzer.resetCache()
+        SlengineSessionStore.setLiveActive(false, "Live-Erkennung gestoppt")
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java)
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Slengine Live-Overlay",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Live Draft-Erkennung & schwebendes Slengine-Overlay"
+            }
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(): Notification {
+        val openIntent = Intent(this, MainActivity::class.java)
+        val openPi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE)
+        val stopIntent = Intent(this, LiveOverlayService::class.java).apply { action = ACTION_STOP }
+        val stopPi = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_IMMUTABLE)
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Slengine Live-Overlay aktiv")
+            .setContentText("Erkennt Brawl Stars Drafts in Echtzeit")
+            .setContentIntent(openPi)
+            .addAction(0, "Stoppen", stopPi)
+            .setOngoing(true)
+            .build()
+    }
+}

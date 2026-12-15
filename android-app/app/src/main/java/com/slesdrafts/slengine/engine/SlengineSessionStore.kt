@@ -1,0 +1,371 @@
+package com.slesdrafts.slengine.engine
+
+import android.content.Context
+import android.graphics.Bitmap
+import com.slesdrafts.slengine.model.BrawlerCatalog
+import com.slesdrafts.slengine.model.ConnectedAccount
+import com.slesdrafts.slengine.model.DraftMapInfo
+import com.slesdrafts.slengine.model.DraftPhase
+import com.slesdrafts.slengine.model.DraftSnapshot
+import com.slesdrafts.slengine.model.MapCatalog
+import com.slesdrafts.slengine.model.OverlayHudState
+import com.slesdrafts.slengine.model.PickHistoryEntry
+import com.slesdrafts.slengine.model.SlengineSettings
+import com.slesdrafts.slengine.model.SlengineStyle
+import com.slesdrafts.slengine.model.TeamColor
+import com.slesdrafts.slengine.vision.ArgbFrameBuffer
+import com.slesdrafts.slengine.vision.DraftFrameAnalyzer
+import com.slesdrafts.slengine.vision.DraftStateTracker
+import com.slesdrafts.slengine.vision.MapOcrRecognizer
+import com.slesdrafts.slengine.vision.ReferenceMatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Central state hub connecting LiveOverlayService (MediaProjection + Floating HUD) and the Jetpack Compose UI.
+ */
+object SlengineSessionStore {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private lateinit var appContext: Context
+    lateinit var accountService: AccountEloService
+        private set
+
+    private val _state = MutableStateFlow(OverlayHudState())
+    val state: StateFlow<OverlayHudState> = _state.asStateFlow()
+
+    private var evalJob: Job? = null
+    private var lastEvalSignature: String = ""
+    private var previousSnapshotForGrading: DraftSnapshot? = null
+    private var lastDraftMapKey: String? = null
+    private var manualMyBlueSlot: Int? = null
+
+    fun init(context: Context) {
+        if (::appContext.isInitialized) return
+        appContext = context.applicationContext
+        MapCatalog.init(appContext)
+        ReferenceMatcher.loadBundledIfNeeded(appContext)
+        accountService = AccountEloService(appContext)
+
+        val settings = loadSettings()
+        accountService.syncFallbackRank(settings.rankBlue)
+        val initialMap = MapCatalog.maps.firstOrNull() ?: MapCatalog.defaultMaps.first()
+        val initialDraft = DraftSnapshot(
+            mapKey = initialMap.key,
+            mapName = initialMap.name,
+            modeKey = initialMap.modeKey,
+            phase = DraftPhase.PICK,
+            firstPick = TeamColor.BLUE,
+            bluePicks = emptyList(),
+            redPicks = emptyList(),
+            bans = emptyList()
+        )
+        _state.value = OverlayHudState(
+            snapshot = initialDraft,
+            settings = settings,
+            account = accountService.activeAccount,
+            eloEstimate = accountService.eloEstimate
+        )
+
+        scope.launch {
+            launch { SlengineApiClient.refreshMapCatalog() }
+            launch { SlengineApiClient.loadBanPlansIfNeeded() }
+            launch { MapCatalog.refreshMapImageUrls(appContext) }
+            launch { ReferenceMatcher.refreshCommunityVectors() }
+        }
+        triggerEvaluate(initialDraft, force = true)
+    }
+
+    fun setLiveActive(active: Boolean, statusText: String) {
+        _state.update { it.copy(isLiveActive = active, statusText = statusText) }
+    }
+
+    fun updateLiveStatus(statusText: String, diagnostic: String = "") {
+        _state.update { it.copy(statusText = statusText, diagnosticText = diagnostic) }
+    }
+
+    fun onLiveSnapshot(snapshot: DraftSnapshot, diagnostic: String) {
+        val effectiveSnap = if (manualMyBlueSlot != null) {
+            snapshot.copy(myBlueSlot = manualMyBlueSlot)
+        } else snapshot
+
+        val isNewMap = lastDraftMapKey != null && lastDraftMapKey != effectiveSnap.mapKey
+        val prev = _state.value.snapshot
+        val isFreshReset = (prev != null && prev.totalPicks > 0 && effectiveSnap.totalPicks == 0)
+        if (isNewMap || isFreshReset) {
+            lastDraftMapKey = effectiveSnap.mapKey
+            previousSnapshotForGrading = null
+            accountService.stopPolling()
+            accountService.markDraftStarted()
+            _state.update {
+                it.copy(
+                    pickHistory = emptyList(),
+                    newDraftBannerMap = effectiveSnap.mapName,
+                    eloEstimate = accountService.eloEstimate
+                )
+            }
+            scope.launch {
+                delay(2600L)
+                _state.update { it.copy(newDraftBannerMap = null) }
+            }
+        } else if (lastDraftMapKey == null) {
+            lastDraftMapKey = effectiveSnap.mapKey
+        }
+
+        // Detect newly locked pick for chess-style grading
+        detectAndGradeNewPick(previousSnapshotForGrading, effectiveSnap)
+        previousSnapshotForGrading = effectiveSnap
+
+        _state.update {
+            it.copy(
+                snapshot = effectiveSnap,
+                diagnosticText = diagnostic,
+                statusText = when (effectiveSnap.phase) {
+                    DraftPhase.BAN -> "${effectiveSnap.mapName} · Ban-Phase"
+                    DraftPhase.FINISHED -> "${effectiveSnap.mapName} · Draft fertig (6/6)"
+                    else -> "${effectiveSnap.mapName} · Live (${effectiveSnap.totalPicks}/6)"
+                }
+            )
+        }
+
+        if (effectiveSnap.phase == DraftPhase.FINISHED && accountService.activeAccount != null) {
+            accountService.startPostMatchPolling(scope, effectiveSnap) { est, status ->
+                _state.update { it.copy(eloEstimate = est, statusText = status ?: it.statusText) }
+            }
+        }
+
+        triggerEvaluate(effectiveSnap, force = false)
+    }
+
+    fun applyManualDraft(snapshot: DraftSnapshot) {
+        val prev = _state.value.snapshot
+        if (prev != null && prev.mapKey != snapshot.mapKey) {
+            _state.update { it.copy(pickHistory = emptyList()) }
+            previousSnapshotForGrading = null
+        } else {
+            detectAndGradeNewPick(prev, snapshot)
+            previousSnapshotForGrading = snapshot
+        }
+        lastDraftMapKey = snapshot.mapKey
+        _state.update { it.copy(snapshot = snapshot) }
+        triggerEvaluate(snapshot, force = true)
+    }
+
+    fun selectMap(map: DraftMapInfo) {
+        val cur = _state.value.snapshot
+        val next = DraftSnapshot(
+            mapKey = map.key,
+            mapName = map.name,
+            modeKey = map.modeKey,
+            phase = DraftPhase.PICK,
+            firstPick = cur?.firstPick ?: TeamColor.BLUE,
+            bluePicks = emptyList(),
+            redPicks = emptyList(),
+            bans = emptyList(),
+            myBlueSlot = manualMyBlueSlot
+        )
+        previousSnapshotForGrading = null
+        lastDraftMapKey = map.key
+        accountService.stopPolling()
+        accountService.markDraftStarted()
+        _state.update { it.copy(snapshot = next, pickHistory = emptyList(), eloEstimate = accountService.eloEstimate) }
+        triggerEvaluate(next, force = true)
+    }
+
+    fun toggleFirstPick() {
+        val cur = _state.value.snapshot ?: return
+        applyManualDraft(cur.copy(firstPick = cur.firstPick.opponent))
+    }
+
+    fun resetDraft() {
+        val cur = _state.value.snapshot
+        val map = cur?.let { MapCatalog.mapForKey(it.mapKey) } ?: MapCatalog.maps.first()
+        selectMap(map)
+    }
+
+    fun toggleManualMyBlueSlot(slot: Int) {
+        manualMyBlueSlot = if (manualMyBlueSlot == slot) null else slot
+        val cur = _state.value.snapshot ?: return
+        applyManualDraft(cur.copy(myBlueSlot = manualMyBlueSlot))
+    }
+
+    fun updateSettings(transform: (SlengineSettings) -> SlengineSettings) {
+        val updated = transform(_state.value.settings)
+        saveSettings(updated)
+        accountService.syncFallbackRank(updated.rankBlue)
+        _state.update { it.copy(settings = updated, eloEstimate = accountService.eloEstimate) }
+        _state.value.snapshot?.let { triggerEvaluate(it, force = true) }
+    }
+
+    suspend fun connectAccount(rawTag: String): Result<ConnectedAccount> {
+        val res = accountService.connect(rawTag)
+        res.onSuccess { acc ->
+            _state.update { it.copy(account = acc, eloEstimate = accountService.eloEstimate) }
+            _state.value.snapshot?.let { triggerEvaluate(it, force = true) }
+        }
+        return res
+    }
+
+    fun disconnectAccount() {
+        accountService.disconnect()
+        _state.update { it.copy(account = null, eloEstimate = accountService.eloEstimate) }
+        _state.value.snapshot?.let { triggerEvaluate(it, force = true) }
+    }
+
+    /** Instant single-shot screenshot analyzer (pick any screenshot from Gallery!). */
+    suspend fun analyzeScreenshot(bitmap: Bitmap): String = withContext(Dispatchers.Default) {
+        ReferenceMatcher.loadBundledIfNeeded(appContext)
+        val buf = ArgbFrameBuffer()
+        if (!buf.loadFromBitmap(bitmap, 960)) return@withContext "Bild zu klein."
+        val analyzer = DraftFrameAnalyzer()
+        val analysis = analyzer.analyze(buf)
+        if (!analysis.isDraftScreen) {
+            return@withContext "Kein Brawl-Stars-Draft im Screenshot erkannt (${analysis.diagnosticSummary})."
+        }
+
+        val ocr = MapOcrRecognizer()
+        var mapRes = analysis.mapHeaderNormalizedRect?.let { rect ->
+            buf.cropBitmap(rect)?.let { crop ->
+                try {
+                    ocr.recognizeMap(crop, analysis.modeColorHint)
+                } finally {
+                    if (!crop.isRecycled) crop.recycle()
+                }
+            }
+        }
+        if (mapRes == null && analysis.mapTextVectors.isNotEmpty()) {
+            ReferenceMatcher.matchMap(analysis.mapTextVectors, analysis.modeColorHint)?.let { m ->
+                MapCatalog.mapForKey(m.key)?.let { info ->
+                    mapRes = com.slesdrafts.slengine.vision.MapRecognitionResult(info, m.score.toDouble(), info.name)
+                }
+            }
+        }
+
+        val fallbackMap = mapRes?.map
+            ?: _state.value.snapshot?.let { MapCatalog.mapForKey(it.mapKey) }
+            ?: MapCatalog.maps.first()
+        val tracker = DraftStateTracker()
+        var snap = tracker.update(
+            analysis,
+            mapRes ?: com.slesdrafts.slengine.vision.MapRecognitionResult(fallbackMap, 0.7, fallbackMap.name),
+            immediate = true
+        ) ?: return@withContext "Draft konnte nicht ausgewertet werden."
+
+        // Also detect connected player's Blue slot (`DU`) in screenshot!
+        val playerName = accountService.activeAccount?.name
+        if (!playerName.isNullOrBlank() && analysis.blueNameNormalizedRects.size == 3) {
+            val strips = analysis.blueNameNormalizedRects.mapNotNull { buf.cropBitmap(it) }
+            try {
+                if (strips.size == 3) {
+                    ocr.recognizePlayerSlot(strips, playerName)?.let { slot ->
+                        snap = snap.copy(myBlueSlot = slot)
+                    }
+                }
+            } finally {
+                strips.forEach { if (!it.isRecycled) it.recycle() }
+            }
+        }
+
+        withContext(Dispatchers.Main) {
+            applyManualDraft(snap)
+            _state.update { it.copy(diagnosticText = analysis.diagnosticSummary) }
+        }
+        "Erkannt: ${snap.mapName} · ${snap.bluePicks.size}B/${snap.redPicks.size}R Picks · ${snap.bans.size} Bans"
+    }
+
+    private fun detectAndGradeNewPick(before: DraftSnapshot?, after: DraftSnapshot) {
+        if (before == null || before.mapKey != after.mapKey) return
+        val newBlue = after.bluePicks.size == before.bluePicks.size + 1 && after.redPicks.size == before.redPicks.size
+        val newRed = after.redPicks.size == before.redPicks.size + 1 && after.bluePicks.size == before.bluePicks.size
+        if (!newBlue && !newRed) return
+
+        val team = if (newBlue) TeamColor.BLUE else TeamColor.RED
+        val pickedKey = if (newBlue) after.bluePicks.last() else after.redPicks.last()
+        val pickNumber = after.totalPicks
+        val settings = _state.value.settings
+
+        scope.launch {
+            val entry = SlengineApiClient.gradePick(before, pickedKey, team, pickNumber, settings)
+            if (entry != null) {
+                _state.update { cur ->
+                    val filtered = cur.pickHistory.filterNot {
+                        BrawlerCatalog.canonicalKey(it.brawlerKey) == BrawlerCatalog.canonicalKey(entry.brawlerKey)
+                    }
+                    cur.copy(pickHistory = filtered + entry)
+                }
+            }
+        }
+    }
+
+    private fun triggerEvaluate(snapshot: DraftSnapshot, force: Boolean) {
+        val curSettings = _state.value.settings
+        val p11Keys = _state.value.account?.ownedP11Keys ?: emptySet()
+        val favKeys = curSettings.favoriteBrawlerKeys.map { BrawlerCatalog.canonicalKey(it) }.toSet()
+        val sig = "${snapshot.changeSignature}|${curSettings.style}|${curSettings.onlyPower11}|${curSettings.onlyFavorites}|${favKeys.size}|${p11Keys.size}|${curSettings.rankBlue}"
+        if (!force && sig == lastEvalSignature) return
+        lastEvalSignature = sig
+
+        evalJob?.cancel()
+        evalJob = scope.launch {
+            _state.update { it.copy(isEvaluating = true) }
+            try {
+                val eval = SlengineApiClient.evaluate(snapshot, curSettings, p11Keys, favKeys)
+                _state.update { it.copy(evaluation = eval, isEvaluating = false) }
+            } catch (_: Exception) {
+                _state.update { it.copy(isEvaluating = false) }
+            }
+        }
+    }
+
+    private fun saveSettings(s: SlengineSettings) {
+        val prefs = appContext.getSharedPreferences("slengine_settings", Context.MODE_PRIVATE)
+        val obj = JSONObject().apply {
+            put("style", s.style.apiValue)
+            put("model", s.model)
+            put("rankBlue", s.rankBlue)
+            put("rankRed", s.rankRed)
+            put("english", s.english)
+            put("onlyPower11", s.onlyPower11)
+            put("onlyFavorites", s.onlyFavorites)
+            put("favorites", JSONArray(s.favoriteBrawlerKeys))
+            put("compactOverlay", s.compactOverlay)
+        }
+        prefs.edit().putString("json", obj.toString()).apply()
+    }
+
+    private fun loadSettings(): SlengineSettings {
+        val prefs = appContext.getSharedPreferences("slengine_settings", Context.MODE_PRIVATE)
+        val raw = prefs.getString("json", null) ?: return SlengineSettings()
+        return try {
+            val o = JSONObject(raw)
+            val favs = mutableListOf<String>()
+            o.optJSONArray("favorites")?.let { arr ->
+                for (i in 0 until arr.length()) favs.add(arr.optString(i))
+            }
+            SlengineSettings(
+                style = SlengineStyle.fromApi(o.optString("style", "normal")),
+                model = o.optString("model", "kombi"),
+                rankBlue = o.optInt("rankBlue", 0),
+                rankRed = o.optInt("rankRed", 0),
+                english = o.optBoolean("english", false),
+                onlyPower11 = o.optBoolean("onlyPower11", false),
+                onlyFavorites = o.optBoolean("onlyFavorites", false),
+                favoriteBrawlerKeys = favs,
+                compactOverlay = o.optBoolean("compactOverlay", false)
+            )
+        } catch (_: Exception) {
+            SlengineSettings()
+        }
+    }
+}
