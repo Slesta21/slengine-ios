@@ -533,16 +533,9 @@ final class ReferenceMatcher {
             }
         }
 
-        // 2) Community-learned `p2` vectors from `bs-live-muster` (strict `live-ui.js:2347` precision + ambiguity gap guard!)
         let commHit = Self.bestAcrossShifts(featureVectors: featureVectors, matrix: commPicks, excludedKeys: excludedKeys)
-        if let comm = commHit {
-            let commGap = comm.score - comm.secondScore
-            if (comm.score > 0.88 && commGap > 0.035) || (comm.score > 0.80 && commGap > 0.18) {
-                return ReferenceMatch(key: comm.key, score: comm.score, secondScore: comm.secondScore)
-            }
-        }
 
-        // 3) Side-specific `sle-ref.json` (`lvRefFinden` exact thresholds + dominant-gap rule for Spike!)
+        // 2) Side-specific `sle-ref.json` (`lvRefFinden` exact thresholds + dominant-gap rule for Spike!)
         let refHit = Self.bestAcrossShifts(featureVectors: featureVectors, matrix: refs, excludedKeys: excludedKeys)
         if let top = refHit {
             let gap = top.score - top.secondScore
@@ -561,6 +554,17 @@ final class ReferenceMatcher {
                 if let comm = commHit, comm.key == top.key, comm.score >= 0.74 {
                     return ReferenceMatch(key: top.key, score: max(comm.score, top.score), secondScore: top.secondScore)
                 }
+            }
+        }
+
+        // 3) Community-learned `p2` vectors only AFTER sle-ref.json and only when they agree with it (or sle-ref has
+        //    no real candidate): several `p2` entries are mislabeled (real Brock → GUS 0.97, Gray → EDGAR 0.96,
+        //    Cord → BULL 0.88 on iPad screenshots of 15.12.2026), while sle-ref.json named all of them correctly.
+        if let comm = commHit {
+            let commGap = comm.score - comm.secondScore
+            let agreesWithRef = refHit.map { $0.key == comm.key || $0.score < 0.46 } ?? true
+            if agreesWithRef && ((comm.score > 0.88 && commGap > 0.035) || (comm.score > 0.80 && commGap > 0.18)) {
+                return ReferenceMatch(key: comm.key, score: comm.score, secondScore: comm.secondScore)
             }
         }
 
