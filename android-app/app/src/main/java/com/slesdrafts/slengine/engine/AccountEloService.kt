@@ -40,6 +40,9 @@ class AccountEloService(private val context: Context) {
     var eloEstimate: EloEstimate? = null
         private set
 
+    /** iOS 33e9be4 `lobbyEloEstimate`: only a prediction from the real lobby players, never from our own Elo alone. */
+    val lobbyEloEstimate: EloEstimate? get() = eloEstimate?.takeIf { it.isExactLobby }
+
     @Volatile
     var matchStatusText: String? = null
         private set

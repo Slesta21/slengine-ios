@@ -269,16 +269,15 @@ object SlengineApiClient {
                 }
                 val bestOverall = fullMeta.firstOrNull()
                 val filteredOnly = fullMeta.filter { BrawlerCatalog.canonicalKey(it.key) in allowedPool }
-                if (filteredOnly.isNotEmpty()) {
-                    if (bestOverall != null && bestOverall.key != filteredOnly.first().key) {
-                        val diff = ((bestOverall.winChance - filteredOnly.first().winChance) * 100.0).coerceAtLeast(0.0)
-                        if (diff >= 0.3) {
-                            p11LostPoints = diff
-                            p11SkippedBest = bestOverall.displayName
-                        }
+                if (bestOverall != null && filteredOnly.isNotEmpty() && bestOverall.key != filteredOnly.first().key) {
+                    val diff = ((bestOverall.winChance - filteredOnly.first().winChance) * 100.0).coerceAtLeast(0.0)
+                    if (diff >= 0.3) {
+                        p11LostPoints = diff
+                        p11SkippedBest = bestOverall.displayName
                     }
-                    working = filteredOnly
                 }
+                // iOS 33e9be4: strict, even when empty (no silent fallback to the full meta under a "P11" label).
+                working = filteredOnly
             }
 
             // Official `lvPaare` Duo-Pick pairing at Picks 2+3 and Picks 4+5

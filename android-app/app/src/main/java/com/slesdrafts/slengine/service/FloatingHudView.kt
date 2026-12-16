@@ -626,8 +626,10 @@ class FloatingHudView(
             drawEyebrow(canvas, area.left, area.top, area.width(), if (eng) "SLENGINE PICKS" else "SLENGINE VORSCHLÄGE", cSubtle)
             card(canvas, hero, u(16f), cSurface, Color.parseColor("#33FFFFFF"))
             val mapName = snap?.mapName?.takeIf { it.isNotEmpty() }
-            val calculating = snap != null && mapName != null && state.evaluationError == null
+            val filteredEmpty = sameTurn && !isBanPhase && (state.settings.onlyPower11 || state.settings.onlyFavorites)
+            val calculating = snap != null && mapName != null && state.evaluationError == null && !filteredEmpty
             val title = when {
+                filteredEmpty -> if (eng) "No P11/favourite fits" else "Kein P11/Favorit passt"
                 calculating -> if (eng) "$mapName · Calculating …" else "$mapName · Rechne …"
                 snap != null -> if (eng) "Draft detected · Reading map …" else "Draft erkannt · Lese Map …"
                 else -> if (eng) "Waiting for Brawl Stars …" else "Warte auf Brawl Stars …"
