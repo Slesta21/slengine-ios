@@ -1037,10 +1037,15 @@ enum LiveDraftHold {
         guard heldPicks > 0 else { return false }
         // Lobby, loading screen, match, results: keep the draft.
         guard incoming.isDraftScreen else { return true }
+        // Without a recognised map header it is no real draft screen yet (a single match frame that looks like
+        // the draft board produced random brawlers and wiped the Elo prediction during the match): keep the draft.
+        guard incoming.mapRecognized, let incomingMap = incoming.mapKey, !incomingMap.isEmpty else { return true }
+        // Draft board with another map = new draft, even before the first ban.
+        if let heldMap = held.mapKey, !heldMap.isEmpty, heldMap != incomingMap { return false }
         let incomingKeys = contentKeys(incoming)
-        // Empty board (new draft not readable yet, or misread end screen): keep the draft.
+        // Same map, empty board (new draft not readable yet, or misread end screen): keep the draft.
         if incomingKeys.isEmpty { return true }
-        // Any brawler the held draft doesn't contain = draft progress or a brand-new draft.
+        // Any brawler the held draft doesn't contain = draft progress or a brand-new draft on the same map.
         if !incomingKeys.isSubset(of: contentKeys(held)) { return false }
         // Same draft, but fewer picks recognised (fading screen, flicker): keep the fuller draft.
         let incomingPicks = incoming.bluePicks.count + incoming.redPicks.count

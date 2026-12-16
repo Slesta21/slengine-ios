@@ -727,14 +727,8 @@ final class FloatingPiPController: NSObject, ObservableObject {
             if !payload.topPickIsBan, payload.topPickWinPercent != nil {
                 let gain = payload.topInstantDeltaText ?? SlengineAnalytics.formatPoints(0, english: eng)
                 let pctColor = gain.hasPrefix("−") ? cRedDark : cGreenDark
-                (gain as NSString).draw(
-                    in: CGRect(x: heroCard.maxX - 112, y: heroCard.minY + 10, width: 100, height: 42),
-                    withAttributes: [
-                        .font: UIFont.monospacedDigitSystemFont(ofSize: 36, weight: .black),
-                        .foregroundColor: pctColor,
-                        .paragraphStyle: rightAlign
-                    ]
-                )
+                drawFittedNumber(gain, in: CGRect(x: heroCard.maxX - 112, y: heroCard.minY + 10, width: 100, height: 42),
+                                 maxSize: 36, minSize: 22, color: pctColor, align: rightAlign)
             } else if payload.topPickIsBan {
                 ("BAN" as NSString).draw(
                     in: CGRect(x: heroCard.maxX - 88, y: heroCard.minY + 16, width: 76, height: 36),
@@ -760,7 +754,6 @@ final class FloatingPiPController: NSObject, ObservableObject {
 
             // Clean Bottom Info Bar inside White Hero Card: Counter Danger OR Live ELO Prediction (`2:0 / 2:1 / 1:2 / 0:2`)!
             let footerStrip = CGRect(x: heroCard.minX + 10, y: heroCard.maxY - 38, width: heroCard.width - 20, height: 28)
-            let liveStakes = payload.eloStakes ?? activeEloStakes
             if let dangerName = payload.dangerCounterName {
                 drawRoundedCard(footerStrip, radius: 8, fill: UIColor(red: 1.0, green: 0.78, blue: 0.25, alpha: 0.22), stroke: UIColor(red: 0.85, green: 0.58, blue: 0.0, alpha: 0.55))
                 let warnInk = UIColor(red: 0.55, green: 0.34, blue: 0.0, alpha: 1.0)
@@ -772,25 +765,16 @@ final class FloatingPiPController: NSObject, ObservableObject {
                     in: CGRect(x: footerStrip.minX + 30, y: footerStrip.minY + 5.5, width: footerStrip.width - 40, height: 17),
                     withAttributes: [.font: UIFont.systemFont(ofSize: 12.5, weight: .heavy), .foregroundColor: UIColor(red: 0.55, green: 0.34, blue: 0.0, alpha: 1.0)]
                 )
-            } else if let stakes = liveStakes, stakes.count == 4 {
-                drawRoundedCard(footerStrip, radius: 8, fill: UIColor(white: 0.0, alpha: 0.06), stroke: UIColor(white: 0.0, alpha: 0.10))
-                let eloLine = "ELO  2:0 \(RankedEloEstimate.formatDelta(stakes[0])) · 2:1 \(RankedEloEstimate.formatDelta(stakes[1])) · 1:2 \(RankedEloEstimate.formatDelta(stakes[2])) · 0:2 \(RankedEloEstimate.formatDelta(stakes[3]))"
-                (eloLine as NSString).draw(
-                    in: CGRect(x: footerStrip.minX + 8, y: footerStrip.minY + 6, width: footerStrip.width - 16, height: 16),
+            } else if let choice = activeChoiceRating(payload: payload, eng: eng) {
+                // Rating of the brawler the acting team is hovering, right inside the suggestion (replaces the Elo line).
+                drawRoundedCard(footerStrip, radius: 8, fill: choice.color.withAlphaComponent(0.16), stroke: choice.color.withAlphaComponent(0.55))
+                (choice.text as NSString).draw(
+                    in: CGRect(x: footerStrip.minX + 10, y: footerStrip.minY + 5.5, width: footerStrip.width - 20, height: 17),
                     withAttributes: [
-                        .font: UIFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .heavy),
+                        .font: UIFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .heavy),
                         .foregroundColor: cInk,
                         .paragraphStyle: centerStyle
                     ]
-                )
-            } else {
-                drawRoundedCard(footerStrip, radius: 8, fill: UIColor(white: 0.0, alpha: 0.05), stroke: .clear)
-                let fallbackLine = payload.topPickIsBan
-                    ? (eng ? "Top Ban · Slesdrafts" : "Top-Ban · Slesdrafts")
-                    : "\(payload.bo3SummaryText) · \(payload.edgeText)"
-                (fallbackLine as NSString).draw(
-                    in: CGRect(x: footerStrip.minX + 10, y: footerStrip.minY + 6, width: footerStrip.width - 20, height: 16),
-                    withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold), .foregroundColor: cDarkMuted, .paragraphStyle: centerStyle]
                 )
             }
         } else if payload.phase == "finished" {
@@ -865,14 +849,8 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 let gain = gainText(for: item, payload: payload)
                 let pctColor: UIColor = gain.hasPrefix("+") ? cGreen : (gain.hasPrefix("−") ? cRed : cWhite)
                 let valText = payload.topPickIsBan ? "+\(item.winPercent)" : gain
-                (valText as NSString).draw(
-                    in: CGRect(x: rowRect.maxX - 78, y: rowRect.midY - 13, width: 66, height: 26),
-                    withAttributes: [
-                        .font: UIFont.monospacedDigitSystemFont(ofSize: 22, weight: .black),
-                        .foregroundColor: payload.topPickIsBan ? cYellow : pctColor,
-                        .paragraphStyle: rightAlign
-                    ]
-                )
+                drawFittedNumber(valText, in: CGRect(x: rowRect.maxX - 78, y: rowRect.midY - 13, width: 66, height: 26),
+                                 maxSize: 22, minSize: 14, color: payload.topPickIsBan ? cYellow : pctColor, align: rightAlign)
 
                 let nameX: CGFloat
                 let displayTitle: String
@@ -1685,17 +1663,18 @@ final class FloatingPiPController: NSObject, ObservableObject {
                     withAttributes: [.font: UIFont.systemFont(ofSize: 14, weight: .bold), .foregroundColor: cDarkMuted]
                 )
             }
-            if let eloStr = payload.eloSummaryText ?? activeEloSummaryText {
-                ("ELO · \(eloStr)" as NSString).draw(
+            if let choice = activeChoiceRating(payload: payload, eng: eng) {
+                (choice.text as NSString).draw(
                     in: CGRect(x: textX, y: heroCard.minY + 92, width: heroCard.maxX - textX - 165, height: 20),
-                    withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .heavy), .foregroundColor: cGreenDark]
+                    withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .heavy), .foregroundColor: choice.ink]
                 )
             }
 
             if !payload.topPickIsBan, payload.topPickWinPercent != nil {
                 let gain = payload.topInstantDeltaText ?? SlengineAnalytics.formatPoints(0, english: eng)
                 let pc = gain.hasPrefix("−") ? cRedDark : cGreenDark
-                (gain as NSString).draw(in: CGRect(x: heroCard.maxX - 166, y: heroCard.minY + 22, width: 150, height: 56), withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 48, weight: .black), .foregroundColor: pc, .paragraphStyle: rightAlign])
+                drawFittedNumber(gain, in: CGRect(x: heroCard.maxX - 166, y: heroCard.minY + 22, width: 150, height: 56),
+                                 maxSize: 48, minSize: 28, color: pc, align: rightAlign)
                 let sub = payload.edgeText
                 (sub as NSString).draw(in: CGRect(x: heroCard.maxX - 176, y: heroCard.minY + 84, width: 160, height: 18), withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 13.5, weight: .bold), .foregroundColor: pc, .paragraphStyle: rightAlign])
             } else if payload.topPickIsBan {
@@ -1733,11 +1712,13 @@ final class FloatingPiPController: NSObject, ObservableObject {
                     drawBrawlerPortrait(key: item.key, in: CGRect(x: box.minX + 8, y: box.minY + 10, width: 34, height: 34), cornerRadius: 8, borderColor: cHairline, fallbackBg: cElevated, fallbackText: cLightMuted)
                     ("+" as NSString).draw(in: CGRect(x: box.minX + 42, y: box.minY + 19, width: 10, height: 14), withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .black), .foregroundColor: cLightMuted, .paragraphStyle: centerStyle])
                     drawBrawlerPortrait(key: pKey, in: CGRect(x: box.minX + 52, y: box.minY + 10, width: 34, height: 34), cornerRadius: 8, borderColor: cHairline, fallbackBg: cElevated, fallbackText: cLightMuted)
-                    (val as NSString).draw(in: CGRect(x: box.minX + 90, y: box.minY + 14, width: box.width - 100, height: 24), withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 20, weight: .black), .foregroundColor: col, .paragraphStyle: rightAlign])
+                    drawFittedNumber(val, in: CGRect(x: box.minX + 90, y: box.minY + 14, width: box.width - 100, height: 24),
+                                     maxSize: 20, minSize: 12, color: col, align: rightAlign)
                     ("\(item.name) + \(pName)" as NSString).draw(in: CGRect(x: box.minX + 8, y: box.minY + 49, width: box.width - 16, height: 18), withAttributes: [.font: UIFont.systemFont(ofSize: 12.5, weight: .bold), .foregroundColor: cWhite])
                 } else {
                     drawBrawlerPortrait(key: item.key, in: CGRect(x: box.minX + 10, y: box.midY - 24, width: 48, height: 48), cornerRadius: 11, borderColor: cHairline, fallbackBg: cElevated, fallbackText: cLightMuted)
-                    (val as NSString).draw(in: CGRect(x: box.minX + 64, y: box.minY + 12, width: box.width - 76, height: 26), withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 22, weight: .black), .foregroundColor: payload.topPickIsBan ? cYellow : col, .paragraphStyle: rightAlign])
+                    drawFittedNumber(val, in: CGRect(x: box.minX + 64, y: box.minY + 12, width: box.width - 76, height: 26),
+                                     maxSize: 22, minSize: 13, color: payload.topPickIsBan ? cYellow : col, align: rightAlign)
                     (item.name as NSString).draw(in: CGRect(x: box.minX + 64, y: box.minY + 41, width: box.width - 76, height: 20), withAttributes: [.font: UIFont.systemFont(ofSize: 15, weight: .bold), .foregroundColor: cWhite, .paragraphStyle: rightAlign])
                 }
             }
@@ -1745,6 +1726,66 @@ final class FloatingPiPController: NSObject, ObservableObject {
             drawRoundedCard(botRect, radius: 13, fill: cSurface, stroke: cHairline)
             let footer = (payload.eloSummaryText ?? activeEloSummaryText).map { "ELO · \($0)" } ?? "slesdrafts.com · Slengine Kompakt"
             (footer as NSString).draw(in: CGRect(x: botRect.minX + 18, y: botRect.midY - 11, width: botRect.width - 36, height: 22), withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 15, weight: .bold), .foregroundColor: cGreen, .paragraphStyle: centerStyle])
+        }
+    }
+
+    /// Draws a "+12,4" value right/center aligned, shrinking the font until it fits instead of cutting it off.
+    private func drawFittedNumber(
+        _ text: String,
+        in rect: CGRect,
+        maxSize: CGFloat,
+        minSize: CGFloat,
+        color: UIColor,
+        align: NSParagraphStyle
+    ) {
+        let str = text as NSString
+        var size = maxSize
+        var font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .black)
+        while size > minSize && str.size(withAttributes: [.font: font]).width > rect.width {
+            size -= 1
+            font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .black)
+        }
+        let lineH = ceil(font.lineHeight)
+        str.draw(
+            in: CGRect(x: rect.minX, y: rect.midY - lineH / 2, width: rect.width, height: lineH),
+            withAttributes: [.font: font, .foregroundColor: color, .paragraphStyle: align]
+        )
+    }
+
+    /// "Deine Wahl: Edgar −0,3 · Fehler" for the brawler the acting team is hovering right now (nil without hover).
+    private func activeChoiceRating(payload: LiveBridgePayload, eng: Bool) -> (text: String, color: UIColor, ink: UIColor)? {
+        guard !payload.topPickIsBan, payload.phase == "pick" else { return nil }
+        let isRed = payload.activeTeam == "rot"
+        guard let key = isRed ? payload.hoveringRed : payload.hoveringBlue,
+              let delta = isRed ? payload.hoverRedDeltaText : payload.hoverBlueDeltaText else { return nil }
+        let name = BrawlerCatalog.displayName(for: key)
+        var text = (eng ? "Your choice: " : "Deine Wahl: ") + "\(name) \(delta)"
+        let ink = delta.hasPrefix("−")
+            ? UIColor(red: 0.816, green: 0.227, blue: 0.341, alpha: 1.0)   // #d03a57
+            : UIColor(red: 0.082, green: 0.576, blue: 0.361, alpha: 1.0)   // #15935c
+        var color = ink
+        if let grade = isRed ? payload.hoverRedGrade : payload.hoverBlueGrade {
+            text += " · " + Self.shortGradeName(grade, english: eng)
+            color = UIColor(
+                red: CGFloat((grade.colorHex >> 16) & 0xFF) / 255.0,
+                green: CGFloat((grade.colorHex >> 8) & 0xFF) / 255.0,
+                blue: CGFloat(grade.colorHex & 0xFF) / 255.0,
+                alpha: 1.0
+            )
+        }
+        return (text, color, ink)
+    }
+
+    private static func shortGradeName(_ grade: PickGrade, english: Bool) -> String {
+        switch grade {
+        case .brill: return english ? "Brilliant" : "Brillant"
+        case .best: return english ? "Best" : "Bester Zug"
+        case .gut: return english ? "Good" : "Gut"
+        case .komf: return english ? "Comfort" : "Komfort"
+        case .ok: return "OK"
+        case .ung: return english ? "Inaccurate" : "Ungenau"
+        case .fehl: return english ? "Mistake" : "Fehler"
+        case .patz: return english ? "Blunder" : "Patzer"
         }
     }
 
