@@ -40,6 +40,9 @@ targets:
       - path: Resources/OfficialAssets
         type: group
         buildPhase: resources
+      - path: Resources/Fonts
+        type: group
+        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: Slengine
