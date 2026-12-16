@@ -560,9 +560,12 @@ final class ReferenceMatcher {
         // 3) Community-learned `p2` vectors only AFTER sle-ref.json and only when they agree with it (or sle-ref has
         //    no real candidate): several `p2` entries are mislabeled (real Brock → GUS 0.97, Gray → EDGAR 0.96,
         //    Cord → BULL 0.88 on iPad screenshots of 15.12.2026), while sle-ref.json named all of them correctly.
+        //    Brawlers that sle-ref.json does not know at all (e.g. Thunder Frogs, 16.12.2026: p2 0.99 vs. ref
+        //    CHUCK 0.57) cannot be vetoed by it, otherwise new brawlers are never recognized.
         if let comm = commHit {
             let commGap = comm.score - comm.secondScore
-            let agreesWithRef = refHit.map { $0.key == comm.key || $0.score < 0.46 } ?? true
+            let refKnowsComm = refs.keys.contains(comm.key)
+            let agreesWithRef = !refKnowsComm || (refHit.map { $0.key == comm.key || $0.score < 0.46 } ?? true)
             if agreesWithRef && ((comm.score > 0.88 && commGap > 0.035) || (comm.score > 0.80 && commGap > 0.18)) {
                 return ReferenceMatch(key: comm.key, score: comm.score, secondScore: comm.secondScore)
             }
