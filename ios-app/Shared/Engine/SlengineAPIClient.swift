@@ -204,17 +204,16 @@ final class SlengineAPIClient {
 
                     let overallBest = fullMetaExtracted.first
                     let filteredOnly = fullMetaExtracted.filter { allowedPool.contains(BrawlerCatalog.canonicalKey($0.key)) }
-                    if !filteredOnly.isEmpty {
-                        if let bestAny = overallBest, let bestFiltered = filteredOnly.first, bestAny.key != bestFiltered.key {
-                            let diff = max(0.0, (bestAny.winChance - bestFiltered.winChance) * 100.0)
-                            if diff >= 0.3 {
-                                p11LostPoints = diff
-                                p11SkippedBest = bestAny.displayName
-                            }
+                    if let bestAny = overallBest, let bestFiltered = filteredOnly.first, bestAny.key != bestFiltered.key {
+                        let diff = max(0.0, (bestAny.winChance - bestFiltered.winChance) * 100.0)
+                        if diff >= 0.3 {
+                            p11LostPoints = diff
+                            p11SkippedBest = bestAny.displayName
                         }
-                        // Strictly suggest ONLY brawlers from the player's chosen P11 / Favorites pool!
-                        allExtracted = filteredOnly
                     }
+                    // Strictly suggest ONLY brawlers from the player's chosen P11 / Favorites pool for YOUR pick,
+                    // never silently fall back to the full meta (that showed non-P11 brawlers under "P11").
+                    allExtracted = filteredOnly
                 }
 
                 // Official `lvPaare` Duo-Pick deduplication & partner pairing for Picks 2+3 and Picks 4+5!

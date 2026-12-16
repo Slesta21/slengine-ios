@@ -1186,7 +1186,7 @@ struct AccountConnectSheet: View {
                                     }
                                 }
 
-                                if let elo = accountService.eloEstimate {
+                                if let elo = accountService.lobbyEloEstimate {
                                     VStack(alignment: .leading, spacing: 6) {
                                         Text(elo.isFromLobby
                                              ? (english ? "CURRENT LOBBY ELO STAKES" : "AKTUELLE LOBBY-ELO-SCHÄTZUNG")

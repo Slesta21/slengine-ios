@@ -1031,6 +1031,11 @@ enum LiveDraftHold {
         Set((p.bluePicks + p.redPicks + p.bans + p.blueBans + p.redBans).map { BrawlerCatalog.canonicalKey($0) })
     }
 
+    /// All 6 picks are in (draft finished, match about to start or running).
+    static func isComplete(_ p: LiveBridgePayload) -> Bool {
+        p.phase == "finished" || p.bluePicks.count + p.redPicks.count >= 6
+    }
+
     /// `true` = ignore `incoming` and keep showing `held`.
     static func shouldKeepHeld(_ held: LiveBridgePayload, over incoming: LiveBridgePayload) -> Bool {
         let heldPicks = held.bluePicks.count + held.redPicks.count
