@@ -104,7 +104,7 @@ object SlengineSessionStore {
         val isNewMap = lastDraftMapKey != null && lastDraftMapKey != effectiveSnap.mapKey
         val prev = _state.value.snapshot
         // iOS `LiveDraftHold`: after the draft the finished board stays until a really new draft shows up.
-        if (prev != null && prev.phase == DraftPhase.FINISHED && !isNewMap && shouldKeepHeld(prev, effectiveSnap)) {
+        if (prev != null && prev.phase == DraftPhase.FINISHED && shouldKeepHeld(prev, effectiveSnap)) {
             _state.update { it.copy(diagnosticText = diagnostic) }
             return
         }
@@ -159,6 +159,10 @@ object SlengineSessionStore {
         fun keys(d: DraftSnapshot) = (d.bluePicks + d.redPicks + d.bans + d.blueBans + d.redBans)
             .map { BrawlerCatalog.canonicalKey(it) }.toSet()
         if (held.totalPicks == 0) return false
+        // iOS 753a305: without a recognised map it is no real draft screen yet (one match frame must not
+        // wipe the held draft); another map on the draft screen = new draft, even before the first ban.
+        if (!incoming.mapRecognized || incoming.mapKey.isEmpty()) return true
+        if (held.mapKey.isNotEmpty() && held.mapKey != incoming.mapKey) return false
         val inKeys = keys(incoming)
         if (inKeys.isEmpty()) return true
         if (!keys(held).containsAll(inKeys)) return false

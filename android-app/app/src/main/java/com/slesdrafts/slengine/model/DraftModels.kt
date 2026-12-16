@@ -31,7 +31,9 @@ data class DraftSnapshot(
     val redBans: List<String> = emptyList(),
     val hoveringBlue: String? = null,
     val hoveringRed: String? = null,
-    val myBlueSlot: Int? = null
+    val myBlueSlot: Int? = null,
+    /** Map header read in this frame (iOS `mapRecognized`); a held draft is never released without it. */
+    val mapRecognized: Boolean = true
 ) {
     val totalPicks: Int get() = bluePicks.size + redPicks.size
 

@@ -27,6 +27,8 @@ class DraftStateTracker {
     private data class Vote(val key: String, val score: Float)
 
     private var currentMap: DraftMapInfo? = null
+    /** Map header read in the latest draft frame (iOS payload `mapRecognized`). */
+    private var frameMapRecognized = true
     private var mapCandidateKey: String? = null
     private var mapCandidateCount = 0
 
@@ -131,6 +133,7 @@ class DraftStateTracker {
         }
 
         nonDraftStreak = 0
+        frameMapRecognized = mapResult != null
 
         // 1) Map (instant initial lock; 2–3 frame confirmation when switching to a new map)
         if (mapResult != null) {
@@ -277,6 +280,7 @@ class DraftStateTracker {
         return DraftSnapshot(
             mapKey = map.key,
             mapName = map.name,
+            mapRecognized = frameMapRecognized,
             modeKey = map.modeKey,
             phase = phase,
             firstPick = firstPick,
