@@ -104,9 +104,9 @@ object SlengineSessionStore {
         val isNewMap = lastDraftMapKey != null && lastDraftMapKey != effectiveSnap.mapKey
         val prev = _state.value.snapshot
         // iOS `LiveDraftHold`: after the draft the finished board stays until a really new draft shows up.
-        if (prev != null && (prev.phase == DraftPhase.FINISHED || prev.totalPicks >= 6)) {
-            // iOS 33e9be4: a complete held draft is replaced only after ≥ 3 s of "new draft" frames
-            // without a gap > 3 s; every "keep" frame starts over.
+        if (prev != null && (prev.phase == DraftPhase.FINISHED || prev.totalPicks >= 6) && !isSameDraft(prev, effectiveSnap)) {
+            // iOS 33e9be4/003f2f4: a complete held draft is replaced only when shouldKeepHeld says so for
+            // ≥ 3 s without a gap > 3 s; every "keep" frame starts over. The same draft passes at once.
             val now = System.currentTimeMillis()
             if (shouldKeepHeld(prev, effectiveSnap)) {
                 newDraftSeenSince = 0L
@@ -170,19 +170,29 @@ object SlengineSessionStore {
     private var newDraftSeenSince = 0L
     private var lastNewDraftSeenAt = 0L
 
-    /** Port of iOS `LiveDraftHold.shouldKeepHeld` (true = ignore `incoming`, keep `held`). */
+    private fun heldKeys(d: DraftSnapshot) = (d.bluePicks + d.redPicks + d.bans + d.blueBans + d.redBans)
+        .map { BrawlerCatalog.canonicalKey(it) }.toSet()
+
+    /** iOS 003f2f4 `LiveDraftHold.isSameDraft`: same map, same pick count, content a non-empty subset. */
+    internal fun isSameDraft(held: DraftSnapshot, incoming: DraftSnapshot): Boolean {
+        val inKeys = heldKeys(incoming)
+        return inKeys.isNotEmpty() && heldKeys(held).containsAll(inKeys) &&
+            incoming.totalPicks == held.totalPicks && incoming.mapKey == held.mapKey
+    }
+
+    /**
+     * iOS 003f2f4 `LiveDraftHold.shouldKeepHeld` (website `lvSperren`, live-ui.js Build 336): a complete draft
+     * is released only by a ban phase, or, if that was missed, by another map with brawlers the held draft
+     * doesn't have. Never without a map read in this frame.
+     */
     internal fun shouldKeepHeld(held: DraftSnapshot, incoming: DraftSnapshot): Boolean {
-        fun keys(d: DraftSnapshot) = (d.bluePicks + d.redPicks + d.bans + d.blueBans + d.redBans)
-            .map { BrawlerCatalog.canonicalKey(it) }.toSet()
         if (held.totalPicks == 0) return false
-        // iOS 753a305: without a recognised map it is no real draft screen yet (one match frame must not
-        // wipe the held draft); another map on the draft screen = new draft, even before the first ban.
         if (!incoming.mapRecognized || incoming.mapKey.isEmpty()) return true
-        if (held.mapKey.isNotEmpty() && held.mapKey != incoming.mapKey) return false
-        val inKeys = keys(incoming)
-        if (inKeys.isEmpty()) return true
-        if (!keys(held).containsAll(inKeys)) return false
-        return incoming.totalPicks < held.totalPicks
+        if (incoming.phase == DraftPhase.BAN) return false
+        val inKeys = heldKeys(incoming)
+        if (held.mapKey.isNotEmpty() && held.mapKey != incoming.mapKey && inKeys.isNotEmpty() &&
+            !heldKeys(held).containsAll(inKeys)) return false
+        return true
     }
 
     fun applyManualDraft(snapshot: DraftSnapshot) {
