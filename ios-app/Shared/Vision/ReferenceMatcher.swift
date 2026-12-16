@@ -34,6 +34,7 @@ private struct LiveStandardResponse: Decodable {
 }
 
 private struct LiveStandardBody: Decodable {
+    let t: Double?
     let p: [LiveStandardEntry]?
     let b: [LiveStandardEntry]?
     let m: [LiveStandardEntry]?
@@ -76,6 +77,7 @@ final class ReferenceMatcher {
     private var standardBanMatrix: ReferenceMatrix = .empty   // `standard.b` from bs-live-muster?standard=1
     private var standardMapMatrix: ReferenceMatrix = .empty   // `standard.m` (480-dim map text shape)
     private var communityPickMatrix: ReferenceMatrix = .empty // `p2` from bs-live-muster
+    private var standardSetTimestamp: Double = 0             // `t` of the loaded standard set (ms since 1970)
     private var communityBanMatrix: ReferenceMatrix = .empty  // `b2` from bs-live-muster
     private var communityMapMatrix: ReferenceMatrix = .empty  // `m2` (480-dim map text shape)
     private var version: Int = 0
@@ -125,15 +127,14 @@ final class ReferenceMatcher {
             _ = decodeAndStoreRef(data: data)
         }
 
-        var loadedStd = false
+        // Bundled patterns first; a cached online set only replaces them if it is at least as new (`t`).
+        if let bundleStdURL = Bundle.main.url(forResource: "live-standard", withExtension: "json"),
+           let data = try? Data(contentsOf: bundleStdURL) {
+            _ = decodeAndStoreStandard(data: data)
+        }
         if let stdURL = cacheFileURL(name: Self.standardCacheFileName),
            FileManager.default.fileExists(atPath: stdURL.path),
            let data = try? Data(contentsOf: stdURL) {
-            loadedStd = decodeAndStoreStandard(data: data)
-        }
-        if !loadedStd,
-           let bundleStdURL = Bundle.main.url(forResource: "live-standard", withExtension: "json"),
-           let data = try? Data(contentsOf: bundleStdURL) {
             _ = decodeAndStoreStandard(data: data)
         }
 
@@ -265,6 +266,13 @@ final class ReferenceMatcher {
         } else {
             return false
         }
+        // Never replace a newer set with an older one: `bs-live-muster?standard=1` served an older set
+        // (fewer ban vectors) than the bundled file, which turned Shelly and Bull bans into Nori.
+        let incomingT = body.t ?? 0
+        lock.lock()
+        let currentT = standardSetTimestamp
+        lock.unlock()
+        if incomingT < currentT { return false }
         let picks = Self.decodeStandardMatrix(body.p ?? [], dim: 300, normalizeBrawlerKey: true)
         let bans = Self.decodeStandardMatrix(body.b ?? [], dim: 300, normalizeBrawlerKey: true)
         let maps = Self.decodeStandardMatrix(body.m ?? [], dim: 480, normalizeBrawlerKey: false)
@@ -274,6 +282,7 @@ final class ReferenceMatcher {
         if !picks.isEmpty { self.standardPickMatrix = picks }
         if !bans.isEmpty { self.standardBanMatrix = bans }
         if !maps.isEmpty { self.standardMapMatrix = maps }
+        self.standardSetTimestamp = incomingT
         self._catalogVersion += 1
         lock.unlock()
         return true
