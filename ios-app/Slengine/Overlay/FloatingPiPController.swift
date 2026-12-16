@@ -118,10 +118,10 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 newDraftSeenSince = nil
                 return false
             }
-            // A complete draft (Elo prediction on screen during the match) is only replaced once the new draft
-            // has been reported for >= 3 s without a long gap: single match frames that look like a draft
-            // board never wipe it. The extension re-sends the draft board at least every 2.2 s.
-            if LiveDraftHold.isComplete(currentPayload) {
+            // A complete draft (Elo prediction on screen during the match) is only replaced once the new ban phase
+            // has been reported for >= 3 s without a long gap (website: 4 frames in a row): single match frames
+            // never wipe it. The extension re-sends the draft board at least every 2.2 s.
+            if LiveDraftHold.isComplete(currentPayload) && !LiveDraftHold.isSameDraft(currentPayload, payload) {
                 let now = CACurrentMediaTime()
                 if let since = newDraftSeenSince, now - lastNewDraftSeenAt <= 3.0 {
                     lastNewDraftSeenAt = now

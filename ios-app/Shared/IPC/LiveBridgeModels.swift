@@ -1036,6 +1036,15 @@ enum LiveDraftHold {
         p.phase == "finished" || p.bluePicks.count + p.redPicks.count >= 6
     }
 
+    /// Same draft as `held` (late evaluation, grades, Elo of the finished draft), not a new one.
+    static func isSameDraft(_ held: LiveBridgePayload, _ incoming: LiveBridgePayload) -> Bool {
+        let incomingKeys = contentKeys(incoming)
+        return !incomingKeys.isEmpty
+            && incomingKeys.isSubset(of: contentKeys(held))
+            && incoming.bluePicks.count + incoming.redPicks.count == held.bluePicks.count + held.redPicks.count
+            && (incoming.mapKey == nil || incoming.mapKey == held.mapKey)
+    }
+
     /// `true` = ignore `incoming` and keep showing `held`.
     static func shouldKeepHeld(_ held: LiveBridgePayload, over incoming: LiveBridgePayload) -> Bool {
         let heldPicks = held.bluePicks.count + held.redPicks.count
@@ -1045,9 +1054,22 @@ enum LiveDraftHold {
         // Without a recognised map header it is no real draft screen yet (a single match frame that looks like
         // the draft board produced random brawlers and wiped the Elo prediction during the match): keep the draft.
         guard incoming.mapRecognized, let incomingMap = incoming.mapKey, !incomingMap.isEmpty else { return true }
+        let incomingKeys = contentKeys(incoming)
+        if isComplete(held) {
+            // Late evaluation / grades of the finished draft itself.
+            if isSameDraft(held, incoming) { return false }
+            // Like the website (live-ui.js Build 336, `lvSperren` / `lvAuswerten`): a finished draft is only
+            // replaced by a new ban phase, never by match frames that look like a pick board. Fallback for a
+            // missed ban phase: another map with brawlers the finished draft doesn't contain.
+            if incoming.phase == "ban" { return false }
+            if let heldMap = held.mapKey, !heldMap.isEmpty, heldMap != incomingMap,
+               !incomingKeys.isEmpty, !incomingKeys.isSubset(of: contentKeys(held)) {
+                return false
+            }
+            return true
+        }
         // Draft board with another map = new draft, even before the first ban.
         if let heldMap = held.mapKey, !heldMap.isEmpty, heldMap != incomingMap { return false }
-        let incomingKeys = contentKeys(incoming)
         // Same map, empty board (new draft not readable yet, or misread end screen): keep the draft.
         if incomingKeys.isEmpty { return true }
         // Any brawler the held draft doesn't contain = draft progress or a brand-new draft on the same map.
