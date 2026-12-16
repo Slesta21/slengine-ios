@@ -676,7 +676,7 @@ class LiveOverlayService : Service() {
         lastNotifText = text
         val nm = getSystemService(NotificationManager::class.java) ?: return
         try {
-            nm.notify(NOTIF_ID, buildNotification("${snap.mapName} · Slengine", text))
+            nm.notify(NOTIF_ID, buildNotification("${com.slesdrafts.slengine.model.MapCatalog.displayName(snap.mapKey, snap.mapName)} · Slengine", text))
         } catch (_: SecurityException) {
         }
     }

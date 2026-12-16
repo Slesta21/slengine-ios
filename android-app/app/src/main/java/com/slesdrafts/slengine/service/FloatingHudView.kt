@@ -149,9 +149,13 @@ class FloatingHudView(
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    // iOS d92625d (Klar): Inter (OFL) with tabular figures; falls back to the system bold font.
+    private val interBold: Typeface = runCatching { androidx.core.content.res.ResourcesCompat.getFont(context, com.slesdrafts.slengine.R.font.inter_700) }
+        .getOrNull() ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = cWhite
-        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        typeface = interBold
+        fontFeatureSettings = "tnum"
     }
     private val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val clipPath = Path()
@@ -460,7 +464,8 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.color = cWhite
             textPaint.textSize = dp(12f)
-            val title = if (state.newDraftBannerMap != null) "★ ${snap.mapName}" else snap.mapName
+            val shownMap = MapCatalog.displayName(snap.mapKey, snap.mapName)
+            val title = if (state.newDraftBannerMap != null) "★ $shownMap" else shownMap
             canvas.drawText(ellipsize(title, rx - lx - dp(6f)), lx, pad + dp(12f), textPaint)
 
             // iOS subline: "MODE · Pick n/6 · Blau FP" in the mode colour
@@ -582,7 +587,10 @@ class FloatingHudView(
     private fun formatPoints(value: Double): String {
         val rounded = Math.round(value * 1000.0) / 10.0
         val sign = if (rounded > 0.05) "+" else if (rounded < -0.05) "\u2212" else "\u00B1"
-        val txt = String.format(java.util.Locale.US, "%.1f", kotlin.math.abs(rounded))
+        val absV = kotlin.math.abs(rounded)
+        // iOS `shortPoints`: two or more integer digits without decimals ("+14").
+        if (absV >= 9.95) return sign + Math.round(absV)
+        val txt = String.format(java.util.Locale.US, "%.1f", absV)
         return sign + if (state.settings.english) txt else txt.replace('.', ',')
     }
 
@@ -625,7 +633,7 @@ class FloatingHudView(
         if (bans.isEmpty() && picks.isEmpty()) {
             drawEyebrow(canvas, area.left, area.top, area.width(), if (eng) "SLENGINE PICKS" else "SLENGINE VORSCHLÄGE", cSubtle)
             card(canvas, hero, u(16f), cSurface, Color.parseColor("#33FFFFFF"))
-            val mapName = snap?.mapName?.takeIf { it.isNotEmpty() }
+            val mapName = snap?.let { MapCatalog.displayName(it.mapKey, it.mapName) }?.takeIf { it.isNotEmpty() }
             val filteredEmpty = sameTurn && !isBanPhase && (state.settings.onlyPower11 || state.settings.onlyFavorites)
             val calculating = snap != null && mapName != null && state.evaluationError == null && !filteredEmpty
             val title = when {
@@ -908,55 +916,85 @@ class FloatingHudView(
         canvas.drawCircle(r.centerX(), r.top + r.height() * 0.83f, r.width() * 0.07f, fillPaint)
     }
 
+    /** iOS d92625d `drawFinishedDraftEndscreen`: set chance, verdict, Elo per result, "Erwartet ±X"; card as tall as its content. */
     private fun drawFinishedSummaryPanel(
         canvas: Canvas,
         rect: RectF,
         eval: com.slesdrafts.slengine.model.SlengineEvaluation?
     ) {
-        val pad = dp(8f)
-        var cy = rect.top + pad
-        textPaint.textAlign = Paint.Align.LEFT
-        textPaint.color = cGreen
-        textPaint.textSize = dp(9.5f)
-        canvas.drawText("● DRAFT FERTIG · BO3 SET", rect.left + pad, cy + dp(9f), textPaint)
-        cy += dp(18f)
-
-        val setPct = eval?.bo3BlueSetPercent ?: 50
-        textPaint.color = if (setPct >= 50) cBlue else cRed
-        textPaint.textSize = dp(18f)
-        canvas.drawText("Set-Chance: $setPct%", rect.left + pad, cy + dp(12f), textPaint)
-        cy += dp(22f)
-
+        val eng = state.settings.english
+        val setBlue = eval?.bo3BlueSetPercent ?: 50
+        val setRed = 100 - setBlue
         val probs = eval?.bo3Probs ?: listOf(25, 25, 25, 25)
-        val labels = arrayOf("2:0", "2:1", "1:2", "0:2")
-        val stakes = state.eloEstimate?.stakes
-        val colW = (rect.width() - pad * 2f) / 4f
-        for (i in 0..3) {
-            val cx = rect.left + pad + colW * i + colW / 2f
-            textPaint.textAlign = Paint.Align.CENTER
-            textPaint.color = cWhite
-            textPaint.textSize = dp(11f)
-            canvas.drawText("${probs[i]}%", cx, cy + dp(12f), textPaint)
-            textPaint.color = cMuted
-            textPaint.textSize = dp(9f)
-            canvas.drawText(labels[i], cx, cy + dp(24f), textPaint)
-            if (stakes != null && stakes.size == 4) {
-                val st = stakes[i]
-                textPaint.color = if (st >= 0) cGreen else cRed
-                textPaint.textSize = dp(9.5f)
-                canvas.drawText(if (st >= 0) "+$st" else "$st", cx, cy + dp(36f), textPaint)
-            }
-        }
-        cy += dp(48f)
-
+        val labels = listOf("2:0", "2:1", "1:2", "0:2")
         val elo = state.eloEstimate
-        if (elo != null && eval != null) {
-            val exp = elo.expectedElo(eval.blueWinChance)
-            textPaint.textAlign = Paint.Align.LEFT
-            textPaint.color = if (exp >= 0) cGreen else cRed
-            textPaint.textSize = dp(11f)
-            val sign = if (exp >= 0) "+" else ""
-            canvas.drawText("Expected ELO: $sign$exp (${elo.sourceLabel})", rect.left + pad, cy + dp(10f), textPaint)
+        val stakes = elo?.stakes?.takeIf { it.size == 4 }
+        val expElo = if (elo != null && eval != null) elo.expectedElo(eval.blueWinChance) else null
+
+        val padX = u(14f)
+        var contentH = u(14f + 89f + 14f)
+        if (stakes != null) contentH += u(28f)
+        if (expElo != null) contentH += u(30f)
+        val box = RectF(rect.left, rect.top, rect.right, rect.top + min(rect.height(), contentH))
+        card(canvas, box, u(18f), cSurface, cHairline)
+        val innerW = box.width() - padX * 2f
+        val top = box.top + u(14f)
+
+        textPaint.textSize = u(11f)
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.color = cBlue
+        canvas.drawText(if (eng) "BLUE" else "BLAU", box.left + padX, top + u(11f), textPaint)
+        textPaint.textAlign = Paint.Align.RIGHT
+        textPaint.color = cRed
+        canvas.drawText(if (eng) "RED" else "ROT", box.right - padX, top + u(11f), textPaint)
+
+        textPaint.textSize = u(32f)
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.color = cBlue
+        canvas.drawText("$setBlue%", box.left + padX, top + u(46f), textPaint)
+        textPaint.textAlign = Paint.Align.RIGHT
+        textPaint.color = cRed
+        canvas.drawText("$setRed%", box.right - padX, top + u(46f), textPaint)
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.color = cMuted
+        textPaint.textSize = u(11f)
+        canvas.drawText(if (eng) "SET CHANCE" else "SATZ-CHANCE", box.centerX(), top + u(40f), textPaint)
+
+        val barY = top + u(58f)
+        val splitW = max(u(10f), innerW * setBlue / 100f)
+        fillPaint.color = cBlue
+        canvas.drawRoundRect(RectF(box.left + padX, barY, box.left + padX + splitW - u(1.5f), barY + u(6f)), u(3f), u(3f), fillPaint)
+        fillPaint.color = cRed
+        canvas.drawRoundRect(RectF(box.left + padX + splitW + u(1.5f), barY, box.right - padX, barY + u(6f)), u(3f), u(3f), fillPaint)
+
+        val best = probs.indices.maxByOrNull { probs[it] } ?: 0
+        val prefix = when {
+            setBlue >= 62 -> if (eng) "Clear lead · likely " else "Klar vorn · wahrsch. "
+            setBlue >= 53 -> if (eng) "Narrow lead · likely " else "Knapp vorn · wahrsch. "
+            setBlue >= 47 -> if (eng) "Even set · likely " else "Offen · wahrsch. "
+            setBlue >= 38 -> if (eng) "Narrowly behind · likely " else "Knapp hinten · wahrsch. "
+            else -> if (eng) "Clearly behind · likely " else "Klar hinten · wahrsch. "
+        }
+        textPaint.color = Color.argb(235, 250, 250, 250)
+        textPaint.textSize = u(13f)
+        canvas.drawText(prefix + labels[best].replace(":", " : "), box.centerX(), barY + u(27f), textPaint)
+
+        var y = barY + u(45f)
+        fun signed(v: Int) = if (v > 0) "+$v" else if (v < 0) "\u2212${-v}" else "\u00B10"
+        if (stakes != null) {
+            fillPaint.color = Color.parseColor("#1AFFFFFF")
+            canvas.drawRect(box.left + padX, y - u(7f), box.right - padX, y - u(6f), fillPaint)
+            textPaint.color = Color.argb(224, 250, 250, 250)
+            textPaint.textSize = u(13.5f)
+            val line = "Elo  " + (0..3).joinToString("  ·  ") { "${labels[it]} ${signed(stakes[it])}" }
+            fitTextSize(line, innerW, u(13.5f), u(10f))
+            canvas.drawText(line, box.centerX(), y + u(15f), textPaint)
+            y += u(28f)
+        }
+        if (expElo != null) {
+            textPaint.color = if (expElo >= 0) cGreen else cRed
+            textPaint.textSize = u(17f)
+            canvas.drawText((if (eng) "Expected " else "Erwartet ") + signed(expElo), box.centerX(), y + u(17f), textPaint)
         }
     }
 
@@ -975,22 +1013,22 @@ class FloatingHudView(
     ) {
         fillPaint.color = cSurface
         canvas.drawRoundRect(rect, dp(10f), dp(10f), fillPaint)
-        strokePaint.color = if (isActiveTurn) accent else cHairline
-        strokePaint.strokeWidth = if (isActiveTurn) dp(1.4f) else dp(0.8f)
+        // iOS d92625d: neutral hairline for the active turn, no coloured rail; BLAU/ROT label + "FP" below.
+        strokePaint.color = if (isActiveTurn) Color.parseColor("#66FFFFFF") else cHairline
+        strokePaint.strokeWidth = if (isActiveTurn) dp(1.2f) else dp(0.8f)
         canvas.drawRoundRect(rect, dp(10f), dp(10f), strokePaint)
 
-        // Left colored team rail + FP badge
-        fillPaint.color = accent
-        canvas.drawRoundRect(RectF(rect.left + dp(4f), rect.top + dp(8f), rect.left + dp(7f), rect.bottom - dp(8f)), dp(2f), dp(2f), fillPaint)
-
+        val eng = state.settings.english
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.color = accent
+        textPaint.textSize = dp(7.5f)
+        val labelX = rect.left + dp(14f)
+        canvas.drawText(if (accent == cBlue) (if (eng) "BLUE" else "BLAU") else (if (eng) "RED" else "ROT"),
+            labelX, rect.centerY() - dp(1f), textPaint)
         if (isFirstPick) {
-            val fpR = RectF(rect.left + dp(9f), rect.centerY() - dp(8f), rect.left + dp(25f), rect.centerY() + dp(8f))
-            fillPaint.color = cWhite
-            canvas.drawRoundRect(fpR, dp(4f), dp(4f), fillPaint)
-            textPaint.textAlign = Paint.Align.CENTER
-            textPaint.color = Color.BLACK
-            textPaint.textSize = dp(8f)
-            canvas.drawText("FP", fpR.centerX(), fpR.centerY() + dp(3f), textPaint)
+            textPaint.color = cMuted
+            textPaint.textSize = dp(7f)
+            canvas.drawText("FP", labelX, rect.centerY() + dp(9f), textPaint)
         }
 
         val contentLeft = rect.left + dp(28f)

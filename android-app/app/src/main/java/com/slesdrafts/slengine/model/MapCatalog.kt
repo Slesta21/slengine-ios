@@ -157,6 +157,21 @@ object MapCatalog {
         }
     }
 
+    /** iOS d92625d `displayMapName`: never show a raw key ("KABOOMCANYON") as the map name. */
+    fun displayName(mapKey: String, rawName: String): String {
+        val raw = rawName.trim()
+        val looksLikeKey = raw.isEmpty() || (raw == raw.uppercase() && !raw.contains(' '))
+        if (!looksLikeKey) return raw
+        for (k in listOf(mapKey, raw)) {
+            val norm = BrawlerCatalog.normalizeKey(k)
+            if (norm.isEmpty()) continue
+            (mapsStorage + defaultMaps).firstOrNull { it.key == norm && it.name != it.key }
+                ?.let { return prettifyName(it.key, it.name) }
+            prettifyName(norm, norm).takeIf { it != norm }?.let { return it }
+        }
+        return raw
+    }
+
     fun prettifyName(key: String, rawName: String): String {
         val overrides = mapOf(
             "HARDROCKMINE" to "Hard Rock Mine",

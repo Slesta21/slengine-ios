@@ -161,3 +161,10 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
 
 - **iOS 753a305 übernommen:** Pick-Matching prüft die Community-Muster (`p2`) erst nach `sle-ref.json` und nur, wenn beide übereinstimmen oder sle-ref < 0,46 liegt. Fehlt der Brawler in sle-ref ganz (Thunder Frogs), gilt p2 (iOS 118d06f). Grund: falsch beschriftete Muster (Brock → GUS, Gray → EDGAR, Cord → BULL). LiveDraftHold gibt ohne in diesem Frame gelesene Map nie frei (`DraftSnapshot.mapRecognized`) und gibt bei anderer Map sofort frei. Im Overlay ersetzt „Deine Wahl: <Hover> <Δ> · <Note>“ die ELO-Zeile. Große Werte werden verkleinert statt abgeschnitten (`fitTextSize`).
 - **iOS 33e9be4 + 003f2f4 übernommen:** Halten wie die Website (`lvSperren`): Ein kompletter Draft wird nur durch eine Ban-Phase freigegeben, als Rückfall auch durch eine andere Map mit fremden Brawlern. Derselbe Draft (Teilmenge, gleiche Picks, gleiche Map) läuft sofort durch. Die ELO-Vorhersage kommt nur noch aus der echten Lobby (`AccountEloService.lobbyEloEstimate`, `isExactLobby`). Ein kompletter gehaltener Draft wird erst ersetzt, wenn mindestens 3 s lang neue Draft-Frames kommen, ohne Lücke über 3 s. P11 und Favoriten filtern den eigenen Pick streng, auch wenn nichts übrig bleibt. Das HUD zeigt dann „Kein P11/Favorit passt“ (Android-Zusatz).
+- **Klar-Look (iOS d92625d), teilweise übernommen:**
+  - Schrift Inter 700 (`res/font/inter_700.ttf`, Lizenz `Inter-OFL.txt`) mit Tabellenziffern.
+  - Werte ab zwei Vorkommastellen ohne Nachkommastelle („+14“).
+  - Map-Anzeigename statt Schlüssel (`MapCatalog.displayName`).
+  - Team-Zeilen ohne Farbstreifen, mit kleinem BLAU/ROT und „FP“ darunter; neutrale Linie für den aktiven Zug.
+  - Endkarte nur mit Satz-Chance, Urteil, „Elo 2:0 …“ und „Erwartet ±X“.
+  - Noch offen: Noten-Symbole im Website-Stil und Rang-Icon mit Name unter jedem Porträt.
