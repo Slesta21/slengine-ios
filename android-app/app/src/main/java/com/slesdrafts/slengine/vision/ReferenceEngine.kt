@@ -179,14 +179,9 @@ class ReferenceEngine {
             if ((stdHit.score > 0.85f && gap > 0.035f) || (stdHit.score > 0.78f && gap > 0.16f)) return stdHit
         }
 
-        // 2) Community-learned `p2` vectors.
         val commHit = bestAcrossShifts(featureVectors, commPicks, excludedKeys)
-        if (commHit != null) {
-            val gap = commHit.score - commHit.secondScore
-            if ((commHit.score > 0.88f && gap > 0.035f) || (commHit.score > 0.80f && gap > 0.18f)) return commHit
-        }
 
-        // 3) Side-specific `sle-ref.json`.
+        // 2) Side-specific `sle-ref.json`.
         val top = bestAcrossShifts(featureVectors, refs, excludedKeys)
         if (top != null) {
             val gap = top.score - top.secondScore
@@ -205,6 +200,14 @@ class ReferenceEngine {
                     return ReferenceMatch(top.key, max(commHit.score, top.score), top.secondScore)
                 }
             }
+        }
+
+        // 3) Community `p2` vectors only after sle-ref and only when they agree with it (iOS 753a305):
+        //    several p2 entries are mislabeled (real Brock → GUS 0.97, Gray → EDGAR 0.96, Cord → BULL 0.88).
+        if (commHit != null) {
+            val gap = commHit.score - commHit.secondScore
+            val agreesWithRef = top == null || top.key == commHit.key || top.score < 0.46f
+            if (agreesWithRef && ((commHit.score > 0.88f && gap > 0.035f) || (commHit.score > 0.80f && gap > 0.18f))) return commHit
         }
 
         // 4) Strict high-confidence cross-side fallback only.

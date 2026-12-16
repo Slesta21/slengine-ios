@@ -713,7 +713,7 @@ class FloatingHudView(
         } else {
             val gain = formatPoints(top!!.winChance - teamBefore)
             textPaint.color = if (gain.startsWith("\u2212")) cRedDark else cGreenDark
-            textPaint.textSize = u(36f)
+            fitTextSize(gain, u(100f), u(36f), u(22f))
             canvas.drawText(gain, hero.right - u(12f), hero.top + u(44f), textPaint)
         }
 
@@ -726,10 +726,9 @@ class FloatingHudView(
             canvas.drawText(ellipsize(reason, hero.right - heroTextX - u(12f)), heroTextX, hero.top + u(66f), textPaint)
         }
 
-        // Footer strip: counter warning, else ELO stakes, else Bo3 · edge
+        // Footer strip: counter warning, else the rating of the hovered brawler (iOS 753a305)
         val strip = RectF(hero.left + u(10f), hero.bottom - u(38f), hero.right - u(10f), hero.bottom - u(10f))
         val danger = eval.dangerWarning
-        val stakes = state.eloEstimate?.stakes
         textPaint.textSize = u(12.5f)
         if (!isBanPhase && danger != null && (snap?.totalPicks ?: 6) < 6) {
             card(canvas, strip, u(8f), Color.parseColor("#38FFC740"), Color.parseColor("#8CD99400"))
@@ -740,27 +739,18 @@ class FloatingHudView(
             val cost = formatPoints(-danger.costPoints / 100.0)
             canvas.drawText(ellipsize((if (eng) "Counter risk: " else "Konter: ") + "${danger.counterName} $cost", strip.width() - u(40f)),
                 strip.left + u(30f), strip.top + u(19f), textPaint)
-        } else if (stakes != null && stakes.size == 4) {
-            card(canvas, strip, u(8f), Color.parseColor("#0F000000"), Color.parseColor("#1A000000"))
-            fun d(v: Int) = if (v >= 0) "+$v" else "\u2212${-v}"
-            textPaint.textAlign = Paint.Align.CENTER
-            textPaint.color = cInk
-            textPaint.textSize = u(11.5f)
-            canvas.drawText("ELO  2:0 ${d(stakes[0])} · 2:1 ${d(stakes[1])} · 1:2 ${d(stakes[2])} · 0:2 ${d(stakes[3])}",
-                strip.centerX(), strip.top + u(18f), textPaint)
-        } else {
-            card(canvas, strip, u(8f), Color.parseColor("#0D000000"), Color.TRANSPARENT)
-            textPaint.textAlign = Paint.Align.CENTER
-            textPaint.color = cDarkMuted
-            textPaint.textSize = u(12f)
-            val line = if (isBanPhase) (if (eng) "Top Ban · Slesdrafts" else "Top-Ban · Slesdrafts") else {
-                val probs = eval.bo3Probs
-                val labels = listOf("2:0", "2:1", "1:2", "0:2")
-                val best = probs.indices.maxByOrNull { probs[it] } ?: 0
-                val edge = edgeLabel(top!!.winChance, eng)
-                "Bo3 ${eval.bo3BlueSetPercent}% · ${labels[best]} ${probs[best]}% · $edge"
+        } else if (!isBanPhase) {
+            // iOS 753a305: rating of the brawler the acting team hovers ("Deine Wahl: Edgar −0,3 · Fehler").
+            val choice = activeChoiceRating(snap, eval, picks, teamBefore, eng)
+            if (choice != null) {
+                val (text, color, ink) = choice
+                card(canvas, strip, u(8f), Color.argb(41, Color.red(color), Color.green(color), Color.blue(color)),
+                    Color.argb(140, Color.red(color), Color.green(color), Color.blue(color)))
+                textPaint.textAlign = Paint.Align.LEFT
+                textPaint.color = ink
+                textPaint.textSize = u(12.5f)
+                canvas.drawText(ellipsize(text, strip.width() - u(20f)), strip.left + u(10f), strip.top + u(19f), textPaint)
             }
-            canvas.drawText(ellipsize(line, strip.width() - u(20f)), strip.centerX(), strip.top + u(18f), textPaint)
         }
 
         // #2 – #4 alternatives
@@ -794,7 +784,7 @@ class FloatingHudView(
 
             textPaint.textAlign = Paint.Align.RIGHT
             textPaint.color = alt.valueColor
-            textPaint.textSize = u(22f)
+            fitTextSize(alt.value, u(66f), u(22f), u(14f))
             canvas.drawText(alt.value, row.right - u(12f), row.centerY() + u(8f), textPaint)
 
             val nameX: Float
@@ -835,6 +825,50 @@ class FloatingHudView(
         }
     }
 
+    /** iOS `drawFittedNumber`: shrink until it fits instead of cutting "+29,4" off. */
+    private fun fitTextSize(text: String, maxW: Float, maxSize: Float, minSize: Float) {
+        var size = maxSize
+        textPaint.textSize = size
+        while (size > minSize && textPaint.measureText(text) > maxW) {
+            size -= dp(0.5f)
+            textPaint.textSize = size
+        }
+    }
+
+    /** iOS `activeChoiceRating` + `computeHoverPreGrade` (`lvVorNote`): text, card colour, ink. */
+    private fun activeChoiceRating(
+        snap: com.slesdrafts.slengine.model.DraftSnapshot?,
+        eval: com.slesdrafts.slengine.model.SlengineEvaluation,
+        picks: List<com.slesdrafts.slengine.model.PickRecommendation>,
+        teamBefore: Double,
+        eng: Boolean
+    ): Triple<String, Int, Int>? {
+        if (snap == null || snap.phase != DraftPhase.PICK) return null
+        val isRed = eval.activeTeam == TeamColor.RED
+        val hovered = (if (isRed) snap.hoveringRed else snap.hoveringBlue) ?: return null
+        val best = picks.firstOrNull() ?: return null
+        val canon = BrawlerCatalog.canonicalKey(hovered)
+        val second = picks.getOrNull(1)?.winChance ?: best.winChance
+        val lead = ((best.winChance - second) * 100.0).coerceAtLeast(0.0)
+        val idx = picks.indexOfFirst { BrawlerCatalog.canonicalKey(it.key) == canon || (it.partnerKey != null && BrawlerCatalog.canonicalKey(it.partnerKey) == canon) }
+        val grade: com.slesdrafts.slengine.model.PickGrade
+        val delta: Double
+        if (idx >= 0) {
+            val rec = picks[idx]
+            grade = com.slesdrafts.slengine.model.PickGrade.classify(((best.winChance - rec.winChance) * 100.0).coerceAtLeast(0.0), lead, idx + 1)
+            delta = rec.winChance - teamBefore
+        } else if (picks.size >= 12) {
+            val estLoss = max(0.06, best.winChance - picks.last().winChance + 0.02)
+            grade = com.slesdrafts.slengine.model.PickGrade.classify(estLoss * 100.0, lead, 25)
+            delta = -estLoss
+        } else return null
+        val d = formatPoints(delta)
+        val ink = if (d.startsWith("\u2212")) cRedDark else cGreenDark
+        val text = (if (eng) "Your choice: " else "Deine Wahl: ") + BrawlerCatalog.displayName(canon) + " " + d +
+            " · " + (if (eng) grade.labelEn else grade.labelDe)
+        return Triple(text, grade.colorHex.toInt(), ink)
+    }
+
     private fun drawAltFooter(canvas: Canvas, r: RectF) {
         if (r.height() < u(30f)) return
         card(canvas, r, u(13f), cSurface, cHairline)
@@ -842,18 +876,6 @@ class FloatingHudView(
         textPaint.color = cSubtle
         textPaint.textSize = u(14f)
         canvas.drawText("slesdrafts.com · Slengine Live", r.centerX(), r.centerY() + u(5f), textPaint)
-    }
-
-    /** iOS `SlengineAnalytics.edgeLabel` (port of `lvSicher`). */
-    private fun edgeLabel(winChance: Double, eng: Boolean): String {
-        val v = winChance * 100.0
-        return when {
-            v >= 60 -> if (eng) "clear edge" else "klar vorne"
-            v >= 54 -> if (eng) "slight edge" else "leicht vorne"
-            v > 46 -> if (eng) "open" else "offen"
-            v > 40 -> if (eng) "slight deficit" else "leicht hinten"
-            else -> if (eng) "clear deficit" else "klar hinten"
-        }
     }
 
     /** Klar glyphs (iOS `drawGlyph`): no emoji fonts. */
