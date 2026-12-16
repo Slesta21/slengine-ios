@@ -213,6 +213,13 @@ final class AccountEloService: ObservableObject {
 
     @Published private(set) var lobbyPlayers: [LobbyPlayerElo] = []
     @Published private(set) var eloEstimate: RankedEloEstimate?
+
+    /// Elo prediction only once the real lobby players (and their Elo) are known, never the
+    /// own-Elo-only guess before that.
+    var lobbyEloEstimate: RankedEloEstimate? {
+        guard let est = eloEstimate, est.isFromLobby else { return nil }
+        return est
+    }
     @Published private(set) var isPollingMatch: Bool = false
     @Published private(set) var matchStatusText: String?
     @Published private(set) var sessionStartElo: Int?

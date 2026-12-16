@@ -225,7 +225,7 @@ final class SlengineViewModel: ObservableObject {
     }
 
     func refreshPiPOverlayMetadata() {
-        let est = accountService.eloEstimate
+        let est = accountService.lobbyEloEstimate
         let bo3 = Bo3SetDistribution.compute(blueGameWinChance: evaluation?.blueWinChance ?? 0.5)
         let expected: Int? = est?.expectedElo(for: bo3)
         pipController.activeLobbyPlayers = accountService.lobbyPlayers
@@ -305,7 +305,7 @@ final class SlengineViewModel: ObservableObject {
             BackgroundKeepAlive.shared.stop(reason: "broadcast")
         }
         // Keep live ELO stakes & expected ELO in sync BEFORE rendering the PiP frame!
-        if let est = accountService.eloEstimate {
+        if let est = accountService.lobbyEloEstimate {
             let bo3 = Bo3SetDistribution.compute(blueGameWinChance: payload.blueWinChance)
             pipController.activeEloSummaryText = est.compactSummary
             pipController.activeEloStakes = est.values
@@ -878,7 +878,7 @@ final class SlengineViewModel: ObservableObject {
                 )
             }
             if !isSlengineBroadcastActive {
-                let est = accountService.eloEstimate
+                let est = accountService.lobbyEloEstimate
                 let expectedElo: Int? = est?.expectedElo(for: result.bo3)
                 let livePayload = LiveBridgePayload.from(
                     draft: snapshot,

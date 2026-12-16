@@ -100,6 +100,9 @@ final class FloatingPiPController: NSObject, ObservableObject {
 
     /// Set by a manual reset so the very next payload always replaces the held draft.
     private var holdReleased = false
+    /// First / latest time a payload would have replaced a complete held draft (debounce, see `update`).
+    private var newDraftSeenSince: CFTimeInterval?
+    private var lastNewDraftSeenAt: CFTimeInterval = 0
 
     func clearStickyEndscreen() {
         holdReleased = true
@@ -110,11 +113,28 @@ final class FloatingPiPController: NSObject, ObservableObject {
     func update(payload: LiveBridgePayload) -> Bool {
         // KEEP THE LAST REAL DRAFT VISIBLE UNTIL A GENUINELY NEW DRAFT IS RECOGNISED
         // (lobby, match, result screens, empty or partially read boards never wipe it).
-        if !holdReleased && payload.isBroadcastActive
-            && LiveDraftHold.shouldKeepHeld(currentPayload, over: payload) {
-            return false
+        if !holdReleased && payload.isBroadcastActive {
+            if LiveDraftHold.shouldKeepHeld(currentPayload, over: payload) {
+                newDraftSeenSince = nil
+                return false
+            }
+            // A complete draft (Elo prediction on screen during the match) is only replaced once the new ban phase
+            // has been reported for >= 3 s without a long gap (website: 4 frames in a row): single match frames
+            // never wipe it. The extension re-sends the draft board at least every 2.2 s.
+            if LiveDraftHold.isComplete(currentPayload) && !LiveDraftHold.isSameDraft(currentPayload, payload) {
+                let now = CACurrentMediaTime()
+                if let since = newDraftSeenSince, now - lastNewDraftSeenAt <= 3.0 {
+                    lastNewDraftSeenAt = now
+                    if now - since < 3.0 { return false }
+                } else {
+                    newDraftSeenSince = now
+                    lastNewDraftSeenAt = now
+                    return false
+                }
+            }
         }
         holdReleased = false
+        newDraftSeenSince = nil
 
         let prevMap = lastAnimatedMapKey
         let prevPicks = lastAnimatedPickCount

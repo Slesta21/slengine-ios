@@ -356,7 +356,7 @@ private struct EngineResultsPanel: View {
             isLoading: viewModel.isEvaluating,
             latencyMs: viewModel.evaluation?.latencyMs,
             dataConfidence: viewModel.evaluation?.dataConfidence ?? 0.75,
-            eloEstimate: accountService.eloEstimate,
+            eloEstimate: accountService.lobbyEloEstimate,
             english: english
         )
 
@@ -396,7 +396,7 @@ private struct EngineResultsPanel: View {
                 DraftReportCardView(
                     evaluation: eval,
                     history: viewModel.pickHistory,
-                    eloEstimate: accountService.eloEstimate,
+                    eloEstimate: accountService.lobbyEloEstimate,
                     matchStatusText: accountService.matchStatusText,
                     isPollingMatch: accountService.isPollingMatch,
                     hasAccount: accountService.activeAccount != nil,
