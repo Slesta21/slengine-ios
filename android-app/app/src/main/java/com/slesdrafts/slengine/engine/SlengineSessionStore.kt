@@ -76,7 +76,7 @@ object SlengineSessionStore {
             snapshot = initialDraft,
             settings = settings,
             account = accountService.activeAccount,
-            eloEstimate = accountService.eloEstimate
+            eloEstimate = accountService.lobbyEloEstimate
         )
 
         scope.launch {
@@ -104,9 +104,22 @@ object SlengineSessionStore {
         val isNewMap = lastDraftMapKey != null && lastDraftMapKey != effectiveSnap.mapKey
         val prev = _state.value.snapshot
         // iOS `LiveDraftHold`: after the draft the finished board stays until a really new draft shows up.
-        if (prev != null && prev.phase == DraftPhase.FINISHED && shouldKeepHeld(prev, effectiveSnap)) {
-            _state.update { it.copy(diagnosticText = diagnostic) }
-            return
+        if (prev != null && (prev.phase == DraftPhase.FINISHED || prev.totalPicks >= 6)) {
+            // iOS 33e9be4: a complete held draft is replaced only after ≥ 3 s of "new draft" frames
+            // without a gap > 3 s; every "keep" frame starts over.
+            val now = System.currentTimeMillis()
+            if (shouldKeepHeld(prev, effectiveSnap)) {
+                newDraftSeenSince = 0L
+                _state.update { it.copy(diagnosticText = diagnostic) }
+                return
+            }
+            if (newDraftSeenSince == 0L || now - lastNewDraftSeenAt > 3_000L) newDraftSeenSince = now
+            lastNewDraftSeenAt = now
+            if (now - newDraftSeenSince < 3_000L) {
+                _state.update { it.copy(diagnosticText = diagnostic) }
+                return
+            }
+            newDraftSeenSince = 0L
         }
         val isFreshReset = (prev != null && prev.totalPicks > 0 && effectiveSnap.totalPicks == 0)
         if (isNewMap || isFreshReset) {
@@ -118,7 +131,7 @@ object SlengineSessionStore {
                 it.copy(
                     pickHistory = emptyList(),
                     newDraftBannerMap = effectiveSnap.mapName,
-                    eloEstimate = accountService.eloEstimate
+                    eloEstimate = accountService.lobbyEloEstimate
                 )
             }
             scope.launch {
@@ -147,12 +160,15 @@ object SlengineSessionStore {
 
         if (effectiveSnap.phase == DraftPhase.FINISHED && accountService.activeAccount != null) {
             accountService.startPostMatchPolling(scope, effectiveSnap) { est, status ->
-                _state.update { it.copy(eloEstimate = est, statusText = status ?: it.statusText) }
+                _state.update { it.copy(eloEstimate = est?.takeIf { e -> e.isExactLobby }, statusText = status ?: it.statusText) }
             }
         }
 
         triggerEvaluate(effectiveSnap, force = false)
     }
+
+    private var newDraftSeenSince = 0L
+    private var lastNewDraftSeenAt = 0L
 
     /** Port of iOS `LiveDraftHold.shouldKeepHeld` (true = ignore `incoming`, keep `held`). */
     internal fun shouldKeepHeld(held: DraftSnapshot, incoming: DraftSnapshot): Boolean {
@@ -200,7 +216,7 @@ object SlengineSessionStore {
         lastDraftMapKey = map.key
         accountService.stopPolling()
         accountService.markDraftStarted()
-        _state.update { it.copy(snapshot = next, pickHistory = emptyList(), eloEstimate = accountService.eloEstimate) }
+        _state.update { it.copy(snapshot = next, pickHistory = emptyList(), eloEstimate = accountService.lobbyEloEstimate) }
         triggerEvaluate(next, force = true)
     }
 
@@ -225,14 +241,14 @@ object SlengineSessionStore {
         val updated = transform(_state.value.settings)
         saveSettings(updated)
         accountService.syncFallbackRank(updated.rankBlue)
-        _state.update { it.copy(settings = updated, eloEstimate = accountService.eloEstimate) }
+        _state.update { it.copy(settings = updated, eloEstimate = accountService.lobbyEloEstimate) }
         _state.value.snapshot?.let { triggerEvaluate(it, force = true) }
     }
 
     suspend fun connectAccount(rawTag: String): Result<ConnectedAccount> {
         val res = accountService.connect(rawTag)
         res.onSuccess { acc ->
-            _state.update { it.copy(account = acc, eloEstimate = accountService.eloEstimate) }
+            _state.update { it.copy(account = acc, eloEstimate = accountService.lobbyEloEstimate) }
             _state.value.snapshot?.let { triggerEvaluate(it, force = true) }
         }
         return res
@@ -240,7 +256,7 @@ object SlengineSessionStore {
 
     fun disconnectAccount() {
         accountService.disconnect()
-        _state.update { it.copy(account = null, eloEstimate = accountService.eloEstimate) }
+        _state.update { it.copy(account = null, eloEstimate = accountService.lobbyEloEstimate) }
         _state.value.snapshot?.let { triggerEvaluate(it, force = true) }
     }
 
