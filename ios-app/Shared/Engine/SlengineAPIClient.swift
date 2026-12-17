@@ -5,9 +5,12 @@ enum SlengineAPIError: LocalizedError {
     case httpError(Int)
     case decodingFailed
     case serverError(String)
+    case paused
 
     var errorDescription: String? {
         switch self {
+        case .paused:
+            return SlesdraftsApp.pausedText(english: false)
         case .invalidURL:
             return "Ungültige Slengine-URL."
         case .httpError(let code):
@@ -55,7 +58,9 @@ final class SlengineAPIClient {
 
     func refreshMapCatalog() async {
         do {
-            let (data, response) = try await session.data(from: Self.skeletonURL)
+            guard !SlesdraftsApp.isPaused else { return }
+            let (data, response) = try await session.data(for: SlesdraftsApp.request(Self.skeletonURL))
+            SlesdraftsApp.checkPaused(response: response, data: data)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
             let decoded = try JSONDecoder().decode(SkeletonResponse.self, from: data)
             guard decoded.ok == true, let rawMaps = decoded.ranked?.maps else { return }
@@ -92,7 +97,7 @@ final class SlengineAPIClient {
         if isBanPlansFresh() { return }
 
         do {
-            let (data, response) = try await session.data(from: Self.banPlansURL)
+            let (data, response) = try await session.data(for: SlesdraftsApp.request(Self.banPlansURL))
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
             let decoded = try JSONDecoder().decode(BanPlansFile.self, from: data)
             storeBanPlans(decoded.p)
@@ -410,10 +415,12 @@ final class SlengineAPIClient {
         guard let url = components.url else { throw SlengineAPIError.invalidURL }
 
         // 1 automatic retry on a transient Wi-Fi / server hiccup so live drafts never drop recommendations
+        if SlesdraftsApp.isPaused { throw SlengineAPIError.paused }
         var lastError: Error = SlengineAPIError.decodingFailed
         for attempt in 0..<2 {
             do {
-                let (data, response) = try await session.data(from: url)
+                let (data, response) = try await session.data(for: SlesdraftsApp.request(url))
+                if SlesdraftsApp.checkPaused(response: response, data: data) { throw SlengineAPIError.paused }
                 guard let http = response as? HTTPURLResponse else { throw SlengineAPIError.decodingFailed }
                 guard (200..<300).contains(http.statusCode) else { throw SlengineAPIError.httpError(http.statusCode) }
                 guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -423,6 +430,8 @@ final class SlengineAPIClient {
                     throw SlengineAPIError.serverError((json["fehler"] as? String) ?? (json["error"] as? String) ?? "unbekannt")
                 }
                 return json
+            } catch SlengineAPIError.paused {
+                throw SlengineAPIError.paused
             } catch SlengineAPIError.httpError(let code) where code == 429 || code == 403 {
                 throw SlengineAPIError.httpError(code)
             } catch {

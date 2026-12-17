@@ -756,6 +756,15 @@ final class SampleHandler: RPBroadcastSampleHandler {
                         )
                     }
                 }
+            } catch SlengineAPIError.paused {
+                // Server paused apps: show it once; no retry loop (the next draft change asks again, at most every 5 min).
+                guard let self else { return }
+                self.stateLock.lock()
+                let prev = self.lastSentPayload
+                self.stateLock.unlock()
+                LiveBridgeClient.shared.send(
+                    .pendingEvaluation(from: snapshot, previous: prev, pausedText: SlesdraftsApp.pausedText(english: syncedSettings.english))
+                )
             } catch {
                 self?.clearSignatureIfMatching(snapshot.changeSignature)
             }

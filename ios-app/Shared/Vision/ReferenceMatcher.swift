@@ -186,6 +186,7 @@ final class ReferenceMatcher {
             var request = URLRequest(url: Self.remoteURL)
             request.timeoutInterval = 12
             request.cachePolicy = .reloadIgnoringLocalCacheData
+            SlesdraftsApp.tag(&request)
             let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                decodeAndStoreRef(data: data) {
@@ -203,6 +204,7 @@ final class ReferenceMatcher {
             var request = URLRequest(url: Self.standardURL)
             request.timeoutInterval = 12
             request.cachePolicy = .reloadIgnoringLocalCacheData
+            SlesdraftsApp.tag(&request)
             let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                decodeAndStoreStandard(data: data) {
@@ -220,6 +222,7 @@ final class ReferenceMatcher {
             var request = URLRequest(url: Self.communityURL)
             request.timeoutInterval = 15
             request.cachePolicy = .reloadIgnoringLocalCacheData
+            SlesdraftsApp.tag(&request)
             let (data, response) = try await URLSession.shared.data(for: request)
             if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                decodeAndStoreCommunity(data: data) {
