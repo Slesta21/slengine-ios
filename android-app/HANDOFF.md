@@ -168,3 +168,4 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   - Team-Zeilen ohne Farbstreifen, mit kleinem BLAU/ROT und „FP“ darunter; neutrale Linie für den aktiven Zug.
   - Endkarte nur mit Satz-Chance, Urteil, „Elo 2:0 …“ und „Erwartet ±X“.
   - Noch offen: Noten-Symbole im Website-Stil und Rang-Icon mit Name unter jedem Porträt.
+- **iOS 51eb83a übernommen:** Ist ein Pick-Slot fest, aber ohne sicheren Treffer, wird er einmal ohne Ban-Ausschluss erneut gematcht. Das gilt nur, wenn Bans erkannt sind. Der Treffer zählt nur, wenn er in den Bans steht, mit Score ≥ 0,85 und Abstand ≥ 0,12. Die Eindeutigkeitsregel im Tracker entfernt dann den falschen Ban. Ein b2-Ban-Treffer zählt nicht, wenn std einen anderen Brawler mit ≥ 0,84 nennt (Amber → BROCK).

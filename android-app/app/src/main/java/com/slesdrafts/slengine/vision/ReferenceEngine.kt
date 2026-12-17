@@ -270,7 +270,9 @@ class ReferenceEngine {
         val commHit = bestAcrossShifts(featureVectors, commBans, excludedKeys)
         if (commHit != null) {
             val gap = commHit.score - commHit.secondScore
-            if ((commHit.score > 0.88f && gap > 0.035f) || (commHit.score > 0.82f && gap > 0.16f)) return commHit
+            // iOS 51eb83a: never take a b2 hit that contradicts a clear standard candidate (Amber → BROCK 0.96).
+            val contradictsStd = stdHit != null && stdHit.key != commHit.key && stdHit.score >= 0.84f
+            if (!contradictsStd && ((commHit.score > 0.88f && gap > 0.035f) || (commHit.score > 0.82f && gap > 0.16f))) return commHit
         }
 
         val refVectors = if (fullCropVectors.isEmpty()) featureVectors else fullCropVectors + featureVectors

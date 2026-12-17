@@ -876,6 +876,18 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                         val m2 = matcher.matchPick(wide, isBlue, excludedForSlot)
                         if (m2 != null && m2.score > matchScore) { matchedKey = m2.key; matchScore = m2.score }
                     }
+                    // iOS 51eb83a: a big locked pick portrait beats a small ban icon. If the ban list wrongly holds
+                    // this brawler (Amber's ban read as BROCK via b2), retry without ban exclusions and accept only a
+                    // clearly strong hit; the tracker's uniqueness rule then drops the weaker, wrong ban.
+                    if (fest && (matchedKey == null || matchScore < 0.66f) && lockedBanKeys.isNotEmpty()) {
+                        val pickOnly = HashSet<String>()
+                        for ((slotIdx, lockedKey) in lockedPicksBySlot) if (slotIdx != i) pickOnly.add(lockedKey)
+                        val m3 = matcher.matchPick(shifts, isBlue, pickOnly)
+                        if (m3 != null && m3.key in lockedBanKeys && m3.score >= 0.85f && m3.score - m3.secondScore >= 0.12f) {
+                            matchedKey = m3.key
+                            matchScore = m3.score
+                        }
+                    }
                     val mk = matchedKey
                     if (mk != null) slotMatchCache[cacheKey] = CacheEntry(curCatalogVer, centerVec, mk, matchScore)
                     else slotMatchCache.remove(cacheKey)
