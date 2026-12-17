@@ -77,6 +77,9 @@ final class ReferenceMatcher {
     private var standardBanMatrix: ReferenceMatrix = .empty   // `standard.b` from bs-live-muster?standard=1
     private var standardMapMatrix: ReferenceMatrix = .empty   // `standard.m` (480-dim map text shape)
     private var communityPickMatrix: ReferenceMatrix = .empty // `p2` from bs-live-muster
+    /// Unfiltered community sets; `communityPickMatrix`/`communityBanMatrix` are these minus mislabeled vectors.
+    private var rawCommunityPickMatrix: ReferenceMatrix = .empty
+    private var rawCommunityBanMatrix: ReferenceMatrix = .empty
     private var standardSetTimestamp: Double = 0             // `t` of the loaded standard set (ms since 1970)
     private var communityBanMatrix: ReferenceMatrix = .empty  // `b2` from bs-live-muster
     private var communityMapMatrix: ReferenceMatrix = .empty  // `m2` (480-dim map text shape)
@@ -251,6 +254,7 @@ final class ReferenceMatcher {
         self.blueMatrix = decodedBlue
         self._catalogVersion += 1
         lock.unlock()
+        refreshCommunityFilter()
         return true
     }
 
@@ -285,6 +289,7 @@ final class ReferenceMatcher {
         self.standardSetTimestamp = incomingT
         self._catalogVersion += 1
         lock.unlock()
+        refreshCommunityFilter()
         return true
     }
 
@@ -312,12 +317,96 @@ final class ReferenceMatcher {
         guard !bans.isEmpty || !picks.isEmpty || !maps.isEmpty else { return false }
 
         lock.lock()
-        if !bans.isEmpty { self.communityBanMatrix = bans }
-        if !picks.isEmpty { self.communityPickMatrix = picks }
+        if !bans.isEmpty { self.rawCommunityBanMatrix = bans; self.communityBanMatrix = bans }
+        if !picks.isEmpty { self.rawCommunityPickMatrix = picks; self.communityPickMatrix = picks }
         if !maps.isEmpty { self.communityMapMatrix = maps }
         self._catalogVersion += 1
         lock.unlock()
+        refreshCommunityFilter()
         return true
+    }
+
+    /// Community vectors are user-labeled and some are plainly wrong (Brock labeled GUS, Gray → EDGAR,
+    /// Amber's ban icon → BROCK …). Drop every `p2`/`b2` vector that is near-identical (≥ 0.90) to a curated
+    /// standard / sle-ref vector of a DIFFERENT brawler while clearly less similar (≥ 0.08) to any curated vector
+    /// of its own label. Brawlers the curated sets do not know yet (new ones like Thunder Frogs) are kept.
+    /// Checked offline against the community set of 15.12.2026: drops 31 of 761 `p2` and 5 of 3651 `b2`.
+    private func refreshCommunityFilter() {
+        lock.lock()
+        let rawPicks = rawCommunityPickMatrix
+        let rawBans = rawCommunityBanMatrix
+        let pickRefs = [standardPickMatrix, redMatrix, blueMatrix]
+        let banRefs = [standardBanMatrix]
+        lock.unlock()
+        let picks = Self.pruneContradicting(rawPicks, against: pickRefs)
+        let bans = Self.pruneContradicting(rawBans, against: banRefs)
+        lock.lock()
+        if !rawPicks.isEmpty { communityPickMatrix = picks }
+        if !rawBans.isEmpty { communityBanMatrix = bans }
+        _catalogVersion += 1
+        lock.unlock()
+    }
+
+    private static func pruneContradicting(
+        _ comm: ReferenceMatrix,
+        against refSets: [ReferenceMatrix],
+        threshold: Float = 0.90,
+        margin: Float = 0.08
+    ) -> ReferenceMatrix {
+        let dim = comm.dim
+        let refs = refSets.filter { !$0.isEmpty && $0.dim == dim && $0.data.count == $0.count * dim }
+        guard !comm.isEmpty, !refs.isEmpty, comm.data.count == comm.count * dim else { return comm }
+        var sameBest = [Float](repeating: -2, count: comm.count)
+        var otherBest = [Float](repeating: -2, count: comm.count)
+        var knownKeys = Set<String>()
+        let chunk = 128
+        for ref in refs {
+            knownKeys.formUnion(ref.keys)
+            var start = 0
+            while start < comm.count {
+                let n = min(chunk, comm.count - start)
+                // commT (dim × n) = transpose of comm rows [start, start + n)
+                var commT = [Float](repeating: 0, count: dim * n)
+                comm.data.withUnsafeBufferPointer { src in
+                    guard let base = src.baseAddress else { return }
+                    vDSP_mtrans(base + start * dim, 1, &commT, 1, vDSP_Length(dim), vDSP_Length(n))
+                }
+                // out (ref.count × n) = ref (ref.count × dim) · commT (dim × n)
+                var out = [Float](repeating: 0, count: ref.count * n)
+                ref.data.withUnsafeBufferPointer { a in
+                    commT.withUnsafeBufferPointer { b in
+                        guard let pa = a.baseAddress, let pb = b.baseAddress else { return }
+                        vDSP_mmul(pa, 1, pb, 1, &out, 1, vDSP_Length(ref.count), vDSP_Length(n), vDSP_Length(dim))
+                    }
+                }
+                for r in 0..<ref.count {
+                    let refKey = ref.keys[r]
+                    let rowBase = r * n
+                    for c in 0..<n {
+                        let score = out[rowBase + c]
+                        let idx = start + c
+                        if refKey == comm.keys[idx] {
+                            if score > sameBest[idx] { sameBest[idx] = score }
+                        } else if score > otherBest[idx] {
+                            otherBest[idx] = score
+                        }
+                    }
+                }
+                start += n
+            }
+        }
+        var keys: [String] = []
+        var data: [Float] = []
+        keys.reserveCapacity(comm.count)
+        data.reserveCapacity(comm.data.count)
+        for i in 0..<comm.count {
+            if knownKeys.contains(comm.keys[i]) && otherBest[i] >= threshold && otherBest[i] - sameBest[i] >= margin {
+                continue
+            }
+            keys.append(comm.keys[i])
+            data.append(contentsOf: comm.data[(i * dim)..<((i + 1) * dim)])
+        }
+        return ReferenceMatrix(keys: keys, data: data, dim: dim)
     }
 
     private static func decodeBase64Matrix(_ entries: [SleRefEntry]) -> ReferenceMatrix {
