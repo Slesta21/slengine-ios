@@ -195,8 +195,10 @@ final class SlengineViewModel: ObservableObject {
     }
 
     var ownedP11Keys: Set<String> {
-        guard let powers = accountService.activeAccount?.brawlerPowers else { return [] }
-        return Set(powers.compactMap { $0.value >= 11 ? BrawlerCatalog.canonicalKey($0.key) : nil })
+        guard let powers = accountService.activeAccount?.brawlerPowers, !powers.isEmpty else { return [] }
+        let own = Set(powers.compactMap { $0.value >= 11 ? BrawlerCatalog.canonicalKey($0.key) : nil })
+        // Boosted ranked brawlers count as power 11 for everybody this season (`boost.json`, website Build 838).
+        return own.union(BoostCatalog.shared.boostedKeys)
     }
 
     var favoriteBrawlerKeys: Set<String> {
@@ -282,7 +284,8 @@ final class SlengineViewModel: ObservableObject {
         async let mapImgRefresh: Void = MapCatalog.shared.refreshMapImageURLs()
         async let banRefresh: Void = SlengineAPIClient.shared.loadBanPlansIfNeeded()
         async let accRefresh: Void = accountService.refreshActiveAccountIfNeeded()
-        _ = await (refRefresh, mapRefresh, mapImgRefresh, banRefresh, accRefresh)
+        async let boostRefresh: Void = BoostCatalog.shared.refresh()
+        _ = await (refRefresh, mapRefresh, mapImgRefresh, banRefresh, accRefresh, boostRefresh)
         syncConfigToBroadcast()
         refreshPiPOverlayMetadata()
 
