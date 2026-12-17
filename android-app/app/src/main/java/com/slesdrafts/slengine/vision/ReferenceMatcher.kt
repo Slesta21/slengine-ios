@@ -62,6 +62,7 @@ object ReferenceMatcher {
         if (now - lastRemoteMs < REMOTE_INTERVAL_MS) return@withContext
         lastRemoteMs = now
         val client = OkHttpClient.Builder()
+        .addInterceptor(com.slesdrafts.slengine.engine.SlesdraftsApp.interceptor)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()

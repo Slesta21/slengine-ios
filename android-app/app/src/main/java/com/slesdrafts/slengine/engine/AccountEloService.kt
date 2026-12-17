@@ -28,6 +28,7 @@ import kotlin.math.roundToInt
 class AccountEloService(private val context: Context) {
     private val prefs = context.getSharedPreferences("slengine_account", Context.MODE_PRIVATE)
     private val client = OkHttpClient.Builder()
+        .addInterceptor(com.slesdrafts.slengine.engine.SlesdraftsApp.interceptor)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
