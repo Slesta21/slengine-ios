@@ -1159,6 +1159,23 @@ final class DraftFrameAnalyzer {
                             matchScore = m2.score
                         }
                     }
+                    // A big locked pick portrait is far more reliable than a small ban icon: if the ban list wrongly
+                    // holds this brawler (17.12.2026: Amber's ban read as BROCK via `b2` 0.96, so the real Brock pick
+                    // was never recognized), retry WITHOUT ban exclusions and accept only a clearly strong hit.
+                    // `DraftStateTracker.enforceUniqueness` then drops the weaker, wrong ban.
+                    if fest, matchedKey == nil || matchScore < 0.66, !lockedBanKeys.isEmpty {
+                        var pickOnlyExcluded = Set<String>()
+                        for (slotIdx, lockedKey) in lockedPicksBySlot where slotIdx != i {
+                            pickOnlyExcluded.insert(lockedKey)
+                        }
+                        if let m3 = matcher.matchPick(featureVectors: shifts, isBlue: isBlue, excludedKeys: pickOnlyExcluded),
+                           lockedBanKeys.contains(m3.key),
+                           m3.score >= 0.85,
+                           m3.score - m3.secondScore >= 0.12 {
+                            matchedKey = m3.key
+                            matchScore = m3.score
+                        }
+                    }
                     // ONLY cache non-nil confirmed hits so transient animations / freshly loaded catalogs never stick at nil!
                     if let mk = matchedKey {
                         slotMatchCache[cacheKey] = (curCatalogVer, centerVec, mk, matchScore)
