@@ -640,10 +640,13 @@ final class ReferenceMatcher {
         }
 
         // 2) Community-learned `b2` ban vectors (strict `live-ui.js:2347` thresholds + ambiguity gap guard!)
+        //    Several `b2` entries are mislabeled (Amber's ban icon → BROCK 0.96 on 17.12.2026 while the standard
+        //    vectors said AMBER 0.89): never take a `b2` hit that contradicts a clear standard candidate.
         let commHit = Self.bestAcrossShifts(featureVectors: featureVectors, matrix: commBans, excludedKeys: excludedKeys)
         if let comm = commHit {
             let commGap = comm.score - comm.secondScore
-            if (comm.score > 0.88 && commGap > 0.035) || (comm.score > 0.82 && commGap > 0.16) {
+            let contradictsStd = stdHit.map { $0.key != comm.key && $0.score >= 0.84 } ?? false
+            if !contradictsStd && ((comm.score > 0.88 && commGap > 0.035) || (comm.score > 0.82 && commGap > 0.16)) {
                 return ReferenceMatch(key: comm.key, score: comm.score, secondScore: comm.secondScore)
             }
         }
