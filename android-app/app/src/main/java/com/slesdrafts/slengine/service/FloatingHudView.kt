@@ -57,6 +57,7 @@ class FloatingHudView(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val httpClient = OkHttpClient.Builder()
+        .addInterceptor(com.slesdrafts.slengine.engine.SlesdraftsApp.interceptor)
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
@@ -481,6 +482,7 @@ class FloatingHudView(
                     DraftPhase.FINISHED -> if (eng) "Draft done" else "Draft fertig"
                     else -> "Pick ${minOf(6, snap.totalPicks + 1)}/6"
                 })
+                if (com.slesdrafts.slengine.engine.SlesdraftsApp.isPaused) append(" · PAUSE")
                 append(" · ")
                 append(if (snap.firstPick == TeamColor.BLUE) (if (eng) "Blue FP" else "Blau FP") else (if (eng) "Red FP" else "Rot FP"))
             }
@@ -636,7 +638,10 @@ class FloatingHudView(
             val mapName = snap?.let { MapCatalog.displayName(it.mapKey, it.mapName) }?.takeIf { it.isNotEmpty() }
             val filteredEmpty = sameTurn && !isBanPhase && (state.settings.onlyPower11 || state.settings.onlyFavorites)
             val calculating = snap != null && mapName != null && state.evaluationError == null && !filteredEmpty
+            val paused = com.slesdrafts.slengine.engine.SlesdraftsApp.isPaused
             val title = when {
+                paused -> if (eng) "Slengine paused" else "Slengine pausiert"
+                state.evaluationError != null && mapName != null -> mapName
                 filteredEmpty -> if (eng) "No P11/favourite fits" else "Kein P11/Favorit passt"
                 calculating -> if (eng) "$mapName · Calculating …" else "$mapName · Rechne …"
                 snap != null -> if (eng) "Draft detected · Reading map …" else "Draft erkannt · Lese Map …"
@@ -651,7 +656,7 @@ class FloatingHudView(
             textPaint.color = if (calculating) cGreen else cWhite
             textPaint.textSize = u(21f)
             canvas.drawText(ellipsize(title, hero.right - tx - u(16f)), tx, hero.top + u(57f), textPaint)
-            val sub = state.evaluationError ?: state.statusText
+            val sub = if (paused) (if (eng) "Retrying in 5 min." else "Neuer Versuch in 5 Min.") else state.evaluationError ?: state.statusText
             textPaint.color = if (state.evaluationError != null) cRed else cLightMuted
             textPaint.textSize = u(14f)
             canvas.drawText(ellipsize(sub, hero.width() - u(32f)), hero.left + u(16f), hero.top + u(92f), textPaint)

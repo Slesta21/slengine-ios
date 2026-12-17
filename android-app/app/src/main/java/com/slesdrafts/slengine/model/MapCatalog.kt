@@ -194,6 +194,7 @@ object MapCatalog {
 
         try {
             val client = OkHttpClient.Builder()
+        .addInterceptor(com.slesdrafts.slengine.engine.SlesdraftsApp.interceptor)
                 .connectTimeout(8, TimeUnit.SECONDS)
                 .readTimeout(10, TimeUnit.SECONDS)
                 .build()

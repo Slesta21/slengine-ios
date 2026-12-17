@@ -53,6 +53,12 @@ object SlengineSessionStore {
     private var manualMyBlueSlot: Int? = null
 
     fun init(context: Context) {
+        try {
+            val pi = context.packageManager.getPackageInfo(context.packageName, 0)
+            val code = if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+            SlesdraftsApp.setVersion(pi.versionName, code)
+        } catch (_: Exception) {
+        }
         if (::appContext.isInitialized) return
         appContext = context.applicationContext
         MapCatalog.init(appContext)
@@ -377,6 +383,8 @@ object SlengineSessionStore {
                 lastEvalFailMs = System.currentTimeMillis()
                 val msg = e.message.orEmpty()
                 val text = when {
+                    e is SlesdraftsApp.PausedException || SlesdraftsApp.isPaused ->
+                        if (_state.value.settings.english) "Slengine paused · retrying in 5 min." else "Slengine pausiert · neuer Versuch in 5 Min."
                     "403" in msg -> "Bewertung gesperrt (Server antwortet 403)"
                     else -> "Bewertung nicht erreichbar"
                 }

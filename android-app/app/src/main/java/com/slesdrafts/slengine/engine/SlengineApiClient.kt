@@ -32,6 +32,7 @@ object SlengineApiClient {
     private const val BAN_PLANS_URL = "https://slesdrafts.com/assets/ban-plaene.json"
 
     private val client = OkHttpClient.Builder()
+        .addInterceptor(com.slesdrafts.slengine.engine.SlesdraftsApp.interceptor)
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .writeTimeout(6, TimeUnit.SECONDS)
