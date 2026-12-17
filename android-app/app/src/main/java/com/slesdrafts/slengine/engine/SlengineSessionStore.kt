@@ -64,6 +64,7 @@ object SlengineSessionStore {
         MapCatalog.init(appContext)
         ReferenceMatcher.loadBundledIfNeeded(appContext)
         accountService = AccountEloService(appContext)
+        refreshBoost(appContext)
 
         val settings = loadSettings()
         accountService.syncFallbackRank(settings.rankBlue)
@@ -171,6 +172,32 @@ object SlengineSessionStore {
         }
 
         triggerEvaluate(effectiveSnap, force = false)
+    }
+
+    /** iOS 50c9453: boost.json at start (no cache, with x-sd-app); cached in prefs, old list kept offline / on 404. */
+    private fun refreshBoost(ctx: Context) {
+        val prefs = ctx.getSharedPreferences("slengine_boost", Context.MODE_PRIVATE)
+        prefs.getString("boost_v1", null)?.let { com.slesdrafts.slengine.model.BoostCatalog.load(it) }
+        scope.launch(Dispatchers.IO) {
+            if (SlesdraftsApp.isPaused) return@launch
+            try {
+                val client = okhttp3.OkHttpClient.Builder()
+                    .addInterceptor(SlesdraftsApp.interceptor)
+                    .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                    .build()
+                val req = okhttp3.Request.Builder().url(com.slesdrafts.slengine.model.BoostCatalog.URL)
+                    .header("Cache-Control", "no-cache").build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val body = resp.body?.string() ?: return@use
+                    if (com.slesdrafts.slengine.model.BoostCatalog.load(body)) {
+                        prefs.edit().putString("boost_v1", body).apply()
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private var newDraftSeenSince = 0L

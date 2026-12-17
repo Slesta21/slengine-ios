@@ -244,10 +244,14 @@ data class ConnectedAccount(
     val brawlerPowers: Map<String, Int>,
     val brawlerHypercharges: Set<String>
 ) {
+    /** Own power ≥ 11 ∪ the season's boosted brawlers (iOS 50c9453), only when the account powers are known. */
     val ownedP11Keys: Set<String>
-        get() = brawlerPowers.filterValues { it >= 11 }.keys
-            .map { BrawlerCatalog.canonicalKey(it) }
-            .toSet()
+        get() {
+            if (brawlerPowers.isEmpty()) return emptySet()
+            return brawlerPowers.filterValues { it >= 11 }.keys
+                .map { BrawlerCatalog.canonicalKey(it) }
+                .toSet() + BoostCatalog.boostedKeys
+        }
 }
 
 data class EloEstimate(
