@@ -428,12 +428,18 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val sk = (bestR - bestL).toDouble() / (667.0 - 71.0)
         if (sk <= 0) return null
 
+        // Bottom edge of the red pick boxes. Android fix: a red portrait (red-faced brawler, Grom's hood) holds short
+        // runs of background-red pixels, so 2 rows were read as the box bottom and the grid sat ~50 px too high.
+        // An edge only counts if the 30 grid units below it are mostly background (≥ 75 %, or to the frame end).
+        val window = max(4, rnd(30.0 * sk))
         val unten = ArrayList<Int>()
         for (q in bestBoxes) {
             val gx = q[0] + max(2, rnd(10.0 * sk))
             if (gx < 0 || gx >= w) continue
             for (yy in bestY until h - 1) {
-                if (bgRot(px, (yy * w + gx) * 4) && bgRot(px, ((yy + 1) * w + gx) * 4)) {
+                if (bgRot(px, (yy * w + gx) * 4) && bgRot(px, ((yy + 1) * w + gx) * 4) &&
+                    mostlyBackground(window) { k -> val y2 = yy + k; if (y2 >= h) null else bgRot(px, (y2 * w + gx) * 4) }
+                ) {
                     unten.add(yy)
                     break
                 }
@@ -1104,7 +1110,10 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                 val i2 = pixelIndex(gx, y.toDouble()) ?: break
                 if (bgRot(px, i2)) {
                     lauf2++
-                    if (lauf2 >= 3) { unten.add((y - 2).toDouble()); break }
+                    // Android fix (see suchRectBreit): red rows inside a red portrait are not the box bottom.
+                    if (lauf2 >= 3 && mostlyBackground(30) { k -> pixelIndex(gx, (y - 2 + k).toDouble())?.let { bgRot(px, it) } }) {
+                        unten.add((y - 2).toDouble()); break
+                    }
                 } else {
                     lauf2 = 0
                 }
@@ -1454,6 +1463,17 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             }
             val c = RED_BAN_CENTERS[index - 3]
             return doubleArrayOf(c - 55, 995.0, c + 55, 1100.0)
+        }
+
+        /** ≥ 75 % of the `n` samples below an edge are background; samples off the frame (null) are not counted. */
+        private inline fun mostlyBackground(n: Int, isBg: (Int) -> Boolean?): Boolean {
+            var seen = 0; var bg = 0
+            for (k in 0 until n) {
+                val b = isBg(k) ?: break
+                seen++
+                if (b) bg++
+            }
+            return seen < 3 || bg >= seen * 0.75
         }
 
         private fun bgRot(px: ByteArray, idx: Int): Boolean {

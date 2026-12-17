@@ -191,6 +191,38 @@ class DraftRecognitionTest {
         assertTrue("Blue first pick read in $blueFp of ${shots.size}", blueFp >= 3)
     }
 
+    /**
+     * Real 20:9 phone screenshots with the HUD at the top right (user report "picks recognized wrongly").
+     * A red-faced portrait in a red pick box (Clancy, Grom's hood) holds short runs of background red; they were
+     * read as the bottom edge of the box, so the grid sat ~50 px too high and the picks were read off the
+     * wrong spots (the cached rect then kept that for the following frames).
+     */
+    @Test
+    fun phonePicksWithRedPortraitsInTheRedBoxes() {
+        data class Shot(val file: String, val hud: NormRect, val mode: String, val picks: List<String?>)
+        val shots = listOf(
+            Shot("phone-pick6-brawlball-pinballdreams-hud.jpg", NormRect(1255.0 / 2000, 130.0 / 923, 745.0 / 2000, 420.0 / 923),
+                "BRAWLBALL", listOf("SURGE", "SAM", "LOU", "BO", "GRIFF", null)),
+            Shot("phone-pick4-hotzone-parallelplays-hud.jpg", NormRect(1240.0 / 2000, 155.0 / 923, 760.0 / 2000, 425.0 / 923),
+                "HOTZONE", listOf(null, null, null, "CLANCY", "JUJU", null)),
+            Shot("phone-pick4-knockout-bellesrock-hud.jpg", NormRect(1260.0 / 2000, 275.0 / 923, 740.0 / 2000, 410.0 / 923),
+                "KNOCKOUT", listOf("MANDY", "NAJIA", "MELODIE", "MRP", "GROM", null)),
+        )
+        val problems = ArrayList<String>()
+        for (s in shots) {
+            val r = analyzeCore(s.file, s.hud)
+            println("${s.file} → ${r.diagnosticSummary} picks=${r.picks.map { it.matchedKey }}")
+            if (!r.isDraftScreen || !r.isPickPhase) { problems += "${s.file}: ${r.diagnosticSummary}"; continue }
+            if (r.modeColorHint != s.mode) problems += "${s.file}: mode ${r.modeColorHint}"
+            val picks = r.picks.map { if (it.isLocked) it.matchedKey else null }
+            s.picks.forEachIndexed { i, k -> if (k != null && picks[i] != k) problems += "${s.file}: pick[$i] ${picks[i]} != $k" }
+            // No wrong key anywhere: a slot is either the right brawler or unread.
+            picks.forEachIndexed { i, k -> if (k != null && s.picks[i] != null && k != s.picks[i]) problems += "${s.file}: wrong pick[$i] $k" }
+            if (r.detectedFirstPick != TeamColor.BLUE) problems += "${s.file}: firstPick ${r.detectedFirstPick}"
+        }
+        if (problems.isNotEmpty()) fail(problems.joinToString("\n"))
+    }
+
     /** A wrongly confirmed First Pick is corrected once the frames keep showing the other team. */
     @Test
     fun trackerCorrectsAWrongFirstPick() {
