@@ -127,6 +127,7 @@ final class BrawlerPortraitCache: ObservableObject {
             do {
                 var req = URLRequest(url: url)
                 req.timeoutInterval = 10
+                SlesdraftsApp.tag(&req)
                 let (data, response) = try await URLSession.shared.data(for: req)
                 guard let http = response as? HTTPURLResponse,
                       (200..<300).contains(http.statusCode),

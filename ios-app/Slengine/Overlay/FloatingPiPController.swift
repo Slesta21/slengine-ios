@@ -476,7 +476,11 @@ final class FloatingPiPController: NSObject, ObservableObject {
         let statusPillRect = CGRect(x: headerCard.maxX - statusPillW - 10, y: headerCard.midY - 15, width: statusPillW, height: 30)
         let statusColor: UIColor
         let statusLabel: String
-        if isNewDraftAnim {
+        let isServerPaused = payload.statusText == SlesdraftsApp.pausedText(english: eng)
+        if isServerPaused {
+            statusColor = cYellow
+            statusLabel = "PAUSE"
+        } else if isNewDraftAnim {
             statusColor = cGreen
             statusLabel = eng ? "NEW DRAFT" : "NEUER DRAFT"
         } else if payload.isEvaluating {
@@ -817,7 +821,9 @@ final class FloatingPiPController: NSObject, ObservableObject {
             drawRoundedCard(heroCard, radius: 16, fill: cSurface, stroke: cHairlineStrong)
             let title: String
             let titleHasCheck = payload.isEvaluating && payload.mapName != nil
-            if payload.isEvaluating, let mn = payload.mapName {
+            if payload.statusText == SlesdraftsApp.pausedText(english: eng) {
+                title = eng ? "Slengine paused" : "Slengine pausiert"
+            } else if payload.isEvaluating, let mn = payload.mapName {
                 title = eng ? "\(mn) · Calculating …" : "\(mn) · Rechne …"
             } else if payload.isDraftScreen {
                 title = eng ? "Draft detected · Reading map …" : "Draft erkannt · Lese Map …"
@@ -832,7 +838,11 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 in: CGRect(x: heroCard.minX + 16 + titleInset, y: heroCard.minY + 34, width: heroCard.width - 32 - titleInset, height: 30),
                 withAttributes: [.font: OverlayFont.ui(21, .black), .foregroundColor: payload.isEvaluating ? cGreen : cWhite]
             )
-            (payload.statusText as NSString).draw(
+            let pausedNow = payload.statusText == SlesdraftsApp.pausedText(english: eng)
+            let subText = pausedNow
+                ? (eng ? "Paused on the server · next try in 5 min" : "Vom Server pausiert · neuer Versuch in 5 Min.")
+                : payload.statusText
+            (subText as NSString).draw(
                 in: CGRect(x: heroCard.minX + 16, y: heroCard.minY + 72, width: heroCard.width - 32, height: 42),
                 withAttributes: [.font: OverlayFont.ui(14, .medium), .foregroundColor: cLightMuted]
             )

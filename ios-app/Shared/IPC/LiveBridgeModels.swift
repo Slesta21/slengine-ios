@@ -173,7 +173,8 @@ struct LiveBridgePayload: Codable, Equatable {
     /// Instant intermediate update sent the millisecond a map, ban, or pick change is recognized
     /// (before the Slengine HTTP evaluation returns ~200 ms later).
     /// Immediately filters out any newly banned or picked brawlers in 0 ms so a banned brawler is NEVER suggested!
-    static func pendingEvaluation(from draft: DraftSnapshot, previous: LiveBridgePayload? = nil) -> LiveBridgePayload {
+    /// `pausedText`: the server paused apps (`SlesdraftsApp`), show that instead of "calculating".
+    static func pendingEvaluation(from draft: DraftSnapshot, previous: LiveBridgePayload? = nil, pausedText: String? = nil) -> LiveBridgePayload {
         let sameMap = previous?.mapKey == draft.mapKey
         let usedKeys = Set((draft.bluePicks + draft.redPicks + draft.bans).map { BrawlerCatalog.canonicalKey($0) })
 
@@ -229,8 +230,8 @@ struct LiveBridgePayload: Codable, Equatable {
             isBroadcastActive: true,
             isDraftScreen: true,
             mapRecognized: true,
-            isEvaluating: true,
-            statusText: "Map erkannt: \(draft.mapName) · Slengine rechnet …",
+            isEvaluating: pausedText == nil,
+            statusText: pausedText ?? "Map erkannt: \(draft.mapName) · Slengine rechnet …",
             mapKey: draft.mapKey,
             mapName: draft.mapName,
             modeKey: draft.modeKey,

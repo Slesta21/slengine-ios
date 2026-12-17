@@ -315,6 +315,7 @@ final class AccountEloService: ObservableObject {
         do {
             var req = URLRequest(url: url)
             req.cachePolicy = .reloadIgnoringLocalCacheData
+            SlesdraftsApp.tag(&req)
             var fetched: (Data, URLResponse)?
             var lastErr: Error?
             for attempt in 0..<2 {
@@ -508,6 +509,7 @@ final class AccountEloService: ObservableObject {
         do {
             var req = URLRequest(url: url)
             req.cachePolicy = .reloadIgnoringLocalCacheData
+            SlesdraftsApp.tag(&req)
             var fetched: (Data, URLResponse)?
             var lastErr: Error?
             for attempt in 0..<2 {
