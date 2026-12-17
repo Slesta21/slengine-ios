@@ -40,6 +40,8 @@ class ReferenceEngine {
     private var communityPickMatrix = ReferenceMatrix.EMPTY  // `p2`
     private var communityBanMatrix = ReferenceMatrix.EMPTY   // `b2`
     private var communityMapMatrix = ReferenceMatrix.EMPTY   // `m2` (480-dim)
+    private var rawCommunityPickMatrix = ReferenceMatrix.EMPTY // unfiltered `p2`
+    private var rawCommunityBanMatrix = ReferenceMatrix.EMPTY  // unfiltered `b2`
     private var version = 0
     private var catalogVersionValue = 0
 
@@ -71,6 +73,7 @@ class ReferenceEngine {
             version = (root["v"] as? Double)?.toInt() ?: 0
             redMatrix = red
             blueMatrix = blue
+            refreshCommunityFilterLocked()
             catalogVersionValue++
         }
         return true
@@ -101,6 +104,7 @@ class ReferenceEngine {
             if (!picks.isEmpty) standardPickMatrix = picks
             if (!bans.isEmpty) standardBanMatrix = bans
             if (!maps.isEmpty) standardMapMatrix = maps
+            refreshCommunityFilterLocked()
             catalogVersionValue++
         }
         if (stamp != null) standardStamp = stamp
@@ -131,12 +135,64 @@ class ReferenceEngine {
         val maps = decodeStandardMatrix(rawMaps.take(600), 480, normalizeBrawlerKey = false)
         if (bans.isEmpty && picks.isEmpty && maps.isEmpty) return false
         synchronized(lock) {
-            if (!bans.isEmpty) communityBanMatrix = bans
-            if (!picks.isEmpty) communityPickMatrix = picks
+            if (!bans.isEmpty) rawCommunityBanMatrix = bans
+            if (!picks.isEmpty) rawCommunityPickMatrix = picks
             if (!maps.isEmpty) communityMapMatrix = maps
+            refreshCommunityFilterLocked()
             catalogVersionValue++
         }
         return true
+    }
+
+    /** Community vectors left after the mislabel filter (for tests / diagnostics). */
+    val filteredCommunityCounts: Pair<Int, Int>
+        get() = synchronized(lock) { communityPickMatrix.count to communityBanMatrix.count }
+
+    /**
+     * iOS 258c75f `refreshCommunityFilter`: drop mislabeled community vectors. p2 is checked against
+     * standard.p + sle-ref (red, blue), b2 against standard.b. A vector goes when its key is known there,
+     * its best match to a DIFFERENT key is ≥ 0.90 and beats its best match to its own key by ≥ 0.08.
+     * Unknown keys (new brawlers) stay. Call with `lock` held.
+     */
+    private fun refreshCommunityFilterLocked() {
+        communityPickMatrix = filterMislabeled(rawCommunityPickMatrix, listOf(standardPickMatrix, redMatrix, blueMatrix))
+        communityBanMatrix = filterMislabeled(rawCommunityBanMatrix, listOf(standardBanMatrix))
+    }
+
+    private fun filterMislabeled(comm: ReferenceMatrix, refs: List<ReferenceMatrix>): ReferenceMatrix {
+        if (comm.isEmpty) return comm
+        val dim = comm.dim
+        val usable = refs.filter { !it.isEmpty && it.dim == dim }
+        if (usable.isEmpty()) return comm
+        val knownKeys = usable.flatMap { it.keys }.toHashSet()
+        val keepKeys = ArrayList<String>(comm.count)
+        val keepData = FloatArray(comm.data.size)
+        var o = 0
+        for (i in 0 until comm.count) {
+            val key = comm.keys[i]
+            var drop = false
+            if (key in knownKeys) {
+                var same = -2f
+                var other = -2f
+                for (m in usable) {
+                    for (j in 0 until m.count) {
+                        var d = 0f
+                        val a = i * dim
+                        val b = j * dim
+                        for (x in 0 until dim) d += comm.data[a + x] * m.data[b + x]
+                        if (m.keys[j] == key) { if (d > same) same = d } else if (d > other) other = d
+                    }
+                }
+                drop = other >= 0.90f && other - same >= 0.08f
+            }
+            if (!drop) {
+                keepKeys.add(key)
+                System.arraycopy(comm.data, i * dim, keepData, o, dim)
+                o += dim
+            }
+        }
+        if (keepKeys.size == comm.count) return comm
+        return ReferenceMatrix(keepKeys, keepData.copyOf(o), dim)
     }
 
     private fun entries(node: Any?): List<Pair<String, List<Any?>>> {
