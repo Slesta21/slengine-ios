@@ -392,6 +392,22 @@ final class DraftFrameAnalyzer {
         return r > 118 && r < 205 && g < 52 && b < 48 && r > g + 72 && r > b + 72
     }
 
+    /// True if pixels in column `x` from row `from` for `span` rows are ≥ 75 % bg red.
+    /// Samples outside the frame don't count; fewer than 3 visible samples = true.
+    private static func mostlyBackground(_ px: [UInt8], w: Int, h: Int, x: Int, from: Int, span: Int) -> Bool {
+        guard x >= 0 && x < w else { return true }
+        var seen = 0, bg = 0
+        var y = from
+        while y < from + span {
+            if y >= 0 && y < h {
+                seen += 1
+                if bgRot(px, (y * w + x) * 4) { bg += 1 }
+            }
+            y += 1
+        }
+        return seen < 3 || Double(bg) >= Double(seen) * 0.75
+    }
+
     @inline(__always)
     private static func teamBlau(_ r: Double, _ g: Double, _ b: Double) -> Bool {
         b > 152 && b > r + 70 && b > g + 50
@@ -581,8 +597,14 @@ final class DraftFrameAnalyzer {
                 let i2 = (yy * w + gx) * 4
                 let i3 = ((yy + 1) * w + gx) * 4
                 if Self.bgRot(px, i2) && Self.bgRot(px, i3) {
-                    unten.append(yy)
-                    break
+                    // A red portrait (Clancy, Grom's hood) has short bg-red runs inside the box.
+                    // A real bottom edge has red background for the next 30 grid units.
+                    let span = max(3, Int((30.0 * sk).rounded()))
+                    let below = Self.mostlyBackground(px, w: w, h: h, x: gx, from: yy + 2, span: span)
+                    if below {
+                        unten.append(yy)
+                        break
+                    }
                 }
             }
         }
@@ -1502,6 +1524,21 @@ final class DraftFrameAnalyzer {
         let bx = (sy - ax * sx) / n
         guard ax > 0.85 && ax < 1.15 else { return nil }
 
+        // Edge counts only if the 30 grid units below are ≥ 75 % red background
+        // (red portraits contain short bg-red runs). Fewer than 3 visible samples = ok.
+        func mostlyBackgroundBelow(_ gx: Double, _ gy: Double) -> Bool {
+            var seen = 0, bg = 0
+            var d = 1.0
+            while d <= 30.0 {
+                if let i = pixelIndex(gx, gy + d) {
+                    seen += 1
+                    if Self.bgRot(px, i) { bg += 1 }
+                }
+                d += 1.0
+            }
+            return seen < 3 || Double(bg) >= Double(seen) * 0.75
+        }
+
         var unten: [Double] = []
         for k in kanten {
             let gx = k.0 + 10.0
@@ -1510,7 +1547,7 @@ final class DraftFrameAnalyzer {
                 guard let i2 = pixelIndex(gx, Double(y)) else { break }
                 if Self.bgRot(px, i2) {
                     lauf2 += 1
-                    if lauf2 >= 3 {
+                    if lauf2 >= 3 && mostlyBackgroundBelow(gx, Double(y)) {
                         unten.append(Double(y - 2))
                         break
                     }
