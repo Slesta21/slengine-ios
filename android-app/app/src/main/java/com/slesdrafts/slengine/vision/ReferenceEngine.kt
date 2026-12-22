@@ -353,7 +353,68 @@ class ReferenceEngine {
         return null
     }
 
+    /** Reference vectors without the top 3 of 10 rows, renormalized (`teilV`), per ban matrix. */
+    private val lowerPartCache = java.util.WeakHashMap<ReferenceMatrix, ReferenceMatrix>()
+
+    /**
+     * Port of `banFinden` + `lvBanFinden` (website Build 867): the ban icon is aligned finely (shift ±12, size
+     * ±6 %) against all ban templates, first coarsely to the 14 most similar brawlers. On the red side the pick
+     * portrait reaches into the top of the icon, so only the lower 70 % count there. A name only with a clear gap.
+     *
+     * [vectorAt] returns the feature vector of the icon crop for (dx, dy, size) in grid units.
+     */
+    fun matchBanAligned(isBlueSide: Boolean, excludedKeys: Set<String>, vectorAt: (Double, Double, Double) -> FloatArray): ReferenceMatch? {
+        val mats = synchronized(lock) {
+            listOf(standardBanMatrix, communityBanMatrix).filter { !it.isEmpty && it.dim == 300 }
+                .map { m -> if (isBlueSide) m else lowerPartCache.getOrPut(m) { lowerPart(m) } }
+        }
+        if (mats.isEmpty()) return null
+        fun vec(a: Double, b: Double, g: Double) = vectorAt(a, b, g).let { if (isBlueSide) it else lowerPart(it, 0, it.size) }
+        val best = HashMap<String, Float>()
+        fun score(v: FloatArray, only: Set<String>?) {
+            for (m in mats) for (i in 0 until m.count) {
+                val k = m.keys[i]
+                if (k in excludedKeys || (only != null && k !in only)) continue
+                var acc = 0f
+                val base = i * m.dim
+                for (d in 0 until m.dim) acc += m.data[base + d] * v[d]
+                if (acc > (best[k] ?: -2f)) best[k] = acc
+            }
+        }
+        for (a in doubleArrayOf(-8.0, 0.0, 8.0)) for (b in doubleArrayOf(-8.0, 0.0, 8.0)) score(vec(a, b, 1.0), null)
+        val top = best.entries.sortedByDescending { it.value }.take(14).map { it.key }.toSet()
+        best.keys.retainAll(top)
+        for (g in doubleArrayOf(0.94, 1.0, 1.06)) for (a in -12..12 step 4) for (b in -12..12 step 4) {
+            score(vec(a.toDouble(), b.toDouble(), g), top)
+        }
+        val o = best.entries.sortedByDescending { it.value }
+        val first = o.firstOrNull() ?: return null
+        val s2 = o.getOrNull(1)?.value ?: 0f
+        val gap = first.value - s2
+        if ((first.value > 0.9f && gap > 0.03f) || (first.value > 0.84f && gap > 0.1f)) {
+            return ReferenceMatch(first.key, max(0.93f, first.value), min(s2, 0.6f))
+        }
+        return null
+    }
+
     companion object {
+        private fun lowerPart(m: ReferenceMatrix): ReferenceMatrix {
+            val dim = m.dim - 90
+            val out = FloatArray(m.count * dim)
+            for (i in 0 until m.count) lowerPart(m.data, i * m.dim, m.dim).copyInto(out, i * dim)
+            return ReferenceMatrix(m.keys, out, dim)
+        }
+
+        private fun lowerPart(v: FloatArray, base: Int, dim: Int): FloatArray {
+            val o = v.copyOfRange(base + 90, base + dim)
+            val mean = o.average().toFloat()
+            var s = 0f
+            for (i in o.indices) { o[i] -= mean; s += o[i] * o[i] }
+            val n = kotlin.math.sqrt(s).let { if (it > 0f) it else 1f }
+            for (i in o.indices) o[i] /= n
+            return o
+        }
+
 
         private fun decodeBase64Matrix(entries: List<Any?>): ReferenceMatrix {
             val keys = ArrayList<String>(entries.size)

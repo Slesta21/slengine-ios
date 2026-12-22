@@ -77,6 +77,29 @@ object TestAssets {
         return out
     }
 
+    /** Draws [text] in the bundled game font like `GameFontRenderer` does on the phone (AWT by reflection). */
+    fun renderGameFont(text: String): com.slesdrafts.slengine.vision.core.SoftText? {
+        val int = Int::class.javaPrimitiveType
+        val float = Float::class.javaPrimitiveType
+        val fontClass = Class.forName("java.awt.Font")
+        val base = fontClass.getMethod("createFont", int, File::class.java).invoke(null, 0, File("src/main/res/font/lilita_one.ttf"))
+        val font = fontClass.getMethod("deriveFont", float).invoke(base, 64f)
+        val w = 60 * text.length + 40
+        val h = 102
+        val imgClass = Class.forName("java.awt.image.BufferedImage")
+        val img = imgClass.getConstructor(int, int, int).newInstance(w, h, 2)
+        val g = imgClass.getMethod("createGraphics").invoke(img)
+        val g2 = Class.forName("java.awt.Graphics2D")
+        val hints = Class.forName("java.awt.RenderingHints")
+        g2.getMethod("setRenderingHint", Class.forName("java.awt.RenderingHints\$Key"), Any::class.java)
+            .invoke(g, hints.getField("KEY_ANTIALIASING").get(null), hints.getField("VALUE_ANTIALIAS_ON").get(null))
+        g2.getMethod("setFont", fontClass).invoke(g, font)
+        g2.getMethod("drawString", String::class.java, float, float).invoke(g, text, 10f, 72f)
+        val argb = imgClass.getMethod("getRGB", int, int, int, int, IntArray::class.java, int, int)
+            .invoke(img, 0, 0, w, h, null, 0, w) as IntArray
+        return com.slesdrafts.slengine.vision.core.SoftText.fromAlpha(FloatArray(argb.size) { (argb[it] ushr 24) / 255f }, w, h)
+    }
+
     /**
      * Decodes JPEG/PNG with the JDK's ImageIO. Unit tests compile against android.jar, which has no
      * `javax.imageio` / `java.awt`, so the JDK classes are reached by reflection at runtime.

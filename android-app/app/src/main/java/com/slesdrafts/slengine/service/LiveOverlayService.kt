@@ -38,6 +38,8 @@ import com.slesdrafts.slengine.vision.ArgbFrameBuffer
 import com.slesdrafts.slengine.vision.DraftFrameAnalyzer
 import com.slesdrafts.slengine.vision.DraftStateTracker
 import com.slesdrafts.slengine.vision.LiveCaptureSize
+import com.slesdrafts.slengine.vision.GameFontRenderer
+import com.slesdrafts.slengine.vision.MapNameMatcher
 import com.slesdrafts.slengine.vision.MapOcrRecognizer
 import com.slesdrafts.slengine.vision.MapRecognitionResult
 import com.slesdrafts.slengine.vision.ReferenceMatcher
@@ -97,6 +99,7 @@ class LiveOverlayService : Service() {
     private val analyzer = DraftFrameAnalyzer()
     private val tracker = DraftStateTracker()
     private val ocrRecognizer = MapOcrRecognizer()
+    private val mapNameMatcher by lazy { MapNameMatcher(GameFontRenderer(this)) }
 
     @Volatile
     private var isProcessingFrame = false
@@ -366,7 +369,7 @@ class LiveOverlayService : Service() {
 
         nonDraftStreak = 0
 
-        // 1) Map recognition (ML Kit OCR + fast 480-dim vector fallback)
+        // 1) Map recognition: name in the game font (website Build 867), then ML Kit OCR, then 480-dim vectors
         var mapResult: MapRecognitionResult? = null
         val ocrInterval = when {
             tracker.currentMapInfo == null || tracker.hasPendingMapSwitch -> 550L
@@ -375,7 +378,9 @@ class LiveOverlayService : Service() {
         }
         if (tracker.currentMapInfo == null || nowMs - lastMapOcrMs >= ocrInterval) {
             lastMapOcrMs = nowMs
-            analysis.mapHeaderNormalizedRect?.let { rect ->
+            val byName = runCatching { mapNameMatcher.match(analysis.mapNameText, analysis.modeColorHint) }.getOrNull()
+            if (byName?.sure == true) mapResult = MapRecognitionResult(byName.map, byName.score, byName.map.name)
+            if (mapResult == null) analysis.mapHeaderNormalizedRect?.let { rect ->
                 frameBuffer.cropBitmap(rect)?.let { crop ->
                     try {
                         mapResult = ocrRecognizer.recognizeMap(crop, analysis.modeColorHint)
@@ -384,6 +389,8 @@ class LiveOverlayService : Service() {
                     }
                 }
             }
+            // Close call: only if OCR found nothing, and it needs a second frame (confidence below 0.64).
+            if (mapResult == null && byName != null) mapResult = MapRecognitionResult(byName.map, 0.60, byName.map.name)
         }
         if (mapResult == null && tracker.currentMapInfo == null && analysis.mapTextVectors.isNotEmpty()) {
             ReferenceMatcher.matchMap(analysis.mapTextVectors, analysis.modeColorHint)?.let { m ->

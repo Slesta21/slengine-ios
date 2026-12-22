@@ -223,6 +223,62 @@ class DraftRecognitionTest {
         if (problems.isNotEmpty()) fail(problems.joinToString("\n"))
     }
 
+    /**
+     * Website Build 867 port: the same real screenshots dimmed, in night mode and pale must read like the
+     * original (before: no draft found at all when dimmed), bans are aligned finely, the map name is read in the
+     * game font. Unsure slots may stay open, a wrong name is never allowed.
+     */
+    @Test
+    fun colorsAndDimmingDoNotMatter() {
+        class Shot(val file: String, val hud: NormRect?, val map: String, val picks: List<String?>, val bans: List<String?>)
+        val shots = listOf(
+            Shot("phone-pick6-brawlball-pinballdreams-hud.jpg", NormRect(1255.0 / 2000, 130.0 / 923, 745.0 / 2000, 420.0 / 923), "PINBALLDREAMS",
+                listOf("SURGE", "SAM", "LOU", "BO", "GRIFF", null), listOf("GALE", "POCO", "RICO", "MRP", "?", "RICO")),
+            Shot("phone-pick4-hotzone-parallelplays-hud.jpg", NormRect(1225.0 / 2000, 155.0 / 923, 775.0 / 2000, 430.0 / 923), "PARALLELPLAYS",
+                listOf("BIBI", null, null, "CLANCY", "JUJU", null), listOf("?", "EDGAR", "LOU", "LUMI", "EDGAR", "?")),
+            Shot("phone-pick4-knockout-bellesrock-hud.jpg", NormRect(1260.0 / 2000, 275.0 / 923, 740.0 / 2000, 410.0 / 923), "BELLESROCK",
+                listOf("MANDY", "NAJIA", "MELODIE", "MRP", "GROM", null), listOf("GENE", "?", "?", "?", "MORTIS", "EDGAR")),
+            Shot(PICK, null, "FLARINGPHOENIX", PICKS, BANS),
+        )
+        val looks = mapOf<String, (DoubleArray) -> Unit>(
+            "original" to {},
+            "dimmed" to { c -> for (i in 0..2) c[i] *= 0.5 },
+            "night" to { c -> c[1] *= 220 / 255.0; c[2] *= 158 / 255.0 },
+            "pale" to { c -> val l = .213 * c[0] + .715 * c[1] + .072 * c[2]; for (i in 0..2) c[i] = (l + (c[i] - l) * .65) * .9 },
+        )
+        val names = MapNameMatcher(TestAssets::renderGameFont)
+        val problems = ArrayList<String>()
+        for (s in shots) for ((look, change) in looks) {
+            val id = "${s.file} $look"
+            val f = TestAssets.liveFrame(s.file)
+            val c = DoubleArray(3)
+            for (i in f.pixels.indices) {
+                val p = f.pixels[i]
+                for (k in 0..2) c[k] = ((p shr (16 - 8 * k)) and 0xFF).toDouble()
+                change(c)
+                f.pixels[i] = (0xFF shl 24) or (c[0].toInt().coerceIn(0, 255) shl 16) or (c[1].toInt().coerceIn(0, 255) shl 8) or c[2].toInt().coerceIn(0, 255)
+            }
+            val r = CoreAnalyzer().also { it.occlusion = s.hud }.analyze(RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) })
+            if (!r.isDraftScreen || !r.isPickPhase) { problems += "$id: ${r.diagnosticSummary}"; continue }
+            val picks = r.picks.map { if (it.isLocked) it.matchedKey else null }
+            if (picks != s.picks) problems += "$id: picks $picks"
+            val bans = r.bans.map { it.matchedKey }
+            s.bans.forEachIndexed { i, k -> if (k != "?" && bans[i] != null && bans[i] != k) problems += "$id: ban[$i] ${bans[i]} != $k" }
+            if (s.bans.indices.count { s.bans[it] != "?" && bans[it] == null } > 1) problems += "$id: bans $bans"
+            val map = names.match(r.mapNameText, r.modeColorHint)?.map?.key
+            if (map != s.map) problems += "$id: map $map"
+        }
+        if (problems.isNotEmpty()) fail(problems.joinToString("\n"))
+    }
+
+    /** Every map name of the catalog must be told apart from the others of its mode. */
+    @Test
+    fun mapNamesInTheGameFontAreDistinct() {
+        val m = MapNameMatcher(TestAssets::renderGameFont)
+        val wrong = MapCatalog.maps.filter { m.match(TestAssets.renderGameFont(MapCatalog.displayName(it.key, it.name)), it.modeKey)?.map?.key != it.key }
+        assertTrue("$wrong", wrong.isEmpty() && MapCatalog.maps.size > 20)
+    }
+
     /** A wrongly confirmed First Pick is corrected once the frames keep showing the other team. */
     @Test
     fun trackerCorrectsAWrongFirstPick() {

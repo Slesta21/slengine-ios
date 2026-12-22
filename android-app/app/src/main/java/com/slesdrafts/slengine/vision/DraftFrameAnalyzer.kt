@@ -77,7 +77,8 @@ data class FrameAnalysisResult(
     val blueNameNormalizedRects: List<RectF> = emptyList(),
     val mapTextVectors: List<FloatArray> = emptyList(),
     val diagnosticSummary: String = "",
-    val isTransientFlash: Boolean = false
+    val isTransientFlash: Boolean = false,
+    val mapNameText: com.slesdrafts.slengine.vision.core.SoftText? = null
 ) {
     companion object {
         val EMPTY = FrameAnalysisResult(
@@ -146,6 +147,7 @@ class DraftFrameAnalyzer {
             mapTextVectors = r.mapTextVectors,
             diagnosticSummary = r.diagnosticSummary,
             isTransientFlash = r.isTransientFlash,
+            mapNameText = r.mapNameText,
         )
     }
 }

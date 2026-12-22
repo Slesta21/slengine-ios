@@ -70,6 +70,8 @@ class FrameAnalysisResult(
     val diagnosticSummary: String = "",
     /** True during ~1 s bright whiteout / transition flashes: freeze state. */
     val isTransientFlash: Boolean = false,
+    /** The map name in the header box as a soft text mask (null: unreadable or under the HUD). */
+    val mapNameText: SoftText? = null,
 )
 
 /**
@@ -93,6 +95,9 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
 
     /** Per-slot match cache (`lvFindenC`), versioned by `matcher.catalogVersion`, only confirmed hits. */
     private val slotMatchCache = HashMap<String, CacheEntry>()
+
+    /** Ban icons compared without a clear result (`key` = the excluded picks), so the costly search is not repeated. */
+    private val banMisses = arrayOfNulls<CacheEntry>(6)
 
     /**
      * Android-only: part of the frame covered by our own floating HUD (normalized to the frame). The HUD is an
@@ -140,6 +145,8 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         flashCooldownFrames = 0
         consecutiveFlashFrames = 0
         slotMatchCache.clear()
+        banMisses.fill(null)
+        normalizerAge = Int.MAX_VALUE
     }
 
     /** Runs `suchRect` + `lesen` + `lvRefFinden` + `lvModusFarbe` on an RGBA frame. */
@@ -220,7 +227,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         }
         val r = gameRect ?: return EMPTY_RESULT
 
-        val result = readDraft(frame, r, lockedPicksBySlot, lockedBanKeys)
+        val result = readDraft(normalizeColors(frame, r), r, lockedPicksBySlot, lockedBanKeys)
         if (result.isDraftScreen) {
             val gameLuma = if (activeCropRect != null) luma.first else measureFrameBrightness(frame, cachedNormalizedRect).first
             if (gameLuma < 155.0) {
@@ -229,6 +236,29 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             }
         }
         return result
+    }
+
+    private val normalizedFrame = RgbaFrame()
+
+    private var normalizer: ColorNormalizer? = null
+    private var normalizerAge = Int.MAX_VALUE
+    private var normalizerRectX = Double.NaN
+
+    /**
+     * Night mode, dimmed or pale screens: a color-corrected copy; the frame itself when the colors are right.
+     * The colors are measured again every 8 frames or when the draft moved.
+     */
+    private fun normalizeColors(frame: RgbaFrame, r: GameRect): RgbaFrame {
+        if (normalizerAge >= 8 || normalizerRectX != r.x) {
+            normalizer = ColorNormalizer.measure(frame, r, ::isHidden)
+            normalizerAge = 0
+            normalizerRectX = r.x
+        }
+        normalizerAge++
+        val n = normalizer ?: return frame
+        normalizedFrame.copyFrom(frame)
+        n.apply(normalizedFrame.pixels, frame.width * frame.height * 4)
+        return normalizedFrame
     }
 
     private fun cacheRect(r: GameRect, w: Int, h: Int, frame: RgbaFrame) {
@@ -287,6 +317,8 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         // Android deviation: on screens flatter than the reference the grid may be scaled by height (phones,
         // 16:10 tablets) or by width with the bottom cut (2000×1335). The red-box search measures the real
         // scale, so it goes first there; iOS only reaches it after `vollTab` failed.
+        // Website Build 867: device- and color-independent search first, the older searches stay as fallback.
+        FreeFrameFinder.find(frame, ::isHidden)?.let { return it }
         val flat = isFlatFrame(frame)
         if (!flat) vollTab(frame)?.let { return it }
         suchRectBreit(frame)?.let { rb ->
@@ -794,6 +826,10 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             extractMapTextVector(frame, X(925.0 + dx), Y(68.0 + dy), X(1260.0 + dx), Y(112.0 + dy))
         }
 
+        // The HUD may cover the right end of the box: read up to its edge (a cut name only scores lower).
+        val nameEnd = if (hiddenFraction(X(908.0), Y(66.0), X(1330.0), Y(114.0)) > 0.0) occX0 - 1.0 else X(1330.0)
+        val mapNameText = SoftText.fromFrame(frame, X(908.0), nameEnd, Y(66.0), Y(114.0))
+
         val curCatalogVer = matcher.catalogVersion
 
         // 6 pick slots.
@@ -960,34 +996,56 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                 val cacheKey = "b$i"
                 val excludedPicks = lockedPicksBySlot.values.toSet()
                 val cached = slotMatchCache[cacheKey]
-                if (cached != null && cached.version == curCatalogVer && cached.score >= 0.78f &&
+                val miss = banMisses[i]
+                if (miss != null && miss.version == curCatalogVer && miss.key == excludedPicks.sorted().joinToString() &&
+                    ReferenceEngine.dotProduct(miss.vector, centerVec) > 0.985f
+                ) {
+                    // Same picture, already compared without a clear result: stays open.
+                } else if (cached != null && cached.version == curCatalogVer && cached.score >= 0.78f &&
                     cached.key !in excludedPicks && ReferenceEngine.dotProduct(cached.vector, centerVec) > 0.985f
                 ) {
                     matchedKey = cached.key
                     matchScore = cached.score
                 } else {
-                    val quick = matcher.matchBan(listOf(centerVec), isBlueSide = i < 3, excludedKeys = excludedPicks)
-                    if (quick != null && quick.score >= 0.90f) {
-                        matchedKey = quick.key
-                        matchScore = quick.score
+                    val aligned = matcher.matchBanAligned(i < 3, excludedPicks) { dx, dy, g ->
+                        extractFeatureVector(
+                            frame, X(ix[0] + dx), Y(ix[1] + dy),
+                            X(ix[0] + dx + (ix[2] - ix[0]) * g), Y(ix[1] + dy + (ix[3] - ix[1]) * g),
+                        )
+                    }
+                    if (aligned != null) {
+                        matchedKey = aligned.key
+                        matchScore = aligned.score
                     } else {
-                        val shifts = ArrayList<FloatArray>(21)
-                        shifts.add(centerVec)
-                        for (a in doubleArrayOf(-12.0, -6.0, 0.0, 6.0, 12.0)) for (b in doubleArrayOf(-8.0, -2.0, 4.0, 10.0)) {
-                            if (a == 0.0 && b == 0.0) continue
-                            shifts.add(extractFeatureVector(frame, X(ix[0] + a), Y(ix[1] + b), X(ix[2] + a), Y(ix[3] + b)))
+                        // Nothing clear: the older per-source rules may still name it.
+                        val quick = matcher.matchBan(listOf(centerVec), isBlueSide = i < 3, excludedKeys = excludedPicks)
+                        if (quick != null && quick.score >= 0.90f) {
+                            matchedKey = quick.key
+                            matchScore = quick.score
+                        } else {
+                            val shifts = ArrayList<FloatArray>(21)
+                            shifts.add(centerVec)
+                            for (a in doubleArrayOf(-12.0, -6.0, 0.0, 6.0, 12.0)) for (b in doubleArrayOf(-8.0, -2.0, 4.0, 10.0)) {
+                                if (a == 0.0 && b == 0.0) continue
+                                shifts.add(extractFeatureVector(frame, X(ix[0] + a), Y(ix[1] + b), X(ix[2] + a), Y(ix[3] + b)))
+                            }
+                            val fullShifts = ArrayList<FloatArray>(12)
+                            val fx0 = r0[0] + 4.0; val fy0 = r0[1] + 4.0; val fx1 = r0[2] - 4.0; val fy1 = r0[3] - 4.0
+                            for (da in doubleArrayOf(-6.0, 0.0, 6.0)) for (db in doubleArrayOf(-6.0, 0.0, 6.0)) {
+                                fullShifts.add(extractFeatureVector(frame, X(fx0 + da), Y(fy0 + db), X(fx1 + da), Y(fy1 + db)))
+                            }
+                            fullShifts.add(extractFeatureVector(frame, X(r0[0] + 2.0), Y(r0[1] + 2.0), X(r0[0] + bw * 0.80), Y(r0[1] + bh * 0.80)))
+                            matcher.matchBan(shifts, fullShifts, i < 3, excludedPicks)?.let { matchedKey = it.key; matchScore = it.score }
                         }
-                        val fullShifts = ArrayList<FloatArray>(12)
-                        val fx0 = r0[0] + 4.0; val fy0 = r0[1] + 4.0; val fx1 = r0[2] - 4.0; val fy1 = r0[3] - 4.0
-                        for (da in doubleArrayOf(-6.0, 0.0, 6.0)) for (db in doubleArrayOf(-6.0, 0.0, 6.0)) {
-                            fullShifts.add(extractFeatureVector(frame, X(fx0 + da), Y(fy0 + db), X(fx1 + da), Y(fy1 + db)))
-                        }
-                        fullShifts.add(extractFeatureVector(frame, X(r0[0] + 2.0), Y(r0[1] + 2.0), X(r0[0] + bw * 0.80), Y(r0[1] + bh * 0.80)))
-                        matcher.matchBan(shifts, fullShifts, i < 3, excludedPicks)?.let { matchedKey = it.key; matchScore = it.score }
                     }
                     val mk = matchedKey
-                    if (mk != null) slotMatchCache[cacheKey] = CacheEntry(curCatalogVer, centerVec, mk, matchScore)
-                    else slotMatchCache.remove(cacheKey)
+                    if (mk != null) {
+                        slotMatchCache[cacheKey] = CacheEntry(curCatalogVer, centerVec, mk, matchScore)
+                        banMisses[i] = null
+                    } else {
+                        slotMatchCache.remove(cacheKey)
+                        banMisses[i] = CacheEntry(curCatalogVer, centerVec, excludedPicks.sorted().joinToString(), 0f)
+                    }
                 }
             }
             // `live-kern.js:383` (`b.fest = b.sym`): lock a ban only once the red badge is present.
@@ -1013,7 +1071,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                 gameRect = r, isDraftScreen = true, isBanPhase = true, isPickPhase = false,
                 picks = emptyList(), bans = banReadings, detectedFirstPick = erstB, detectedTurnTeam = null,
                 modeColorHint = modeHint, mapHeaderNormalizedRect = mapCrop,
-                blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors,
+                blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors, mapNameText = mapNameText,
                 diagnosticSummary = "$layoutTag $w×$h · Ban-Phase · Bans:$banMatched/6 · R:$rotN B:$blauN",
             )
         }
@@ -1049,7 +1107,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             gameRect = r, isDraftScreen = true, isBanPhase = false, isPickPhase = true,
             picks = pickReadings, bans = banReadings, detectedFirstPick = fp, detectedTurnTeam = zug,
             modeColorHint = modeHint, mapHeaderNormalizedRect = mapCrop,
-            blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors,
+            blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors, mapNameText = mapNameText,
             diagnosticSummary = "$layoutTag $w×$h · Pick-Phase · P:$matchedPicks/6 B:$matchedBans/6 · Ank:${if (ank != null) "OK" else "–"} · FP:${digit ?: zb1?.let { "z%.2f".format(it) } ?: "–"}",
         )
     }

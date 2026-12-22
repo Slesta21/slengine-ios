@@ -315,7 +315,13 @@ object SlengineSessionStore {
         }
 
         val ocr = MapOcrRecognizer()
-        var mapRes = analysis.mapHeaderNormalizedRect?.let { rect ->
+        val byName = runCatching {
+            com.slesdrafts.slengine.vision.MapNameMatcher(com.slesdrafts.slengine.vision.GameFontRenderer(appContext))
+                .match(analysis.mapNameText, analysis.modeColorHint)
+        }.getOrNull()
+        var mapRes = byName?.takeIf { it.sure }?.let {
+            com.slesdrafts.slengine.vision.MapRecognitionResult(it.map, it.score, it.map.name)
+        } ?: analysis.mapHeaderNormalizedRect?.let { rect ->
             buf.cropBitmap(rect)?.let { crop ->
                 try {
                     ocr.recognizeMap(crop, analysis.modeColorHint)
@@ -323,6 +329,9 @@ object SlengineSessionStore {
                     if (!crop.isRecycled) crop.recycle()
                 }
             }
+        }
+        if (mapRes == null && byName != null) {
+            mapRes = com.slesdrafts.slengine.vision.MapRecognitionResult(byName.map, byName.score, byName.map.name)
         }
         if (mapRes == null && analysis.mapTextVectors.isNotEmpty()) {
             ReferenceMatcher.matchMap(analysis.mapTextVectors, analysis.modeColorHint)?.let { m ->
