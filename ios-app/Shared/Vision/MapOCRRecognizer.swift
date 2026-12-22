@@ -589,3 +589,11 @@ final class MapOCRRecognizer {
         return 1.0 - (Double(dist) / Double(max(m, n)))
     }
 }
+
+extension FrameAnalysisResult {
+    /// Map read letter by letter from the header (`MapNameMatcher`), nil when uncertain.
+    var namedMapResult: MapRecognitionResult? {
+        guard let match = mapNameMatch, let map = MapCatalog.shared.map(forKey: match.key) else { return nil }
+        return MapRecognitionResult(map: map, confidence: Double(match.score), recognizedText: map.name)
+    }
+}

@@ -383,7 +383,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 return
             }
 
-            // Smart 3-Tier Map Recognition (Frame-1 instant lock for iPad, iPhone, AND embedded Discord streams!):
+            // Smart Map Recognition (Frame-1 instant lock for iPad, iPhone, AND embedded Discord streams!):
+            // 0) Map name compared with all names in the game font (`MapNameMatcher`)
             // 1) Full-resolution White-Text Isolated Apple Vision OCR (`mapHeaderCrop`)
             // 2) Exact anchored sub-rect OCR from `frameBuf` (handles shifted Discord stream windows on Frame 1!)
             // 3) Instant <1 ms 480-dim `schrift()` vector matching against `bs-live-muster` `standard.m` + `m2`!
@@ -406,7 +407,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 stateLock.lock()
                 isMapCurrentlyKnown = (tracker.currentMapInfo != nil) && !tracker.hasPendingMapSwitch
                 stateLock.unlock()
-                if needsMapOCR {
+                // Tier 0: map name read letter by letter in every frame (no OCR, no full-resolution crop needed)
+                mapResult = analysis.namedMapResult
+                if mapResult != nil { lastMapOCRTimestamp = now }
+                if mapResult == nil && needsMapOCR {
                     lastMapOCRTimestamp = now
                     // Check if the newly detected gameRect's map header moved significantly (e.g. Discord stream window / portrait)
                     let rectShifted: Bool = {

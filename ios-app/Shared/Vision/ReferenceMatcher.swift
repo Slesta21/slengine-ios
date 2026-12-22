@@ -10,6 +10,14 @@ private struct ReferenceMatrix {
     let dim: Int
     var count: Int { keys.count }
     var isEmpty: Bool { keys.isEmpty }
+
+    func rows(_ indices: [Int]) -> ReferenceMatrix {
+        if indices.count == count { return self }
+        var data: [Float] = []
+        data.reserveCapacity(indices.count * dim)
+        for i in indices { data.append(contentsOf: self.data[(i * dim)..<((i + 1) * dim)]) }
+        return ReferenceMatrix(keys: indices.map { keys[$0] }, data: data, dim: dim)
+    }
 }
 
 struct ReferenceMatch {
@@ -83,6 +91,8 @@ final class ReferenceMatcher {
     private var standardSetTimestamp: Double = 0             // `t` of the loaded standard set (ms since 1970)
     private var communityBanMatrix: ReferenceMatrix = .empty  // `b2` from bs-live-muster
     private var communityMapMatrix: ReferenceMatrix = .empty  // `m2` (480-dim map text shape)
+    private var lowerBanScales: (standard: [Float], community: [Float]) = ([], [])  // see `lowerScales`
+    private var lowerBanScalesVersion = -1
     private var version: Int = 0
     private var _catalogVersion: Int = 0
     private var isRefreshing = false
@@ -342,7 +352,13 @@ final class ReferenceMatcher {
         let banRefs = [standardBanMatrix]
         lock.unlock()
         let picks = Self.pruneContradicting(rawPicks, against: pickRefs)
-        let bans = Self.pruneContradicting(rawBans, against: banRefs)
+        // Bans twice: whole icon, then only its lower part – on the red side the pick portrait hides the top, and
+        // e.g. a community "BROCK" that really shows Amber (0.98 vs. 0.61) stands out only there.
+        let bans = Self.pruneContradicting(
+            Self.pruneContradicting(rawBans, against: banRefs),
+            against: banRefs,
+            lowerPartOnly: true
+        )
         lock.lock()
         if !rawPicks.isEmpty { communityPickMatrix = picks }
         if !rawBans.isEmpty { communityBanMatrix = bans }
@@ -353,6 +369,7 @@ final class ReferenceMatcher {
     private static func pruneContradicting(
         _ comm: ReferenceMatrix,
         against refSets: [ReferenceMatrix],
+        lowerPartOnly: Bool = false,
         threshold: Float = 0.90,
         margin: Float = 0.08
     ) -> ReferenceMatrix {
@@ -365,6 +382,7 @@ final class ReferenceMatcher {
         let chunk = 128
         for ref in refs {
             knownKeys.formUnion(ref.keys)
+            let scales = lowerPartOnly ? lowerScales(ref) : nil
             var start = 0
             while start < comm.count {
                 let n = min(chunk, comm.count - start)
@@ -372,7 +390,12 @@ final class ReferenceMatcher {
                 var commT = [Float](repeating: 0, count: dim * n)
                 comm.data.withUnsafeBufferPointer { src in
                     guard let base = src.baseAddress else { return }
-                    vDSP_mtrans(base + start * dim, 1, &commT, 1, vDSP_Length(dim), vDSP_Length(n))
+                    if lowerPartOnly {
+                        let rows = (start..<(start + n)).flatMap { lowerPart(Array(src[($0 * dim)..<(($0 + 1) * dim)])) }
+                        vDSP_mtrans(rows, 1, &commT, 1, vDSP_Length(dim), vDSP_Length(n))
+                    } else {
+                        vDSP_mtrans(base + start * dim, 1, &commT, 1, vDSP_Length(dim), vDSP_Length(n))
+                    }
                 }
                 // out (ref.count × n) = ref (ref.count × dim) · commT (dim × n)
                 var out = [Float](repeating: 0, count: ref.count * n)
@@ -386,7 +409,7 @@ final class ReferenceMatcher {
                     let refKey = ref.keys[r]
                     let rowBase = r * n
                     for c in 0..<n {
-                        let score = out[rowBase + c]
+                        let score = out[rowBase + c] * (scales?[r] ?? 1)
                         let idx = start + c
                         if refKey == comm.keys[idx] {
                             if score > sameBest[idx] { sameBest[idx] = score }
@@ -398,18 +421,9 @@ final class ReferenceMatcher {
                 start += n
             }
         }
-        var keys: [String] = []
-        var data: [Float] = []
-        keys.reserveCapacity(comm.count)
-        data.reserveCapacity(comm.data.count)
-        for i in 0..<comm.count {
-            if knownKeys.contains(comm.keys[i]) && otherBest[i] >= threshold && otherBest[i] - sameBest[i] >= margin {
-                continue
-            }
-            keys.append(comm.keys[i])
-            data.append(contentsOf: comm.data[(i * dim)..<((i + 1) * dim)])
-        }
-        return ReferenceMatrix(keys: keys, data: data, dim: dim)
+        return comm.rows((0..<comm.count).filter { i in
+            !(knownKeys.contains(comm.keys[i]) && otherBest[i] >= threshold && otherBest[i] - sameBest[i] >= margin)
+        })
     }
 
     private static func decodeBase64Matrix(_ entries: [SleRefEntry]) -> ReferenceMatrix {
@@ -508,9 +522,34 @@ final class ReferenceMatcher {
         matrix: ReferenceMatrix,
         excludedKeys: Set<String> = []
     ) -> (key: String, score: Float, secondScore: Float)? {
+        let bestByKey = bestPerKey(featureVectors: featureVectors, matrix: matrix, excludedKeys: excludedKeys)
+        var b1Key: String?
+        var b1Score: Float = -2
+        var b2Score: Float = -2
+        for (k, s) in bestByKey {
+            if s > b1Score {
+                b2Score = b1Score
+                b1Score = s
+                b1Key = k
+            } else if s > b2Score {
+                b2Score = s
+            }
+        }
+
+        guard let topKey = b1Key else { return nil }
+        return (topKey, b1Score, max(0, b2Score))
+    }
+
+    /// Best score of every brawler across all vectors
+    private static func bestPerKey(
+        featureVectors: [[Float]],
+        matrix: ReferenceMatrix,
+        excludedKeys: Set<String> = [],
+        rowScales: [Float]? = nil
+    ) -> [String: Float] {
         let rows = matrix.count
         let dim = matrix.dim
-        guard rows > 0, dim > 0, !featureVectors.isEmpty else { return nil }
+        guard rows > 0, dim > 0, !featureVectors.isEmpty else { return [:] }
 
         // Pack valid shifts column-major (`dim` rows × `shiftCount` cols, row-major in memory = `b[d * S + s]`)
         var validIndices: [Int] = []
@@ -519,7 +558,7 @@ final class ReferenceMatcher {
             validIndices.append(idx)
         }
         let shiftCount = validIndices.count
-        guard shiftCount > 0 else { return nil }
+        guard shiftCount > 0 else { return [:] }
 
         var packedShifts = [Float](repeating: 0, count: dim * shiftCount)
         packedShifts.withUnsafeMutableBufferPointer { dstBuf in
@@ -573,6 +612,7 @@ final class ReferenceMatcher {
                         if v > rowMax { rowMax = v }
                     }
                 }
+                if let rowScales { rowMax *= rowScales[i] }
                 if let prev = bestByKey[k] {
                     if rowMax > prev { bestByKey[k] = rowMax }
                 } else {
@@ -581,21 +621,7 @@ final class ReferenceMatcher {
             }
         }
 
-        var b1Key: String?
-        var b1Score: Float = -2
-        var b2Score: Float = -2
-        for (k, s) in bestByKey {
-            if s > b1Score {
-                b2Score = b1Score
-                b1Score = s
-                b1Key = k
-            } else if s > b2Score {
-                b2Score = s
-            }
-        }
-
-        guard let topKey = b1Key else { return nil }
-        return (topKey, b1Score, max(0, b2Score))
+        return bestByKey
     }
 
     /// Exact port of `lvFinden` + `lvRefFinden(f, blau)` from `live-ui.js` (including `p2` community picks).
@@ -702,79 +728,108 @@ final class ReferenceMatcher {
         return nil
     }
 
-    /// Matches a ban icon against:
-    /// 1) Curated standard ban vectors (`bs-live-muster?standard=1` -> `b`)
-    /// 2) Community-learned ban vectors (`bs-live-muster` -> `b2`, exact `LV_GEM.b` from live-ui.js!)
-    /// 3) Fallback against `sle-ref.json` (`p` + `pb`) + cross-source consensus!
-    func matchBan(
-        featureVectors: [[Float]],
-        fullCropVectors: [[Float]] = [],
-        isBlueSide: Bool = false,
-        excludedKeys: Set<String> = []
+    /// Zeroes the top 30 % (3 of 10 rows) of a 10 × 10 × 3 vector and normalizes the rest again.
+    ///
+    /// Compared with the complete reference rows this gives exactly the similarity of both lower parts once each row's
+    /// score is multiplied by its `lowerScales` factor – without a second copy of the tables (50 MB limit).
+    private static func lowerPart(_ v: [Float]) -> [Float] {
+        guard v.count == 300 else { return v }
+        var o = v
+        for i in 0..<90 { o[i] = 0 }
+        var mean: Float = 0
+        for i in 90..<300 { mean += o[i] }
+        mean /= 210
+        var sum: Float = 0
+        for i in 90..<300 {
+            o[i] -= mean
+            sum += o[i] * o[i]
+        }
+        let norm = sum.squareRoot()
+        if norm > 0 { for i in 90..<300 { o[i] /= norm } }
+        return o
+    }
+
+    /// 1 / length of every row's centered lower part
+    private static func lowerScales(_ m: ReferenceMatrix) -> [Float] {
+        guard m.dim == 300 else { return [Float](repeating: 1, count: m.count) }
+        return m.data.withUnsafeBufferPointer { data in
+            (0..<m.count).map { row in
+                var sum: Float = 0, squares: Float = 0
+                for i in (row * 300 + 90)..<((row + 1) * 300) {
+                    sum += data[i]
+                    squares += data[i] * data[i]
+                }
+                let length = max(0, squares - sum * sum / 210).squareRoot()
+                return length > 1e-4 ? 1 / length : 0
+            }
+        }
+    }
+
+    /// Ban icon against all patterns: coarse (9 positions) for the 14 most similar brawlers, then fine (147 positions).
+    /// Port of `banFinden` + `lvBanFinden` (website Build 867). Returns nil unless clearly ahead of the second.
+    func matchBanAligned(
+        lowerPartOnly: Bool,
+        excludedKeys: Set<String> = [],
+        vectorAt: (_ dx: Double, _ dy: Double, _ scale: Double) -> [Float]
     ) -> ReferenceMatch? {
-        if let first = featureVectors.first, !Self.hasRealPortraitChannels(first, isBlue: isBlueSide) {
-            return nil
-        }
         lock.lock()
-        let stdBans = standardBanMatrix
-        let commBans = communityBanMatrix
-        let primaryRefs = isBlueSide ? blueMatrix : redMatrix
-        let secondaryRefs = isBlueSide ? redMatrix : blueMatrix
+        if lowerPartOnly && lowerBanScalesVersion != _catalogVersion {
+            lowerBanScales = (Self.lowerScales(standardBanMatrix), Self.lowerScales(communityBanMatrix))
+            lowerBanScalesVersion = _catalogVersion
+        }
+        let tables: [(matrix: ReferenceMatrix, scales: [Float]?)] = [
+            (standardBanMatrix, lowerPartOnly ? lowerBanScales.standard : nil),
+            (communityBanMatrix, lowerPartOnly ? lowerBanScales.community : nil)
+        ]
         lock.unlock()
-
-        // 1) Curated standard bans (`live-standard.json`, exact `live-ui.js:2347` precision + ambiguity gap guard!)
-        let stdHit = Self.bestAcrossShifts(featureVectors: featureVectors, matrix: stdBans, excludedKeys: excludedKeys)
-        if let std = stdHit {
-            let stdGap = std.score - std.secondScore
-            if (std.score > 0.86 && stdGap > 0.035) || (std.score > 0.78 && stdGap > 0.14) {
-                return ReferenceMatch(key: std.key, score: std.score, secondScore: std.secondScore)
-            }
+        func vector(_ dx: Double, _ dy: Double, _ scale: Double) -> [Float] {
+            let v = vectorAt(dx, dy, scale)
+            return lowerPartOnly ? Self.lowerPart(v) : v
         }
 
-        // 2) Community-learned `b2` ban vectors (strict `live-ui.js:2347` thresholds + ambiguity gap guard!)
-        //    Several `b2` entries are mislabeled (Amber's ban icon → BROCK 0.96 on 17.12.2026 while the standard
-        //    vectors said AMBER 0.89): never take a `b2` hit that contradicts a clear standard candidate.
-        let commHit = Self.bestAcrossShifts(featureVectors: featureVectors, matrix: commBans, excludedKeys: excludedKeys)
-        if let comm = commHit {
-            let commGap = comm.score - comm.secondScore
-            let contradictsStd = stdHit.map { $0.key != comm.key && $0.score >= 0.84 } ?? false
-            if !contradictsStd && ((comm.score > 0.88 && commGap > 0.035) || (comm.score > 0.82 && commGap > 0.16)) {
-                return ReferenceMatch(key: comm.key, score: comm.score, secondScore: comm.secondScore)
-            }
+        var coarse: [[Float]] = []
+        for dx in [-8.0, 0, 8] {
+            for dy in [-8.0, 0, 8] { coarse.append(vector(dx, dy, 1)) }
         }
+        var coarseBest: [String: Float] = [:]
+        for table in tables {
+            coarseBest.merge(
+                Self.bestPerKey(
+                    featureVectors: coarse, matrix: table.matrix, excludedKeys: excludedKeys, rowScales: table.scales
+                ),
+                uniquingKeysWith: max
+            )
+        }
+        let ranked = coarseBest.sorted { $0.value > $1.value }
+        let finalists = Set(ranked.prefix(14).map(\.key))
+        guard !finalists.isEmpty else { return nil }
 
-        // 3) Strict sle-ref.json ban fallback (ONLY unmistakable high-confidence hits or cross-source agreement —
-        //    never accept weak 0.54 pick-portrait guesses that produce fake random bans!)
-        let refVectors = fullCropVectors.isEmpty ? featureVectors : (fullCropVectors + featureVectors)
-        let refA = Self.bestAcrossShifts(featureVectors: refVectors, matrix: primaryRefs, excludedKeys: excludedKeys)
-        let refB = Self.bestAcrossShifts(featureVectors: refVectors, matrix: secondaryRefs, excludedKeys: excludedKeys)
-        let bestRef: (key: String, score: Float, secondScore: Float)?
-        switch (refA, refB) {
-        case let (a?, b?):
-            bestRef = (a.score >= b.score) ? a : b
-        case let (a?, nil):
-            bestRef = a
-        case let (nil, b?):
-            bestRef = b
-        case (nil, nil):
-            bestRef = nil
+        var fine: [[Float]] = []
+        fine.reserveCapacity(147)
+        for scale in [0.94, 1, 1.06] {
+            for dx in stride(from: -12.0, through: 12, by: 4) {
+                for dy in stride(from: -12.0, through: 12, by: 4) { fine.append(vector(dx, dy, scale)) }
+            }
         }
+        var best: [String: Float] = [:]
+        for table in tables {
+            let rows = (0..<table.matrix.count).filter { finalists.contains(table.matrix.keys[$0]) }
+            best.merge(
+                Self.bestPerKey(
+                    featureVectors: fine,
+                    matrix: table.matrix.rows(rows),
+                    rowScales: table.scales.map { scales in rows.map { scales[$0] } }
+                ),
+                uniquingKeysWith: max
+            )
+        }
+        for (key, score) in ranked.prefix(14) where score > (best[key] ?? -2) { best[key] = score }
 
-        if let top = bestRef {
-            let gap = top.score - top.secondScore
-            if top.score >= 0.72 && gap >= 0.14 {
-                return ReferenceMatch(key: top.key, score: top.score, secondScore: top.secondScore)
-            }
-            // Cross-source consensus between curated/community ban vectors and sle-ref.json!
-            if top.score >= 0.56 && gap >= 0.06 {
-                if let std = stdHit, std.key == top.key, std.score >= 0.72 {
-                    return ReferenceMatch(key: top.key, score: max(std.score, top.score), secondScore: top.secondScore)
-                }
-                if let comm = commHit, comm.key == top.key, comm.score >= 0.74 {
-                    return ReferenceMatch(key: top.key, score: max(comm.score, top.score), secondScore: top.secondScore)
-                }
-            }
-        }
-        return nil
+        let order = best.sorted { $0.value > $1.value }
+        guard let top = order.first else { return nil }
+        let second = order.count > 1 ? order[1].value : 0
+        let gap = top.value - second
+        guard (top.value > 0.9 && gap > 0.03) || (top.value > 0.84 && gap > 0.1) else { return nil }
+        return ReferenceMatch(key: top.key, score: top.value, secondScore: second)
     }
 }

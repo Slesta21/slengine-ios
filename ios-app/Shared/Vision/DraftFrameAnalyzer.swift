@@ -57,6 +57,7 @@ struct FrameAnalysisResult {
     let mapHeaderNormalizedRect: CGRect?   // Top-left 0...1 rect in the full frame for Vision OCR
     var blueNameNormalizedRects: [CGRect] = [] // 3 Blue-row player-name strips for automatic own-slot OCR!
     var mapTextVectors: [[Float]] = []     // 480-dim `schrift()` map-title vectors for instant `bs-live-muster` m/m2 match
+    var mapNameMatch: ReferenceMatch?      // Map name read letter by letter (`MapNameMatcher`), nil = uncertain
     var diagnosticSummary: String = ""
     var isTransientFlash: Bool = false   // True during ~1s bright whiteout/transition flashes -> freeze state cleanly!
 }
@@ -91,6 +92,12 @@ final class DraftFrameAnalyzer {
     /// PiP-proof mode color probe points positioned strictly LEFT of any top-right floating PiP window (`x <= 1235`).
     private static let mapColorPoints: [(Double, Double)] = [
         (820, 40), (885, 108), (925, 30), (1180, 118), (1190, 42), (1235, 65)
+    ]
+
+    /// Mode color points around the map name (website Build 867), also left of it in case an overlay covers the right.
+    private static let mapNameColorPoints: [(Double, Double)] = [
+        (1310, 90), (1250, 120), (1180, 118), (1300, 110), (1290, 70), (1220, 122), (918, 66),
+        (1000, 67), (1090, 67), (1165, 66), (915, 116), (1000, 118), (1090, 118)
     ]
 
     /// Exact empty `?` placeholder vector (`PLATZ` from `live-kern.js` line 11) so blue brawlers
@@ -128,6 +135,9 @@ final class DraftFrameAnalyzer {
     // and ONLY storing confirmed non-nil hits so newly downloaded vectors / sharper frames immediately re-match!
     private var slotMatchCache: [String: (version: Int, vector: [Float], key: String, score: Float)] = [:]
 
+    private var banMissCache: [Int: (version: Int, excluded: Set<String>, vector: [Float])] = [:]
+    private var lastMapName: (mask: MapNameMatcher.Mask, mode: String?, match: ReferenceMatch?)?
+
     init(matcher: ReferenceMatcher = .shared) {
         self.matcher = matcher
     }
@@ -142,6 +152,8 @@ final class DraftFrameAnalyzer {
         flashCooldownFrames = 0
         consecutiveFlashFrames = 0
         slotMatchCache.removeAll()
+        banMissCache.removeAll()
+        lastMapName = nil
     }
 
     /// Runs the full `suchRect` + `lesen` + `lvRefFinden` + `lvModusFarbe` pipeline on an RGBA8 frame.
@@ -226,7 +238,20 @@ final class DraftFrameAnalyzer {
         // Reuse cached game rect ONLY if it still passes strong probe matching AND isn't a stale sub-rect
         // when a full-screen iPad draft (`vollTab`) is directly visible!
         var gameRect: GameRect?
+        var isColorCorrected = false
         if !forceRescanRect && sameResolution, let norm = cachedNormalizedRect {
+            // Night Shift / dim / pale screens: restore the game's real colors first, all thresholds rely on them
+            isColorCorrected = correctColors(
+                frame: frame,
+                rect: GameRect(
+                    x: Double(norm.origin.x) * Double(w),
+                    y: Double(norm.origin.y) * Double(h),
+                    w: Double(norm.size.width) * Double(w),
+                    h: Double(norm.size.height) * Double(h),
+                    isWidePhone: cachedIsWidePhone,
+                    isExactRedBlock: false
+                )
+            )
             // If cached rect is a sub-rect (e.g. from transition/Discord), always test ultra-fast (< 0.01 ms) full-screen `vollTab` first!
             if norm.size.width < 0.96, let fullTab = vollTab(frame: frame) {
                 gameRect = fullTab
@@ -261,6 +286,7 @@ final class DraftFrameAnalyzer {
         if gameRect == nil {
             gameRect = findGameRect(frame: frame)
             if let found = gameRect {
+                if !isColorCorrected { isColorCorrected = correctColors(frame: frame, rect: found) }
                 cachedNormalizedRect = found.normalized(frameWidth: w, frameHeight: h)
                 cachedFrameWidth = w
                 cachedFrameHeight = h
@@ -300,6 +326,56 @@ final class DraftFrameAnalyzer {
             }
         }
         return result
+    }
+
+    /// Share of pixels in the ban field that are not plain team color (`f.icon` in live-kern.js)
+    private func banIconRatio(
+        frame: RGBAFrameBuffer, slot: Int, box: (Double, Double, Double, Double),
+        X: (Double) -> Double, Y: (Double) -> Double
+    ) -> Double {
+        let w = frame.width, h = frame.height
+        let top = slot < 3 ? box.1 + 6 : 1028
+        let y0 = max(0, Int(Y(top).rounded())), y1 = min(h, Int(Y(box.3 - 6).rounded()))
+        let x0 = max(0, Int(X(box.0 + 6).rounded())), x1 = min(w, Int(X(box.2 - 6).rounded()))
+        var total = 0, other = 0
+        for y in stride(from: y0, to: y1, by: 2) {
+            for x in stride(from: x0, to: x1, by: 2) {
+                let j = (y * w + x) * 4
+                let r = Int(frame.pixels[j]), g = Int(frame.pixels[j + 1]), b = Int(frame.pixels[j + 2])
+                total += 1
+                let isTeam = slot < 3
+                    ? DraftFrameLocator.isBlueRatio(r, g, b) && b > 150
+                    : DraftFrameLocator.isRedRatio(r, g, b) && r > 120 && r < 190
+                if !isTeam { other += 1 }
+            }
+        }
+        return total > 0 ? Double(other) / Double(total) : 0
+    }
+
+    /// The header rarely changes: an unchanged text mask reuses the previous answer (no comparison needed).
+    private func readMapName(
+        frame: RGBAFrameBuffer, X: (Double) -> Double, Y: (Double) -> Double, modeHint: String?
+    ) -> ReferenceMatch? {
+        guard let mask = MapNameMatcher.mask(frame: frame, x0: X(908), x1: X(1330), y0: Y(66), y1: Y(114)) else {
+            return nil
+        }
+        if let last = lastMapName, last.mode == modeHint, last.mask.width == mask.width {
+            var difference: Float = 0
+            for i in 0..<mask.data.count { difference += abs(mask.data[i] - last.mask.data[i]) }
+            if difference < Float(mask.data.count) * 0.02 { return last.match }
+        }
+        let match = MapNameMatcher.shared.match(mask: mask, modeHint: modeHint).map {
+            // 0.6 = `DraftStateTracker` wants a second identical read and never switches a running draft
+            ReferenceMatch(key: $0.key, score: $0.isClear ? $0.score : 0.6, secondScore: $0.secondScore)
+        }
+        lastMapName = (mask, modeHint, match)
+        return match
+    }
+
+    private func correctColors(frame: RGBAFrameBuffer, rect: GameRect) -> Bool {
+        guard let transform = DraftFrameLocator.colorTransform(frame: frame, rect: rect) else { return false }
+        DraftFrameLocator.apply(transform, to: frame)
+        return true
     }
 
     /// Ultra-fast (< 0.04 ms) 12×8 grid brightness & white-glare meter (scoped to `normalizedRect` when locked).
@@ -449,6 +525,10 @@ final class DraftFrameAnalyzer {
     // MARK: - Auto Game Rect Search (`suchRect` in live-kern.js)
 
     private func findGameRect(frame: RGBAFrameBuffer) -> GameRect? {
+        // 0) Device-independent search (any screen shape, any colors) – website Build 867
+        if let free = DraftFrameLocator.findGameRect(frame: frame) {
+            return free
+        }
         // 1) Fast full-frame iPad check (4:3 / 1397:2000)
         if let rv = vollTab(frame: frame) {
             return rv
@@ -989,7 +1069,8 @@ final class DraftFrameAnalyzer {
         }.count
 
         let mapColors = Self.mapColorPoints.map { mittel($0.0, $0.1) }
-        let modeHint = Self.detectModeFromColors(mapColors)
+        let modeHint = Self.detectModeFromColors(Self.mapNameColorPoints.map { mittel($0.0, $0.1) }, minVotes: 5)
+            ?? Self.detectModeFromColors(mapColors)
 
         guard rotN >= 2 && blauN >= 2 else {
             return FrameAnalysisResult(
@@ -1060,6 +1141,8 @@ final class DraftFrameAnalyzer {
             )
         }
 
+        let mapNameMatch = readMapName(frame: frame, X: X, Y: Y, modeHint: modeHint)
+
         let curCatalogVer = matcher.catalogVersion
 
         // Read all 6 pick slots
@@ -1088,7 +1171,8 @@ final class DraftFrameAnalyzer {
                         if b > r + 58 && b > g + 24 && r < 135 { tf += 1 }
                     } else {
                         // Also captures slightly glowing / bright empty red slots so they never leak into Nita ghost matches!
-                        if r > g + 42 && r > b + 42 && g < 85 { tf += 1 }
+                        if (r > g + 42 && r > b + 42 && g < 85)
+                            || (r < 78 && DraftFrameLocator.isRedRatio(r, g, b)) { tf += 1 }
                     }
                     xx += 4
                 }
@@ -1248,7 +1332,11 @@ final class DraftFrameAnalyzer {
                 y1: Y(r0.3 + 12)
             )
             // Pixel-exact red 🚫 badge ratio (official live-kern.js uses 0.15; real iPad bans measure 0.26–0.39, empty = 0.00).
-            let hasSym = syRatio > 0.105
+            var hasSym = syRatio > 0.105
+            // Bans are final in the pick phase: the icon itself is enough when the small badge is washed out (streams)
+            if !hasSym && !isBanPhase && banIconRatio(frame: frame, slot: i, box: r0, X: X, Y: Y) > 0.34 {
+                hasSym = true
+            }
 
             let banDetail = slotColorStdDev(frame: frame, x0: X(r0.0 + 6), y0: Y(r0.1 + 6), x1: X(r0.2 - 6), y1: Y(r0.3 - 6))
             var isEmpty = !hasSym
@@ -1296,71 +1384,31 @@ final class DraftFrameAnalyzer {
                    ReferenceMatcher.dotProduct(cached.vector, centerVec) > 0.985 {
                     matchedKey = cached.key
                     matchScore = cached.score
+                } else if let miss = banMissCache[i],
+                          miss.version == curCatalogVer,
+                          miss.excluded == excludedPicks,
+                          ReferenceMatcher.dotProduct(miss.vector, centerVec) > 0.985 {
+                    // Same icon as before and still undecided: no need to compare 156 positions again in every frame
                 } else {
-                    // Fast center-first check; if not already ultra-confident, run slant-aware 20-shift grid (`X ±12`, `Y -8..+10`)
-                    // covering diagonal Blue-panel shifts (jumps Pam/Janet/Surge to 0.96–0.99 cosine while 20% faster than 25 shifts!)
-                    if let quick = matcher.matchBan(featureVectors: [centerVec], isBlueSide: i < 3, excludedKeys: excludedPicks), quick.score >= 0.90 {
-                        matchedKey = quick.key
-                        matchScore = quick.score
-                    } else {
-                        var shifts: [[Float]] = [centerVec]
-                        shifts.reserveCapacity(21)
-                        for a in [-12.0, -6.0, 0.0, 6.0, 12.0] {
-                            for b in [-8.0, -2.0, 4.0, 10.0] where (a != 0 || b != 0) {
-                                shifts.append(
-                                    extractFeatureVector(
-                                        frame: frame,
-                                        x0: X(ix.0 + a),
-                                        y0: Y(ix.1 + b),
-                                        x1: X(ix.2 + a),
-                                        y1: Y(ix.3 + b)
-                                    )
-                                )
-                            }
-                        }
-                        var fullShifts: [[Float]] = []
-                        fullShifts.reserveCapacity(12)
-                        let fx0 = r0.0 + 4.0
-                        let fy0 = r0.1 + 4.0
-                        let fx1 = r0.2 - 4.0
-                        let fy1 = r0.3 - 4.0
-                        // 9-shift full-box grid (`±6` ref units) + upper-left face crop dodging the red 🚫 circle
-                        for da in [-6.0, 0.0, 6.0] {
-                            for db in [-6.0, 0.0, 6.0] {
-                                fullShifts.append(
-                                    extractFeatureVector(
-                                        frame: frame,
-                                        x0: X(fx0 + da),
-                                        y0: Y(fy0 + db),
-                                        x1: X(fx1 + da),
-                                        y1: Y(fy1 + db)
-                                    )
-                                )
-                            }
-                        }
-                        fullShifts.append(
-                            extractFeatureVector(
-                                frame: frame,
-                                x0: X(r0.0 + 2.0),
-                                y0: Y(r0.1 + 2.0),
-                                x1: X(r0.0 + bw * 0.80),
-                                y1: Y(r0.1 + bh * 0.80)
-                            )
+                    // Fine alignment (shift ±12, size ±6 %) against all ban patterns – website Build 867 `banFinden`.
+                    // Red side: the pick portrait covers the top of the icon, so only the free lower part counts.
+                    let hit = matcher.matchBanAligned(lowerPartOnly: i >= 3, excludedKeys: excludedPicks) { dx, dy, scale in
+                        self.extractFeatureVector(
+                            frame: frame,
+                            x0: X(ix.0 + dx),
+                            y0: Y(ix.1 + dy),
+                            x1: X(ix.0 + dx + (ix.2 - ix.0) * scale),
+                            y1: Y(ix.1 + dy + (ix.3 - ix.1) * scale)
                         )
-                        if let m = matcher.matchBan(
-                            featureVectors: shifts,
-                            fullCropVectors: fullShifts,
-                            isBlueSide: i < 3,
-                            excludedKeys: excludedPicks
-                        ) {
-                            matchedKey = m.key
-                            matchScore = m.score
-                        }
                     }
-                    if let mk = matchedKey {
-                        slotMatchCache[cacheKey] = (curCatalogVer, centerVec, mk, matchScore)
+                    if let hit {
+                        matchedKey = hit.key
+                        matchScore = hit.score
+                        slotMatchCache[cacheKey] = (curCatalogVer, centerVec, hit.key, hit.score)
+                        banMissCache.removeValue(forKey: i)
                     } else {
                         slotMatchCache.removeValue(forKey: cacheKey)
+                        banMissCache[i] = (curCatalogVer, excludedPicks, centerVec)
                     }
                 }
             }
@@ -1411,6 +1459,7 @@ final class DraftFrameAnalyzer {
                 mapHeaderNormalizedRect: mapCrop,
                 blueNameNormalizedRects: blueNameRects,
                 mapTextVectors: mapTextVectors,
+                mapNameMatch: mapNameMatch,
                 diagnosticSummary: "\(layoutTag) \(w)×\(h) · Ban-Phase · Bans:\(banMatchedCount)/6 · R:\(rotN) B:\(blauN)"
             )
         }
@@ -1418,7 +1467,12 @@ final class DraftFrameAnalyzer {
         // Pick phase: detect First Pick via digit 5 vs 6 in 3rd blue row (`ziffer` in live-kern.js)
         // Only read digit when Blue Row 3 is NOT locked (otherwise the green checkmark covers the digit box!)
         let blueRow3Locked = pickReadings.count >= 3 && pickReadings[2].isLocked
-        let digit = blueRow3Locked ? nil : readPickDigit5Or6(frame: frame, X: X, Y: Y)
+        var digit = blueRow3Locked ? nil : readPickDigit5Or6(frame: frame, X: X, Y: Y)
+        // Row 3 may be empty (solo queue shows only the own row): the active first row shows a dark 1 or 2 on white
+        if digit == nil, !(pickReadings.first?.isLocked ?? false),
+           let row1 = readBanZiffer(frame: frame, X: X, Y: Y, y0: Self.zeile[0]) {
+            if row1 <= 0.2 { digit = 5 } else if row1 >= 0.35 && row1 <= 0.7 { digit = 6 }
+        }
         let festA = pickReadings.prefix(3).filter { $0.isLocked }.count
         let festB = pickReadings.suffix(3).filter { $0.isLocked }.count
         let nF = festA + festB
@@ -1464,6 +1518,7 @@ final class DraftFrameAnalyzer {
             mapHeaderNormalizedRect: mapCrop,
             blueNameNormalizedRects: blueNameRects,
             mapTextVectors: mapTextVectors,
+            mapNameMatch: mapNameMatch,
             diagnosticSummary: "\(layoutTag) \(w)×\(h) · Pick-Phase · P:\(matchedPicks)/6 B:\(matchedBans)/6 · Ank:\(ank != nil ? "OK" : "–")"
         )
     }
@@ -1886,9 +1941,13 @@ final class DraftFrameAnalyzer {
         let ya = Int(y0 + 135), yb = Int(y0 + 210)
         var cols: [Int] = []
         for gx in 600..<770 {
-            var n = 0
-            for gy in ya..<yb where isWhite(gx, gy) { n += 1 }
-            if Double(n) / Double(yb - ya) > 0.35 { cols.append(gx) }
+            var white = 0, dark = 0
+            for gy in ya..<yb {
+                if isWhite(gx, gy) { white += 1 } else if isDark(gx, gy) { dark += 1 }
+            }
+            // Columns through the digit itself count too, otherwise the box splits into two narrow halves (Build 868)
+            let n = Double(white) / Double(yb - ya), d = Double(dark) / Double(yb - ya)
+            if n > 0.35 || (n > 0.14 && n + d > 0.65) { cols.append(gx) }
         }
         guard !cols.isEmpty else { return nil }
 
@@ -2037,7 +2096,7 @@ final class DraftFrameAnalyzer {
 
     /// Exact port of `lvModusFarbe` (Build 651) from `live-ui.js`:
     /// Majority vote (>= 2 probe points) over HSL hue of the map header box.
-    static func detectModeFromColors(_ colors: [(Double, Double, Double)]) -> String? {
+    static func detectModeFromColors(_ colors: [(Double, Double, Double)], minVotes: Int = 2) -> String? {
         var counts: [String: Int] = [:]
         var bestMode: String?
         for c in colors {
@@ -2049,7 +2108,7 @@ final class DraftFrameAnalyzer {
                 }
             }
         }
-        if let best = bestMode, (counts[best] ?? 0) >= 2 {
+        if let best = bestMode, (counts[best] ?? 0) >= minVotes {
             return best
         }
         return nil
@@ -2074,7 +2133,8 @@ final class DraftFrameAnalyzer {
         }
         h *= 60.0
 
-        if h >= 335 || h < 10 { return "HOTZONE" }
+        // Darker pure red is the enemy panel (158, 12, 0), not the Hot Zone header
+        if h >= 335 || h < 10 { return r0 < 190 && b0 < 40 ? nil : "HOTZONE" }
         if h >= 15 && h < 45 { return "KNOCKOUT" }
         if h >= 255 && h < 287 { return "GEMGRAB" }
         if h >= 288 && h < 330 { return "HEIST" }

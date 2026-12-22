@@ -37,6 +37,8 @@ targets:
         buildPhase: resources
       - path: Resources/live-standard.json
         buildPhase: resources
+      - path: Resources/map-names.json
+        buildPhase: resources
       - path: Resources/OfficialAssets
         type: group
         buildPhase: resources
@@ -80,6 +82,8 @@ targets:
       - path: Resources/sle-ref.json
         buildPhase: resources
       - path: Resources/live-standard.json
+        buildPhase: resources
+      - path: Resources/map-names.json
         buildPhase: resources
       - path: Resources/OfficialAssets
         type: group
