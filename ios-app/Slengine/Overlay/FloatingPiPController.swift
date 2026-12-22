@@ -100,6 +100,8 @@ final class FloatingPiPController: NSObject, ObservableObject {
 
     /// Set by a manual reset so the very next payload always replaces the held draft.
     private var holdReleased = false
+    /// The broadcast has ended, the finished draft is still shown (status "BEREIT" instead of "LIVE").
+    private var isHeldAfterBroadcast = false
     /// First / latest time a payload would have replaced a complete held draft (debounce, see `update`).
     private var newDraftSeenSince: CFTimeInterval?
     private var lastNewDraftSeenAt: CFTimeInterval = 0
@@ -113,6 +115,13 @@ final class FloatingPiPController: NSObject, ObservableObject {
     func update(payload: LiveBridgePayload) -> Bool {
         // KEEP THE LAST REAL DRAFT VISIBLE UNTIL A GENUINELY NEW DRAFT IS RECOGNISED
         // (lobby, match, result screens, empty or partially read boards never wipe it).
+        // Broadcast stopped or paused: the finished draft with its Elo prediction stays as well.
+        if !holdReleased && !payload.isBroadcastActive && !payload.isDraftScreen && LiveDraftHold.isComplete(currentPayload) {
+            isHeldAfterBroadcast = true
+            renderAndEnqueueFrame()
+            return false
+        }
+        isHeldAfterBroadcast = false
         if !holdReleased && payload.isBroadcastActive {
             if LiveDraftHold.shouldKeepHeld(currentPayload, over: payload) {
                 newDraftSeenSince = nil
@@ -486,10 +495,10 @@ final class FloatingPiPController: NSObject, ObservableObject {
         } else if payload.isEvaluating {
             statusColor = cYellow
             statusLabel = eng ? "CALC…" : "RECHNET"
-        } else if payload.isDraftScreen {
+        } else if payload.isDraftScreen && !isHeldAfterBroadcast {
             statusColor = cGreen
             statusLabel = "LIVE"
-        } else if payload.isBroadcastActive {
+        } else if payload.isBroadcastActive && !isHeldAfterBroadcast {
             statusColor = cYellow
             statusLabel = eng ? "WAITING" : "WARTET"
         } else {

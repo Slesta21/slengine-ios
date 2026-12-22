@@ -327,6 +327,50 @@ enum DraftFrameLocator {
         )
     }
 
+    /// How much of the enemy panel is one even team red, and how much of the ally rows is team blue (0…1 each).
+    /// Skins, result screens and match scenes can hit single probe points, but never fill these areas.
+    static func panelCoverage(frame: RGBAFrameBuffer, x X: (Double) -> Double, y Y: (Double) -> Double) -> (red: Double, blue: Double) {
+        let w = frame.width, h = frame.height
+        guard frame.pixels.count >= w * h * 4 else { return (0, 0) }
+        return frame.pixels.withUnsafeBufferPointer { px in
+            func at(_ gx: Double, _ gy: Double) -> (Int, Int, Int)? {
+                let x = Int(X(gx).rounded()), y = Int(Y(gy).rounded())
+                guard x >= 0, y >= 0, x < w, y < h else { return nil }
+                let i = (y * w + x) * 4
+                return (Int(px[i]), Int(px[i + 1]), Int(px[i + 2]))
+            }
+            // Enemy panel without boxes, ban icons and "VS"
+            var reds: [(Int, Int, Int)] = []
+            for gy in stride(from: 800.0, through: 1130, by: 11) {
+                for gx in [20.0, 34, 48, 254, 261, 268, 472, 478, 484] { if let c = at(gx, gy) { reds.append(c) } }
+            }
+            let upperCount = reds.count
+            for gy in stride(from: 1110.0, through: 1380, by: 15) {
+                for gx in stride(from: 40.0, through: 640, by: 40) { if let c = at(gx, gy) { reds.append(c) } }
+            }
+            func evenRed(_ points: ArraySlice<(Int, Int, Int)>) -> Double {
+                let team = points.filter { isRedRatio($0.0, $0.1, $0.2) }
+                guard points.count >= 60, team.count * 2 >= points.count else { return 0 }
+                let mid = team.map { $0.0 }.sorted()[team.count / 2]
+                let tolerance = max(10, mid / 6)
+                return Double(team.filter { abs($0.0 - mid) <= tolerance }.count) / Double(points.count)
+            }
+            // A phone picture ends right below the boxes: inside a window its lower part is missing
+            let red = max(evenRed(reds[...]), evenRed(reds[..<upperCount]))
+            var blue = 0, total = 0
+            for row in [130.0, 344, 557] {
+                for gy in stride(from: row + 16, through: row + 190, by: 14) {
+                    for gx in stride(from: 260.0, through: 620, by: 20) {
+                        guard let c = at(gx, gy) else { continue }
+                        total += 1
+                        if isBlueRatio(c.0, c.1, c.2) { blue += 1 }
+                    }
+                }
+            }
+            return (red, total > 0 ? Double(blue) / Double(total) : 0)
+        }
+    }
+
     // MARK: - Color correction
 
     /// `output = m · (color − black)`

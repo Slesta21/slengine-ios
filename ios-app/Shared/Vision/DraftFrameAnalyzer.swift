@@ -94,6 +94,9 @@ final class DraftFrameAnalyzer {
         (820, 40), (885, 108), (925, 30), (1180, 118), (1190, 42), (1235, 65)
     ]
 
+    private static let minRedPanel = 0.45
+    private static let minBluePanel = 0.12
+
     /// Mode color points around the map name (website Build 867), also left of it in case an overlay covers the right.
     private static let mapNameColorPoints: [(Double, Double)] = [
         (1310, 90), (1250, 120), (1180, 118), (1300, 110), (1290, 70), (1220, 122), (918, 66),
@@ -1072,7 +1075,8 @@ final class DraftFrameAnalyzer {
         let modeHint = Self.detectModeFromColors(Self.mapNameColorPoints.map { mittel($0.0, $0.1) }, minVotes: 5)
             ?? Self.detectModeFromColors(mapColors)
 
-        guard rotN >= 2 && blauN >= 2 else {
+        let coverage = DraftFrameLocator.panelCoverage(frame: frame, x: X0, y: Y0)
+        guard rotN >= 2 && blauN >= 2 && coverage.red >= Self.minRedPanel && coverage.blue >= Self.minBluePanel else {
             return FrameAnalysisResult(
                 gameRect: R,
                 isDraftScreen: false,

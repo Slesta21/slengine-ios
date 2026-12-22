@@ -287,8 +287,17 @@ final class AccountEloService: ObservableObject {
 
     func markDraftStarted() {
         draftStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
-        // Keep active Bo3 set lobby if valid (< 45 min & unfinished)
+        // New draft = new lobby: players and Elo of the previous set must not show up here
+        clearLobby()
         recomputeEstimateFromStoredOrAccount()
+    }
+
+    private func clearLobby() {
+        lobbyPlayers = []
+        eloEstimate = nil
+        lastFinishedStand = nil
+        lastFinishedEloDelta = nil
+        UserDefaults.standard.removeObject(forKey: Self.setLobbyKey)
     }
 
     func connect(rawTag: String) async {
@@ -384,6 +393,7 @@ final class AccountEloService: ObservableObject {
                 updatedAt: Date().timeIntervalSince1970
             )
 
+            if let previous = activeAccount, previous.tag != account.tag { clearLobby() }
             activeAccount = account
             if sessionStartElo == nil, let elo = account.rankedElo {
                 sessionStartElo = elo
@@ -430,11 +440,14 @@ final class AccountEloService: ObservableObject {
         // Clamp lookback window (12 min before draft start, never older than 20 min) so stale earlier sets never hijack current ELO!
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         let lookbackMs = max(0, max(draftStartedAtMs - 12 * 60 * 1000, nowMs - 20 * 60 * 1000))
-        let delaysSeconds: [UInt64] = [10, 15, 20, 20, 25, 25, 30, 30, 35, 35, 35, 35, 35, 35]
+        let delaysSeconds: [UInt64] = [10, 15, 20, 20, 25, 25, 30, 30, 35, 35, 35, 35, 35, 35, 45, 45, 60, 60, 60, 60, 60, 60]
         pollTask = Task { [weak self] in
             defer {
-                Task { @MainActor in
-                    self?.isPollingMatch = false
+                // A cancelled search must not mark its successor as stopped
+                if !Task.isCancelled {
+                    Task { @MainActor in
+                        self?.isPollingMatch = false
+                    }
                 }
             }
             for delay in delaysSeconds {
@@ -606,7 +619,7 @@ final class AccountEloService: ObservableObject {
                     setScore: stand,
                     actualDelta: actualDelta
                 )
-                eloEstimate = est
+                if est != nil { eloEstimate = est }
                 saveSetLobby(
                     StoredSetLobby(
                         savedAt: Date().timeIntervalSince1970,
@@ -638,6 +651,10 @@ final class AccountEloService: ObservableObject {
     }
 
     private func recomputeEstimateFromStoredOrAccount() {
+        // Known lobby Elo stays until the next draft. Falling back to the own-Elo guess here (set finished, account
+        // refreshed, rank setting changed) made the prediction disappear from the overlay.
+        if lobbyEloEstimate != nil { return }
+
         // 1) Active Bo3 set lobby (< 45 min & unfinished)
         if let data = UserDefaults.standard.data(forKey: Self.setLobbyKey),
            let stored = try? JSONDecoder().decode(StoredSetLobby.self, from: data),

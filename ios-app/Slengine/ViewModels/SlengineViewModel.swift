@@ -81,6 +81,7 @@ final class SlengineViewModel: ObservableObject {
 
     private var lastLiveMapKey: String?
     private var lastLivePickCount: Int = 0
+    private var polledPickCount = 0   // picks known when the lobby search started
     private var lastLiveSyncedEvalSignature: String = ""
     private var manualBlueOverrides: [String?] = [nil, nil, nil]
     private var manualRedOverrides: [String?] = [nil, nil, nil]
@@ -360,6 +361,7 @@ final class SlengineViewModel: ObservableObject {
                 pickHistory = []
                 lastLiveSyncedEvalSignature = ""
                 accountService.stopPolling()
+                polledPickCount = 0
                 accountService.markDraftStarted()
                 syncConfigToBroadcast()
                 triggerNewDraftAnimation(mapName: map.name)
@@ -507,7 +509,12 @@ final class SlengineViewModel: ObservableObject {
         // Auto-start post-game ELO polling as soon as >= 4 picks are locked (or draft finished) with a connected account
         // so Battlelog lobby ELO is caught immediately after Game 1 even if 1 late pick was missed!
         let liveTotalPicks = payload.bluePicks.count + payload.redPicks.count
+        // The search started with 4 picks looks for 4 brawlers only: start again once the draft is complete.
+        if payload.phase == "finished" && liveTotalPicks == 6 && polledPickCount < 6 && accountService.isPollingMatch {
+            accountService.stopPolling()
+        }
         if (payload.phase == "finished" || liveTotalPicks >= 4) && accountService.activeAccount != nil && !accountService.isPollingMatch {
+            polledPickCount = liveTotalPicks
             let finishedMapKey = currentSnapshot.mapKey
             accountService.startPostMatchPolling(draft: currentSnapshot) { [weak self] in
                 guard let self else { return }
