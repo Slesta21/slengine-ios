@@ -361,7 +361,9 @@ final class SlengineAPIClient {
                 }
             }
 
-            let loss = max(0.0, bestWert - (pickedWert ?? bestWert))
+            // Not among the suggestions = at least as far behind as the last one (it used to count as "best")
+            let lastWert = arr.last.flatMap { Self.number($0["wert"]) ?? Self.number($0["sieg"]) } ?? bestWert
+            let loss = max(0.0, bestWert - (pickedWert ?? lastWert))
             let gap = max(0.0, bestWert - secondWert)
             let isComfort = (team == .blue) && comfortKeys.contains(canonicalPicked)
             let grade = PickGrade.classify(loss: loss, rank: pickedRank, gap: gap, isComfort: isComfort)

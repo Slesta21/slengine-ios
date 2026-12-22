@@ -85,6 +85,27 @@ struct DraftSnapshot: Equatable, Hashable {
         return pickOrder[totalPicks] == pickOrder[totalPicks + 1]
     }
 
+    /// The draft right before and right after one of its picks, rebuilt from the fixed 1-2-2-1 order.
+    /// nil while the number of read picks per team does not fit that order (a pick is not read yet).
+    func stateAround(pick key: String, team: TeamColor) -> (before: DraftSnapshot, after: DraftSnapshot)? {
+        let order = pickOrder.prefix(totalPicks)
+        guard totalPicks <= 6, order.filter({ $0 == .blue }).count == bluePicks.count,
+              let index = (team == .blue ? bluePicks : redPicks).firstIndex(of: key) else { return nil }
+        let numbers = pickOrder.indices.filter { pickOrder[$0] == team }
+        guard index < numbers.count else { return nil }
+        func state(picks count: Int) -> DraftSnapshot {
+            var draft = self
+            let blueCount = pickOrder.prefix(count).filter { $0 == .blue }.count
+            draft.phase = count == 6 ? .finished : .pick
+            draft.bluePicks = Array(bluePicks.prefix(blueCount))
+            draft.redPicks = Array(redPicks.prefix(count - blueCount))
+            draft.hoveringBlue = nil
+            draft.hoveringRed = nil
+            return draft
+        }
+        return (state(picks: numbers[index]), state(picks: numbers[index] + 1))
+    }
+
     var isBlueTurn: Bool {
         currentTurnTeam == .blue
     }

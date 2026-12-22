@@ -55,6 +55,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var lastEvaluation: SlengineEvaluation?
     private var previousEvaluatedDraft: DraftSnapshot?
     private var pickHistory: [PickHistoryEntry] = []
+    private var gradesInFlight: Set<String> = []   // team + brawler, see `gradeMissingPicks`
     private var lastSentPayload: LiveBridgePayload?
     private var activeEvalTask: Task<Void, Never>?
     private var bootstrapTask: Task<Void, Never>?
@@ -659,11 +660,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let prevDraft = previousEvaluatedDraft
         let prevEval = lastEvaluation
         if let prev = prevDraft,
-           (prev.mapKey != snapshot.mapKey || snapshot.phase == .ban || snapshot.totalPicks < prev.totalPicks) {
+           prev.mapKey != snapshot.mapKey || snapshot.totalPicks == 0 {
+            // Only a really new draft clears the ratings. A pick that is unreadable for one frame must not:
+            // that used to delete all ratings, and only the picks locked afterwards got one again.
             pickHistory = []
         }
         let newlyLockedPicks = detectAllNewPicks(from: prevDraft, to: snapshot)
-        let baselineHistory = pickHistory
         let diagSnapshot = lastDiagnosticText
         stateLock.unlock()
 
@@ -684,24 +686,23 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 )
                 guard !Task.isCancelled else { return }
 
-                // 1) Compute exact Chess Grades in 0 ms locally from `prevEval` for instant icons under every pick!
-                var updatedHistory = baselineHistory
-                var needsRemoteGrade: [(key: String, team: TeamColor)] = []
-                for np in newlyLockedPicks {
-                    if let localEntry = Self.gradeLocally(
-                        pickedKey: np.key,
-                        team: np.team,
-                        prevEval: prevEval,
-                        afterBlueWinChance: evaluation.blueWinChance,
-                        comfortKeys: comfortKeys
-                    ) {
-                        let canon = BrawlerCatalog.canonicalKey(localEntry.brawlerKey)
-                        updatedHistory.removeAll { BrawlerCatalog.canonicalKey($0.brawlerKey) == canon }
-                        updatedHistory.append(localEntry)
-                    } else {
-                        needsRemoteGrade.append(np)
-                    }
+                guard let self else { return }
+
+                // 1) Rate a single new pick in 0 ms from `prevEval` for an instant icon. Two picks locked at once share one
+                // win chance, so they are rated separately in step 3.
+                var localEntries: [PickHistoryEntry] = []
+                if newlyLockedPicks.count == 1, let np = newlyLockedPicks.first,
+                   prevDraft?.totalPicks == snapshot.totalPicks - 1,
+                   let entry = Self.gradeLocally(
+                       pickedKey: np.key,
+                       team: np.team,
+                       prevEval: prevEval,
+                       afterBlueWinChance: evaluation.blueWinChance,
+                       comfortKeys: comfortKeys
+                   ) {
+                    localEntries.append(entry)
                 }
+                let updatedHistory = self.mergeHistory(localEntries, for: snapshot)
 
                 // 2) Send #1 PICK + Win% + local Chess Grades IMMEDIATELY (never blocked by extra grade HTTP calls!)
                 let payload = LiveBridgePayload.from(
@@ -716,50 +717,20 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     p11Keys: p11Keys,
                     diagnosticText: diagSnapshot
                 )
-                self?.commitEvaluationState(snapshot: snapshot, evaluation: evaluation, history: updatedHistory, payload: payload)
+                self.commitEvaluationState(snapshot: snapshot, evaluation: evaluation, payload: payload)
                 LiveBridgeClient.shared.send(payload)
                 DraftNotificationService.shared.postRecommendationBanner(evaluation: evaluation, draft: snapshot)
 
-                // 3) Non-blocking remote grading for any pick missing from `prevEval` (e.g. off-meta pick or 2nd pick of double-pick)
-                if !needsRemoteGrade.isEmpty, let self {
-                    let beforeForRemote = prevDraft ?? DraftSnapshot(
-                        mapKey: snapshot.mapKey,
-                        mapName: snapshot.mapName,
-                        modeKey: snapshot.modeKey,
-                        phase: .pick,
-                        firstPick: snapshot.firstPick,
-                        bluePicks: [],
-                        redPicks: [],
-                        bans: snapshot.bans,
-                        blueBans: snapshot.blueBans,
-                        redBans: snapshot.redBans
-                    )
-                    Task { [weak self] in
-                        guard let self else { return }
-                        var remoteEntries: [PickHistoryEntry] = []
-                        for np in needsRemoteGrade {
-                            if let graded = await SlengineAPIClient.shared.gradePick(
-                                pickedKey: np.key,
-                                team: np.team,
-                                beforeDraft: beforeForRemote,
-                                afterDraft: snapshot,
-                                settings: syncedSettings,
-                                comfortKeys: comfortKeys
-                            ) {
-                                remoteEntries.append(graded)
-                            }
-                        }
-                        guard !remoteEntries.isEmpty else { return }
-                        self.mergeRemoteGradesAndPush(
-                            entries: remoteEntries,
-                            mapKey: snapshot.mapKey,
-                            english: syncedSettings.english,
-                            onlyP11: p11FilterActive,
-                            onlyFavorites: favFilterActive,
-                            p11Keys: p11Keys
-                        )
-                    }
-                }
+                // 3) Every pick of both teams that still has no rating gets one in the background (double picks, off-meta picks,
+                // broadcast started mid-draft, earlier request failed)
+                self.gradeMissingPicks(
+                    in: snapshot,
+                    settings: syncedSettings,
+                    comfortKeys: comfortKeys,
+                    onlyP11: p11FilterActive,
+                    onlyFavorites: favFilterActive,
+                    p11Keys: p11Keys
+                )
             } catch SlengineAPIError.paused {
                 // Server paused apps: show it once; no retry loop (the next draft change asks again, at most every 5 min).
                 guard let self else { return }
@@ -843,6 +814,92 @@ final class SampleHandler: RPBroadcastSampleHandler {
         )
     }
 
+    private static func historyID(_ key: String, _ team: TeamColor) -> String {
+        "\(team == .blue ? "a" : "b")\(BrawlerCatalog.canonicalKey(key))"
+    }
+
+    private static func pickIDs(of draft: DraftSnapshot) -> [(id: String, key: String, team: TeamColor)] {
+        let blue = draft.bluePicks.map { (id: historyID($0, .blue), key: $0, team: TeamColor.blue) }
+        let red = draft.redPicks.map { (id: historyID($0, .red), key: $0, team: TeamColor.red) }
+        return blue + red
+    }
+
+    /// Adds ratings to the shared history and returns those that belong to `draft`.
+    private func mergeHistory(_ entries: [PickHistoryEntry], for draft: DraftSnapshot) -> [PickHistoryEntry] {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        for entry in entries {
+            let id = Self.historyID(entry.brawlerKey, entry.team)
+            if !pickHistory.contains(where: { Self.historyID($0.brawlerKey, $0.team) == id }) { pickHistory.append(entry) }
+        }
+        let ids = Set(Self.pickIDs(of: draft).map(\.id))
+        return pickHistory.filter { ids.contains(Self.historyID($0.brawlerKey, $0.team)) }
+    }
+
+    private func gradeMissingPicks(
+        in snapshot: DraftSnapshot,
+        settings: SlengineSettings,
+        comfortKeys: Set<String>,
+        onlyP11: Bool,
+        onlyFavorites: Bool,
+        p11Keys: Set<String>
+    ) {
+        stateLock.lock()
+        let known = Set(pickHistory.map { Self.historyID($0.brawlerKey, $0.team) })
+        let missing = Self.pickIDs(of: snapshot).filter { pick in
+            !known.contains(pick.id) && !gradesInFlight.contains(pick.id)
+                && snapshot.stateAround(pick: pick.key, team: pick.team) != nil
+        }
+        gradesInFlight.formUnion(missing.map(\.id))
+        stateLock.unlock()
+        guard !missing.isEmpty else { return }
+
+        Task { [weak self] in
+            var open = missing
+            for attempt in 0..<3 where !open.isEmpty {
+                if attempt > 0 { try? await Task.sleep(nanoseconds: 4_000_000_000) }
+                guard let self, self.isStillCurrent(mapKey: snapshot.mapKey) else { break }
+                var failed: [(id: String, key: String, team: TeamColor)] = []
+                for pick in open {
+                    guard let state = snapshot.stateAround(pick: pick.key, team: pick.team),
+                          let entry = await SlengineAPIClient.shared.gradePick(
+                              pickedKey: pick.key,
+                              team: pick.team,
+                              beforeDraft: state.before,
+                              afterDraft: state.after,
+                              settings: settings,
+                              comfortKeys: comfortKeys
+                          ) else {
+                        failed.append(pick)
+                        continue
+                    }
+                    self.mergeRemoteGradesAndPush(
+                        entries: [entry],
+                        mapKey: snapshot.mapKey,
+                        english: settings.english,
+                        onlyP11: onlyP11,
+                        onlyFavorites: onlyFavorites,
+                        p11Keys: p11Keys
+                    )
+                }
+                open = failed
+            }
+            self?.finishGrading(missing.map(\.id))
+        }
+    }
+
+    private func isStillCurrent(mapKey: String) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return previousEvaluatedDraft?.mapKey == mapKey
+    }
+
+    private func finishGrading(_ ids: [String]) {
+        stateLock.lock()
+        gradesInFlight.subtract(ids)
+        stateLock.unlock()
+    }
+
     private func mergeRemoteGradesAndPush(
         entries: [PickHistoryEntry],
         mapKey: String,
@@ -858,12 +915,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
             stateLock.unlock()
             return
         }
-        for entry in entries {
-            let canon = BrawlerCatalog.canonicalKey(entry.brawlerKey)
-            pickHistory.removeAll { BrawlerCatalog.canonicalKey($0.brawlerKey) == canon }
+        let ids = Set(Self.pickIDs(of: curSnap).map(\.id))
+        for entry in entries where ids.contains(Self.historyID(entry.brawlerKey, entry.team)) {
+            pickHistory.removeAll { Self.historyID($0.brawlerKey, $0.team) == Self.historyID(entry.brawlerKey, entry.team) }
             pickHistory.append(entry)
         }
-        let mergedHistory = pickHistory
+        let mergedHistory = pickHistory.filter { ids.contains(Self.historyID($0.brawlerKey, $0.team)) }
         let diag = lastDiagnosticText
         let updatedPayload = LiveBridgePayload.from(
             draft: curSnap,
@@ -882,11 +939,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
         LiveBridgeClient.shared.send(updatedPayload)
     }
 
-    private func commitEvaluationState(snapshot: DraftSnapshot, evaluation: SlengineEvaluation, history: [PickHistoryEntry], payload: LiveBridgePayload) {
+    private func commitEvaluationState(snapshot: DraftSnapshot, evaluation: SlengineEvaluation, payload: LiveBridgePayload) {
         stateLock.lock()
         previousEvaluatedDraft = snapshot
         lastEvaluation = evaluation
-        pickHistory = history
         lastSentPayload = payload
         stateLock.unlock()
     }
