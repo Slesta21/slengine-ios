@@ -1941,9 +1941,13 @@ final class DraftFrameAnalyzer {
         let ya = Int(y0 + 135), yb = Int(y0 + 210)
         var cols: [Int] = []
         for gx in 600..<770 {
-            var n = 0
-            for gy in ya..<yb where isWhite(gx, gy) { n += 1 }
-            if Double(n) / Double(yb - ya) > 0.35 { cols.append(gx) }
+            var white = 0, dark = 0
+            for gy in ya..<yb {
+                if isWhite(gx, gy) { white += 1 } else if isDark(gx, gy) { dark += 1 }
+            }
+            // Columns through the digit itself count too, otherwise the box splits into two narrow halves (Build 868)
+            let n = Double(white) / Double(yb - ya), d = Double(dark) / Double(yb - ya)
+            if n > 0.35 || (n > 0.14 && n + d > 0.65) { cols.append(gx) }
         }
         guard !cols.isEmpty else { return nil }
 
