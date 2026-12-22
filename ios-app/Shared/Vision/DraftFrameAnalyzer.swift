@@ -135,6 +135,7 @@ final class DraftFrameAnalyzer {
     // and ONLY storing confirmed non-nil hits so newly downloaded vectors / sharper frames immediately re-match!
     private var slotMatchCache: [String: (version: Int, vector: [Float], key: String, score: Float)] = [:]
 
+    private var banMissCache: [Int: (version: Int, excluded: Set<String>, vector: [Float])] = [:]
     private var lastMapName: (mask: MapNameMatcher.Mask, mode: String?, match: ReferenceMatch?)?
 
     init(matcher: ReferenceMatcher = .shared) {
@@ -151,6 +152,7 @@ final class DraftFrameAnalyzer {
         flashCooldownFrames = 0
         consecutiveFlashFrames = 0
         slotMatchCache.removeAll()
+        banMissCache.removeAll()
         lastMapName = nil
     }
 
@@ -1382,6 +1384,11 @@ final class DraftFrameAnalyzer {
                    ReferenceMatcher.dotProduct(cached.vector, centerVec) > 0.985 {
                     matchedKey = cached.key
                     matchScore = cached.score
+                } else if let miss = banMissCache[i],
+                          miss.version == curCatalogVer,
+                          miss.excluded == excludedPicks,
+                          ReferenceMatcher.dotProduct(miss.vector, centerVec) > 0.985 {
+                    // Same icon as before and still undecided: no need to compare 156 positions again in every frame
                 } else {
                     // Fine alignment (shift ±12, size ±6 %) against all ban patterns – website Build 867 `banFinden`.
                     // Red side: the pick portrait covers the top of the icon, so only the free lower part counts.
@@ -1398,8 +1405,10 @@ final class DraftFrameAnalyzer {
                         matchedKey = hit.key
                         matchScore = hit.score
                         slotMatchCache[cacheKey] = (curCatalogVer, centerVec, hit.key, hit.score)
+                        banMissCache.removeValue(forKey: i)
                     } else {
                         slotMatchCache.removeValue(forKey: cacheKey)
+                        banMissCache[i] = (curCatalogVer, excludedPicks, centerVec)
                     }
                 }
             }
