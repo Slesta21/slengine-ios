@@ -972,8 +972,8 @@ final class SlengineViewModel: ObservableObject {
                 let analyzer = DraftFrameAnalyzer(matcher: .shared)
                 let analysis = analyzer.analyze(frame: extracted.buffer, forceRescanRect: true)
 
-                var mapRes: MapRecognitionResult?
-                if let mapRect = analysis.mapHeaderNormalizedRect,
+                var mapRes = analysis.namedMapResult
+                if mapRes == nil, let mapRect = analysis.mapHeaderNormalizedRect,
                    let crop = extractor.cropMapHeader(from: extracted.fullImage, normalizedTopLeftRect: mapRect) {
                     let ocr = MapOCRRecognizer()
                     mapRes = ocr.recognizeMap(in: crop, modeColorHint: analysis.modeColorHint)
@@ -1091,8 +1091,8 @@ final class SlengineViewModel: ObservableObject {
                     let analyzer = DraftFrameAnalyzer(matcher: .shared)
                     let analysis = analyzer.analyze(frame: extracted.buffer, forceRescanRect: true)
 
-                    var mapRes: MapRecognitionResult?
-                    if let mapRect = analysis.mapHeaderNormalizedRect,
+                    var mapRes = analysis.namedMapResult
+                    if mapRes == nil, let mapRect = analysis.mapHeaderNormalizedRect,
                        let crop = extractor.cropMapHeader(from: extracted.fullImage, normalizedTopLeftRect: mapRect) {
                         let ocr = MapOCRRecognizer()
                         mapRes = ocr.recognizeMap(in: crop, modeColorHint: analysis.modeColorHint)

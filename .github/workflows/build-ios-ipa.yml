@@ -34,6 +34,7 @@ jobs:
         run: |
           test -f ios-app/Resources/sle-ref.json
           test -f ios-app/Resources/live-standard.json
+          test -f ios-app/Resources/map-names.json
 
       - name: Generate Slengine.xcodeproj
         working-directory: ios-app
@@ -64,8 +65,10 @@ jobs:
           test -d "$APP_PATH/PlugIns/SlengineBroadcast.appex"
           test -f "$APP_PATH/sle-ref.json"
           test -f "$APP_PATH/live-standard.json"
+          test -f "$APP_PATH/map-names.json"
           test -f "$APP_PATH/PlugIns/SlengineBroadcast.appex/sle-ref.json"
           test -f "$APP_PATH/PlugIns/SlengineBroadcast.appex/live-standard.json"
+          test -f "$APP_PATH/PlugIns/SlengineBroadcast.appex/map-names.json"
 
           rm -rf build/ipa-staging build/Slengine.ipa
           mkdir -p build/ipa-staging/Payload
