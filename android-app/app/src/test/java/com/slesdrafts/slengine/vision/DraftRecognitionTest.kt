@@ -7,6 +7,7 @@ import com.slesdrafts.slengine.vision.core.NormRect
 import com.slesdrafts.slengine.vision.core.RgbaFrame
 import com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer as CoreAnalyzer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -269,6 +270,21 @@ class DraftRecognitionTest {
             if (map != s.map) problems += "$id: map $map"
         }
         if (problems.isNotEmpty()) fail(problems.joinToString("\n"))
+    }
+
+    /**
+     * iOS 5b774a3: on the victory screen a red skin hit the probe points of the enemy panel and was read as a draft.
+     * Rebuilt here: the panel of a real draft becomes uneven (stripes of other colors, about a third stays red).
+     */
+    @Test
+    fun unevenRedIsNoDraft() {
+        val f = TestAssets.liveFrame(PICK)
+        fun read() = CoreAnalyzer().analyze(RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) })
+        assertTrue(read().isDraftScreen)
+        for (y in f.height * 55 / 100 until f.height) for (x in 0 until f.width * 36 / 100) {
+            if ((x / 9 + y / 9) % 3 != 0) f.pixels[y * f.width + x] = if ((x / 9) % 2 == 0) 0xFFC8A078.toInt() else 0xFF3C5078.toInt()
+        }
+        assertFalse(read().diagnosticSummary, read().isDraftScreen)
     }
 
     /** Every map name of the catalog must be told apart from the others of its mode. */

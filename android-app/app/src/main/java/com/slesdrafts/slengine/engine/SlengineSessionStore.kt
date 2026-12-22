@@ -48,7 +48,9 @@ object SlengineSessionStore {
     private var evalJob: Job? = null
     private var lastEvalSignature: String = ""
     private var lastEvalFailMs = 0L
-    private var previousSnapshotForGrading: DraftSnapshot? = null
+    private var draftRun = 0
+    /** Picks known when the lobby search of this draft started (0 = not started). */
+    private var polledPickCount = 0
     private var lastDraftMapKey: String? = null
     private var manualMyBlueSlot: Int? = null
 
@@ -131,7 +133,7 @@ object SlengineSessionStore {
         val isFreshReset = (prev != null && prev.totalPicks > 0 && effectiveSnap.totalPicks == 0)
         if (isNewMap || isFreshReset) {
             lastDraftMapKey = effectiveSnap.mapKey
-            previousSnapshotForGrading = null
+            startDraftRun()
             accountService.stopPolling()
             accountService.markDraftStarted()
             _state.update {
@@ -149,9 +151,7 @@ object SlengineSessionStore {
             lastDraftMapKey = effectiveSnap.mapKey
         }
 
-        // Detect newly locked pick for chess-style grading
-        detectAndGradeNewPick(previousSnapshotForGrading, effectiveSnap)
-        previousSnapshotForGrading = effectiveSnap
+        gradeMissingPicks(effectiveSnap)
 
         _state.update {
             it.copy(
@@ -165,7 +165,11 @@ object SlengineSessionStore {
             )
         }
 
-        if (effectiveSnap.phase == DraftPhase.FINISHED && accountService.activeAccount != null) {
+        // iOS: from 4 picks on (a late pick may be missed), once more when the draft is complete. Not on every
+        // frame: that restarted the search again and again while the finished board was visible.
+        val picks = effectiveSnap.totalPicks
+        if (accountService.activeAccount != null && ((picks >= 4 && polledPickCount == 0) || (picks == 6 && polledPickCount < 6))) {
+            polledPickCount = picks
             accountService.startPostMatchPolling(scope, effectiveSnap) { est, status ->
                 _state.update { it.copy(eloEstimate = est?.takeIf { e -> e.isExactLobby }, statusText = status ?: it.statusText) }
             }
@@ -231,12 +235,10 @@ object SlengineSessionStore {
     fun applyManualDraft(snapshot: DraftSnapshot) {
         val prev = _state.value.snapshot
         if (prev != null && prev.mapKey != snapshot.mapKey) {
+            startDraftRun()
             _state.update { it.copy(pickHistory = emptyList()) }
-            previousSnapshotForGrading = null
-        } else {
-            detectAndGradeNewPick(prev, snapshot)
-            previousSnapshotForGrading = snapshot
         }
+        gradeMissingPicks(snapshot)
         lastDraftMapKey = snapshot.mapKey
         _state.update { it.copy(snapshot = snapshot) }
         triggerEvaluate(snapshot, force = true)
@@ -255,7 +257,7 @@ object SlengineSessionStore {
             bans = emptyList(),
             myBlueSlot = manualMyBlueSlot
         )
-        previousSnapshotForGrading = null
+        startDraftRun()
         lastDraftMapKey = map.key
         accountService.stopPolling()
         accountService.markDraftStarted()
@@ -291,6 +293,7 @@ object SlengineSessionStore {
     suspend fun connectAccount(rawTag: String): Result<ConnectedAccount> {
         val res = accountService.connect(rawTag)
         res.onSuccess { acc ->
+            polledPickCount = 0
             _state.update { it.copy(account = acc, eloEstimate = accountService.lobbyEloEstimate) }
             _state.value.snapshot?.let { triggerEvaluate(it, force = true) }
         }
@@ -373,28 +376,58 @@ object SlengineSessionStore {
         "Erkannt: ${snap.mapName} · ${snap.bluePicks.size}B/${snap.redPicks.size}R Picks · ${snap.bans.size} Bans"
     }
 
-    private fun detectAndGradeNewPick(before: DraftSnapshot?, after: DraftSnapshot) {
-        if (before == null || before.mapKey != after.mapKey) return
-        val newBlue = after.bluePicks.size == before.bluePicks.size + 1 && after.redPicks.size == before.redPicks.size
-        val newRed = after.redPicks.size == before.redPicks.size + 1 && after.bluePicks.size == before.bluePicks.size
-        if (!newBlue && !newRed) return
+    /** Team + brawler whose rating is being loaded (main thread only). */
+    private val gradesInFlight = HashSet<String>()
 
-        val team = if (newBlue) TeamColor.BLUE else TeamColor.RED
-        val pickedKey = if (newBlue) after.bluePicks.last() else after.redPicks.last()
-        val pickNumber = after.totalPicks
+    private fun gradeId(key: String, team: TeamColor) = team.name + BrawlerCatalog.canonicalKey(key)
+
+    /**
+     * iOS d48a607: every pick of both teams without a rating gets one, also double picks, a start in the middle
+     * of a draft and after a failed request (3 tries). Before, only a single new pick per frame was rated.
+     */
+    private fun gradeMissingPicks(draft: DraftSnapshot) {
+        class Job(val id: String, val key: String, val team: TeamColor, val before: DraftSnapshot, val after: DraftSnapshot)
+        val known = _state.value.pickHistory.map { gradeId(it.brawlerKey, it.team) }.toSet()
+        val missing = (draft.bluePicks.map { it to TeamColor.BLUE } + draft.redPicks.map { it to TeamColor.RED }).mapNotNull { (key, team) ->
+            val id = gradeId(key, team)
+            if (id in known || id in gradesInFlight) return@mapNotNull null
+            draft.stateAround(key, team)?.let { (before, after) -> Job(id, key, team, before, after) }
+        }
+        if (missing.isEmpty()) return
+        val ids = missing.map { it.id }
+        gradesInFlight += ids
+        val run = draftRun
         val settings = _state.value.settings
-
         scope.launch {
-            val entry = SlengineApiClient.gradePick(before, pickedKey, team, pickNumber, settings)
-            if (entry != null) {
-                _state.update { cur ->
-                    val filtered = cur.pickHistory.filterNot {
-                        BrawlerCatalog.canonicalKey(it.brawlerKey) == BrawlerCatalog.canonicalKey(entry.brawlerKey)
+            try {
+                var open = missing
+                for (attempt in 0 until 3) {
+                    if (attempt > 0) delay(4_000L)
+                    val failed = ArrayList<Job>()
+                    for (job in open) {
+                        if (run != draftRun) return@launch
+                        val entry = SlengineApiClient.gradePick(job.before, job.after, job.key, job.team, job.after.totalPicks, settings)
+                        if (run != draftRun) return@launch
+                        if (entry == null) { failed.add(job); continue }
+                        _state.update { cur ->
+                            val others = cur.pickHistory.filterNot { gradeId(it.brawlerKey, it.team) == job.id }
+                            cur.copy(pickHistory = (others + entry).sortedBy { it.pickNumber })
+                        }
                     }
-                    cur.copy(pickHistory = filtered + entry)
+                    open = failed
+                    if (open.isEmpty()) break
                 }
+            } finally {
+                if (run == draftRun) gradesInFlight -= ids.toSet()
             }
         }
+    }
+
+    /** A new draft: ratings still being loaded for the old one are dropped. */
+    private fun startDraftRun() {
+        draftRun++
+        gradesInFlight.clear()
+        polledPickCount = 0
     }
 
     private fun triggerEvaluate(snapshot: DraftSnapshot, force: Boolean) {

@@ -61,6 +61,25 @@ data class DraftSnapshot(
     val isDoublePickTurn: Boolean
         get() = totalPicks + 1 < 6 && pickOrder[totalPicks] == pickOrder[totalPicks + 1]
 
+    /**
+     * iOS d48a607: the draft right before and right after one of its picks, rebuilt from the fixed 1-2-2-1 order.
+     * null while the number of read picks per team does not fit that order (a pick is not read yet).
+     */
+    fun stateAround(pick: String, team: TeamColor): Pair<DraftSnapshot, DraftSnapshot>? {
+        if (totalPicks > 6 || pickOrder.take(totalPicks).count { it == TeamColor.BLUE } != bluePicks.size) return null
+        val index = (if (team == TeamColor.BLUE) bluePicks else redPicks).indexOf(pick)
+        val number = pickOrder.indices.filter { pickOrder[it] == team }.getOrNull(index) ?: return null
+        fun state(count: Int): DraftSnapshot {
+            val blue = pickOrder.take(count).count { it == TeamColor.BLUE }
+            return copy(
+                phase = if (count == 6) DraftPhase.FINISHED else DraftPhase.PICK,
+                bluePicks = bluePicks.take(blue), redPicks = redPicks.take(count - blue),
+                hoveringBlue = null, hoveringRed = null,
+            )
+        }
+        return state(number) to state(number + 1)
+    }
+
     val myPickNumber: Int?
         get() {
             val slot = myBlueSlot ?: return null

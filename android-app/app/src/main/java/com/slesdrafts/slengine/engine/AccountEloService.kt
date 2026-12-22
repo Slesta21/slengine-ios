@@ -15,9 +15,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
-import kotlin.math.roundToInt
 
 /**
  * Exact Kotlin port of `AccountEloService.swift`:
@@ -72,16 +70,15 @@ class AccountEloService(private val context: Context) {
             rankLevel == 1 -> 900   // Bronze
             else -> 9000
         }
-        if (eloEstimate?.isExactLobby != true) {
-            recomputePreGameEstimate()
-        }
+        recomputePreGameEstimate()
     }
 
+    /** New draft = new lobby: the Elo of the previous set must not show up here. */
     fun markDraftStarted() {
         draftStartedAtMs = System.currentTimeMillis()
-        if (eloEstimate?.isExactLobby != true) {
-            recomputePreGameEstimate()
-        }
+        eloEstimate = null
+        matchStatusText = null
+        recomputePreGameEstimate()
     }
 
     fun stopPolling() {
@@ -156,6 +153,7 @@ class AccountEloService(private val context: Context) {
                         brawlerPowers = powers,
                         brawlerHypercharges = hcs
                     )
+                    if (activeAccount?.tag != account.tag) eloEstimate = null
                     activeAccount = account
                     persistAccount(account)
                     recomputePreGameEstimate()
@@ -169,6 +167,7 @@ class AccountEloService(private val context: Context) {
         Result.failure(lastErr)
     }
 
+    /** iOS 5b774a3: looks for the lobby until the set is over (about 13 min); [onUpdated] runs on the main thread. */
     fun startPostMatchPolling(
         scope: CoroutineScope,
         draft: DraftSnapshot,
@@ -181,79 +180,57 @@ class AccountEloService(private val context: Context) {
 
         val nowMs = System.currentTimeMillis()
         val lookbackMs = maxOf(0L, maxOf(draftStartedAtMs - 12L * 60_000L, nowMs - 20L * 60_000L))
-        val delaysSec = longArrayOf(12, 18, 22, 25, 30, 30, 35, 35, 35)
 
         pollJob = scope.launch(Dispatchers.IO) {
-            for (sec in delaysSec) {
+            for (sec in POLL_DELAYS_SEC) {
                 delay(sec * 1000L)
-                val found = fetchMatchLobbyOnce(acc, draft, lookbackMs)
+                val answer = fetchMatchLobbyOnce(acc, draft, lookbackMs) ?: continue
+                // A search cancelled by a new draft never gets here, so it cannot bring back the old lobby.
                 withContext(Dispatchers.Main) {
+                    apply(answer)
                     onUpdated(eloEstimate, matchStatusText)
                 }
-                if (found) break
+                if (answer.setFinished) break
             }
         }
     }
 
-    private fun fetchMatchLobbyOnce(account: ConnectedAccount, draft: DraftSnapshot, sinceMs: Long): Boolean {
-        return try {
-            val encodedMap = URLEncoder.encode(draft.mapName, "UTF-8")
-            val url = "https://slesdrafts.com/.netlify/functions/bs-draft?tag=${account.tag}&since=$sinceMs&map=$encodedMap"
-            val req = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
+    private fun apply(answer: LobbyElo.Answer) {
+        val score = answer.setScore
+        if (answer.stakes != null) {
+            eloEstimate = EloEstimate(answer.stakes, isExactLobby = true, sourceLabel = "Exakte Lobby-Elo")
+            matchStatusText = when {
+                score == null -> "Lobby-Elo (Ø ${answer.ourAverage} vs ${answer.enemyAverage})"
+                answer.setFinished -> "Satz beendet ($score)"
+                else -> "Lobby-Elo live · Stand $score"
+            }
+        } else if (score != null) {
+            matchStatusText = "Stand $score erkannt · lade Lobby-Elos …"
+        }
+    }
+
+    /** First with the picks, then by map only in case one pick was read differently. */
+    private fun fetchMatchLobbyOnce(account: ConnectedAccount, draft: DraftSnapshot, sinceMs: Long): LobbyElo.Answer? {
+        fun query(includePicks: Boolean): LobbyElo.Answer? = try {
+            val req = Request.Builder().url(LobbyElo.url(account.tag, draft, sinceMs, includePicks))
+                .header("Cache-Control", "no-cache").build()
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return false
-                val text = resp.body?.string() ?: return false
-                val root = JSONObject(text)
-                val lobbyArr = root.optJSONArray("players") ?: root.optJSONArray("lobby")
-                val myElo = account.rankedElo ?: fallbackRankElo
-                if (lobbyArr != null && lobbyArr.length() >= 4) {
-                    val blueElos = mutableListOf<Int>()
-                    val redElos = mutableListOf<Int>()
-                    for (i in 0 until lobbyArr.length()) {
-                        val p = lobbyArr.optJSONObject(i) ?: continue
-                        val elo = p.optInt("elo", p.optInt("rankedElo", myElo))
-                        val side = p.optString("side", p.optString("team", ""))
-                        if (side == "blue" || side == "a" || i < 3) blueElos.add(elo) else redElos.add(elo)
-                    }
-                    val avgBlue = if (blueElos.isNotEmpty()) blueElos.average().roundToInt() else myElo
-                    val avgRed = if (redElos.isNotEmpty()) redElos.average().roundToInt() else myElo
-                    val stakes = computeBo3Stakes(myElo, avgBlue, avgRed)
-                    eloEstimate = EloEstimate(stakes, isExactLobby = true, sourceLabel = "Exakte Lobby-Elo")
-                    matchStatusText = "Lobby gefunden (Ø $avgBlue vs $avgRed)"
-                    return true
-                }
-                false
+                if (!resp.isSuccessful) null else resp.body?.string()?.let { LobbyElo.parse(it, account.rankedElo) }
             }
         } catch (_: Exception) {
-            false
+            null
         }
+        val strict = query(true)
+        return if (strict != null && (strict.stakes != null || strict.setFinished)) strict else query(false) ?: strict
     }
 
     private fun recomputePreGameEstimate() {
+        // iOS 5b774a3: known lobby Elo stays until the next draft (account refresh, rank setting).
+        if (lobbyEloEstimate != null) return
         val myElo = activeAccount?.rankedElo ?: fallbackRankElo
-        val stakes = computeBo3Stakes(myElo, myElo, myElo)
+        val stakes = LobbyElo.stakes(listOf(myElo), listOf(myElo), myElo)
         val label = if (activeAccount?.rankedElo != null) "Account-Elo ($myElo)" else "Rang-Schätzung (~$myElo)"
         eloEstimate = EloEstimate(stakes, isExactLobby = false, sourceLabel = label)
-    }
-
-    /** Exact Brawl Stars Ranked Bo3 ELO delta curve for [2:0, 2:1, 1:2, 0:2]. */
-    private fun computeBo3Stakes(myElo: Int, blueAvg: Int, redAvg: Int): List<Int> {
-        val baseWin: Double
-        val baseLoss: Double
-        when {
-            myElo >= 11250 -> { baseWin = 78.0; baseLoss = -122.0 }
-            myElo >= 9750 -> { baseWin = 95.0; baseLoss = -110.0 }
-            myElo >= 8250 -> { baseWin = 105.0; baseLoss = -102.0 }
-            myElo >= 6000 -> { baseWin = 118.0; baseLoss = -92.0 }
-            myElo >= 4500 -> { baseWin = 135.0; baseLoss = -76.0 }
-            else -> { baseWin = 155.0; baseLoss = -55.0 }
-        }
-        val diffAdj = ((redAvg - blueAvg) * 0.032).coerceIn(-30.0, 30.0)
-        val w20 = (baseWin + diffAdj).roundToInt().coerceIn(20, 220)
-        val w21 = (w20 - 8).coerceAtLeast(15)
-        val l02 = (baseLoss + diffAdj).roundToInt().coerceIn(-210, -20)
-        val l12 = (l02 + 10).coerceAtMost(-15)
-        return listOf(w20, w21, l12, l02)
     }
 
     private fun persistAccount(account: ConnectedAccount) {
@@ -298,5 +275,9 @@ class AccountEloService(private val context: Context) {
             )
         } catch (_: Exception) {
         }
+    }
+
+    private companion object {
+        val POLL_DELAYS_SEC = longArrayOf(10, 15, 20, 20, 25, 25, 30, 30, 35, 35, 35, 35, 35, 35, 45, 45, 60, 60, 60, 60, 60, 60)
     }
 }

@@ -317,6 +317,7 @@ object SlengineApiClient {
     /** Chess-style pick grade: the picked brawler against the suggestions before the pick. */
     suspend fun gradePick(
         beforeDraft: DraftSnapshot,
+        afterDraft: DraftSnapshot,
         pickedKey: String,
         team: TeamColor,
         pickNumber: Int,
@@ -324,11 +325,6 @@ object SlengineApiClient {
     ): PickHistoryEntry? = withContext(Dispatchers.IO) {
         try {
             val side = if (team == TeamColor.RED) "b" else "a"
-            val afterDraft = if (team == TeamColor.BLUE) {
-                beforeDraft.copy(bluePicks = beforeDraft.bluePicks + pickedKey)
-            } else {
-                beforeDraft.copy(redPicks = beforeDraft.redPicks + pickedKey)
-            }
             val before = fetchGet(getUrl(beforeDraft, side, settings))
             val afterSide = if (afterDraft.currentTurnTeam == TeamColor.RED) "b" else "a"
             val after = fetchGet(getUrl(afterDraft, afterSide, settings))

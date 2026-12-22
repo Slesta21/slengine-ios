@@ -123,6 +123,46 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         occY1 = ceil((o.y + o.height) * h).toInt() + 1
     }
 
+    /**
+     * iOS 5b774a3 `panelCoverage`: how much of the enemy panel is one even team red, and how much of the ally rows
+     * is team blue (0…1). Skins, result screens and matches can hit single probe points, but never fill these areas.
+     * Android deviation: points under the HUD don't count; an area it hides almost completely is not checked (1.0).
+     */
+    private fun panelCoverage(frame: RgbaFrame, x: (Double) -> Double, y: (Double) -> Double): Pair<Double, Double> {
+        val w = frame.width; val h = frame.height; val px = frame.pixels
+        var hidden = false
+        fun at(gx: Int, gy: Int): IntArray? {
+            val xx = rnd(x(gx.toDouble())); val yy = rnd(y(gy.toDouble()))
+            if (xx < 0 || yy < 0 || xx >= w || yy >= h) return null
+            if (isHidden(xx, yy)) { hidden = true; return null }
+            val j = (yy * w + xx) * 4
+            return intArrayOf(u(px, j), u(px, j + 1), u(px, j + 2))
+        }
+        // Enemy panel without boxes, ban icons and "VS"
+        val reds = ArrayList<IntArray>()
+        for (gy in 800..1130 step 11) for (gx in intArrayOf(20, 34, 48, 254, 261, 268, 472, 478, 484)) at(gx, gy)?.let { reds.add(it) }
+        val upper = reds.size
+        for (gy in 1110..1380 step 15) for (gx in 40..640 step 40) at(gx, gy)?.let { reds.add(it) }
+        fun evenRed(points: List<IntArray>): Double {
+            if (points.size < 60) return if (hidden) 1.0 else 0.0
+            val team = points.filter { FreeFrameFinder.istRot(it[0], it[1], it[2]) }
+            if (team.size * 2 < points.size) return 0.0
+            val mid = team.map { it[0] }.sorted()[team.size / 2]
+            val tolerance = max(10, mid / 6)
+            return team.count { kotlin.math.abs(it[0] - mid) <= tolerance }.toDouble() / points.size
+        }
+        // A phone picture ends right below the boxes: inside a window its lower part is missing.
+        val red = max(evenRed(reds), evenRed(reds.subList(0, upper)))
+        hidden = false
+        var blue = 0; var total = 0
+        for (row in intArrayOf(130, 344, 557)) for (gy in row + 16..row + 190 step 14) for (gx in 260..620 step 20) {
+            val c = at(gx, gy) ?: continue
+            total++
+            if (FreeFrameFinder.istBlau(c[0], c[1], c[2])) blue++
+        }
+        return red to if (total < 60) (if (hidden) 1.0 else 0.0) else blue.toDouble() / total
+    }
+
     private fun isHidden(x: Int, y: Int): Boolean = x in occX0..occX1 && y in occY0..occY1
 
     /** Share of the pixel box [x0,x1)×[y0,y1) under the HUD. */
@@ -794,12 +834,13 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val mapColors = MAP_COLOR_POINTS.map { mittel(it[0], it[1]) }
         val modeHint = detectModeFromColors(mapColors)
 
-        if (rotN < redNeeded || blauN < blueNeeded) {
+        val (redPanel, bluePanel) = panelCoverage(frame, ::x0, ::y0)
+        if (rotN < redNeeded || blauN < blueNeeded || redPanel < MIN_RED_PANEL || bluePanel < MIN_BLUE_PANEL) {
             return FrameAnalysisResult(
                 gameRect = r, isDraftScreen = false, isBanPhase = false, isPickPhase = false,
                 picks = emptyList(), bans = emptyList(), detectedFirstPick = null, detectedTurnTeam = null,
                 modeColorHint = modeHint, mapHeaderNormalizedRect = null,
-                diagnosticSummary = "$w×$h · R:$rotN B:$blauN",
+                diagnosticSummary = "$w×$h · R:$rotN B:$blauN · Fläche ${(redPanel * 100).toInt()}/${(bluePanel * 100).toInt()}",
             )
         }
 
@@ -1467,6 +1508,9 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             doubleArrayOf(820.0, 40.0), doubleArrayOf(885.0, 108.0), doubleArrayOf(925.0, 30.0),
             doubleArrayOf(1180.0, 118.0), doubleArrayOf(1190.0, 42.0), doubleArrayOf(1235.0, 65.0),
         )
+
+        private const val MIN_RED_PANEL = 0.45
+        private const val MIN_BLUE_PANEL = 0.12
 
         private val RED_POINTS = arrayOf(
             doubleArrayOf(312.0, 1198.0), doubleArrayOf(104.0, 1354.0), doubleArrayOf(625.0, 1302.0),
