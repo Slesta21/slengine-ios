@@ -101,7 +101,7 @@ internal object FreeFrameFinder {
         return Fund(x + e.x * fx, y + e.y * fy, e.a * fx, e.guete, e.teil)
     }
 
-    private inline fun search(im: Bild, ohneRest: Boolean, blau: (Int) -> Boolean): Fund? {
+    private fun search(im: Bild, ohneRest: Boolean, blau: (Int) -> Boolean): Fund? {
         val w = im.w
         val h = im.h
         val stimmen = IntArray(h)
@@ -137,9 +137,11 @@ internal object FreeFrameFinder {
         val wahl = ArrayList<Int>()
         for (k in kand) if (wahl.size < 6 && wahl.none { abs(it - k[1]) < 4 }) wahl.add(k[1])
         val sp = IntArray(spX.size * 2) { if (it % 2 == 0) spX[it / 2] else spY[it / 2] }
-        val voll = wahl.mapNotNull { pruef(im, sp, it, 0) }.maxByOrNull { it.guete }
-        if (voll != null || ohneRest) return voll
-        return wahl.mapNotNull { pruef(im, sp, it, 3) }.maxByOrNull { it.guete }
+        fun best(nurRechts: Int, gleichesRot: Boolean) =
+            wahl.mapNotNull { pruef(im, sp, it, nurRechts, gleichesRot) }.maxByOrNull { it.guete }
+        // `gleichesRot` (iOS 5cb40cf): in the ban phase the red-tinted brawler grid continues the border to the
+        // right; then only border points in exactly the red of the block count.
+        return best(0, false) ?: best(0, true) ?: if (ohneRest) null else best(3, false) ?: best(3, true)
     }
 
     private fun median(l: List<Double>): Double? = if (l.isEmpty()) null else l.sorted()[(l.size - 1) / 2]
@@ -157,10 +159,25 @@ internal object FreeFrameFinder {
         return Gerade(a, r / 6 / a, m)
     }
 
+    /** Border points at [y0] whose red matches the leftmost ones (the block starts on the left; points are sorted by x). */
+    private fun nurGleichesRot(im: Bild, alle: IntArray, y0: Int): IntArray? {
+        val near = (alle.indices step 2).filter { abs(alle[it + 1] - y0) <= 2 && alle[it + 1] + 3 < im.h }
+        if (near.size < 10) return null
+        fun px(i: Int) = (alle[i + 1] + 3) * im.w + alle[i]
+        val head = near.take(max(10, near.size / 4))
+        val r0 = median(head.map { im.r(px(it)).toDouble() })!!
+        val g0 = median(head.map { im.g(px(it)).toDouble() })!!
+        val b0 = median(head.map { im.b(px(it)).toDouble() })!!
+        val t = max(6.0, r0 * 0.1)
+        val ok = near.filter { val j = px(it); abs(im.r(j) - r0) < t && abs(im.g(j) - g0) < t && abs(im.b(j) - b0) < t }
+        return IntArray(ok.size * 2) { alle[ok[it / 2] + it % 2] }
+    }
+
     /** [nurRechts] > 0: a portrait hides the border left of "VS", only the right third is visible. */
-    private fun pruef(im: Bild, sp: IntArray, y0: Int, nurRechts: Int): Fund? {
+    private fun pruef(im: Bild, alle: IntArray, y0: Int, nurRechts: Int, gleichesRot: Boolean): Fund? {
         val w = im.w
         val h = im.h
+        val sp = (if (gleichesRot) nurGleichesRot(im, alle, y0) else alle) ?: return null
         val xs = ArrayList<Int>()
         for (i in sp.indices step 2) if (abs(sp[i + 1] - y0) <= 2) xs.add(sp[i])
         if (xs.size < 10) return null

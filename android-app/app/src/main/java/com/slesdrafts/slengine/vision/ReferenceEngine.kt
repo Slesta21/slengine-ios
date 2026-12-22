@@ -156,13 +156,17 @@ class ReferenceEngine {
      */
     private fun refreshCommunityFilterLocked() {
         communityPickMatrix = filterMislabeled(rawCommunityPickMatrix, listOf(standardPickMatrix, redMatrix, blueMatrix))
-        communityBanMatrix = filterMislabeled(rawCommunityBanMatrix, listOf(standardBanMatrix))
+        val bans = filterMislabeled(rawCommunityBanMatrix, listOf(standardBanMatrix))
+        // iOS 5cb40cf: red bans compare only the lower 70 %, where a "BROCK" vector showed Amber (0.98 vs 0.61).
+        communityBanMatrix = if (bans.dim != 300 || standardBanMatrix.dim != 300) bans
+        else filterMislabeled(bans, listOf(standardBanMatrix), ::lowerPart)
     }
 
-    private fun filterMislabeled(comm: ReferenceMatrix, refs: List<ReferenceMatrix>): ReferenceMatrix {
+    private fun filterMislabeled(comm: ReferenceMatrix, refs: List<ReferenceMatrix>, view: (ReferenceMatrix) -> ReferenceMatrix = { it }): ReferenceMatrix {
         if (comm.isEmpty) return comm
         val dim = comm.dim
-        val usable = refs.filter { !it.isEmpty && it.dim == dim }
+        val usable = refs.filter { !it.isEmpty && it.dim == dim }.map(view)
+        val seen = view(comm)
         if (usable.isEmpty()) return comm
         val knownKeys = usable.flatMap { it.keys }.toHashSet()
         val keepKeys = ArrayList<String>(comm.count)
@@ -177,9 +181,9 @@ class ReferenceEngine {
                 for (m in usable) {
                     for (j in 0 until m.count) {
                         var d = 0f
-                        val a = i * dim
-                        val b = j * dim
-                        for (x in 0 until dim) d += comm.data[a + x] * m.data[b + x]
+                        val a = i * seen.dim
+                        val b = j * m.dim
+                        for (x in 0 until m.dim) d += seen.data[a + x] * m.data[b + x]
                         if (m.keys[j] == key) { if (d > same) same = d } else if (d > other) other = d
                     }
                 }
