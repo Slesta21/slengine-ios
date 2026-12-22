@@ -1298,9 +1298,13 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val yb = (y0 + 210).toInt()
         val cols = ArrayList<Int>()
         for (gx in 600 until 770) {
-            var n = 0
-            for (gy in ya until yb) if (isWhite(gx, gy)) n++
-            if (n.toDouble() / (yb - ya) > 0.35) cols.add(gx)
+            var white = 0
+            var dark = 0
+            for (gy in ya until yb) if (isWhite(gx, gy)) white++ else if (isDark(gx, gy)) dark++
+            // Columns through the digit itself count too, otherwise the box splits into two halves (website Build 868).
+            val n = white.toDouble() / (yb - ya)
+            val d = dark.toDouble() / (yb - ya)
+            if (n > 0.35 || (n > 0.14 && n + d > 0.65)) cols.add(gx)
         }
         if (cols.isEmpty()) return null
 
