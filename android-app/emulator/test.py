@@ -266,6 +266,7 @@ def _():
         raise SystemExit("The app is not running any more")
 
 
+print(adb("logcat", "-d", "-s", "SlengineLive", check=False)[-3000:])
 if failed:
     raise SystemExit("FAILED: " + ", ".join(failed))
 print("ALL OK")

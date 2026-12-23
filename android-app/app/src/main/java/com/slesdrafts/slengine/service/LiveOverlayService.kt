@@ -269,6 +269,9 @@ class LiveOverlayService : Service() {
             val interval = if (nonDraftStreak >= 20) 850L else 190L
             if (isProcessingFrame || now - lastFrameMs < interval) {
                 img.close()
+                // This may have been the last picture for a while (Android sends none of a still screen): ask for one more.
+                mainHandler.removeCallbacks(askForPicture)
+                mainHandler.postDelayed(askForPicture, 400L)
                 return@setOnImageAvailableListener
             }
 
@@ -488,6 +491,13 @@ class LiveOverlayService : Service() {
     @Volatile private var lastHudMoveMs = 0L
     /** Pictures right after a move are skipped; on a still screen this redraw brings the next one. */
     private val redrawAfterMove = Runnable { hudView?.invalidate() }
+    private val askForPicture = Runnable { hudView?.invalidate() }
+    /** One line two seconds after the last move, for error reports and the emulator test. */
+    private val logState = Runnable {
+        val now = SystemClock.elapsedRealtime()
+        android.util.Log.i("SlengineLive", "state: last picture ${now - lastImageMs} ms, last read ${now - lastFrameMs} ms, busy=$isProcessingFrame, " +
+            "noDraft=$nonDraftStreak, areas=${draftAreas != null}, window=${hudNormRect != null}, open=${openPlaces.picks}/${openPlaces.bans}, notice=${coveredPlace()?.kind}")
+    }
     // Main thread only from here on.
     private var draftAreas: DraftAreas? = null
     private var openPlaces = DraftStateTracker.Open()
@@ -744,6 +754,8 @@ class LiveOverlayService : Service() {
         lastHudMoveMs = SystemClock.elapsedRealtime()
         mainHandler.removeCallbacks(redrawAfterMove)
         mainHandler.postDelayed(redrawAfterMove, 320L)
+        mainHandler.removeCallbacks(logState)
+        mainHandler.postDelayed(logState, 2_000L)
         hudNormRect = RectF(p.x / sw, p.y / sh, (p.x + p.width) / sw, (p.y + p.height) / sh)
         refreshNotice()
     }
@@ -818,6 +830,8 @@ class LiveOverlayService : Service() {
         stateCollectJob = null
         moveAnimator?.cancel()
         mainHandler.removeCallbacks(redrawAfterMove)
+        mainHandler.removeCallbacks(askForPicture)
+        mainHandler.removeCallbacks(logState)
         draftAreas = null
         hudView?.let { v ->
             try {
