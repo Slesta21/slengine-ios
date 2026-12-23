@@ -3,9 +3,20 @@ import Foundation
 /// App language. German and English are written in the code; the other nine come from `sprachen.json`
 /// (English text → translation, `#` = number, `$` = name), the same format as on the website.
 enum SlesLang {
-    static let all: [(code: String, name: String)] = [
-        ("de", "Deutsch"), ("en", "English"), ("es", "Español"), ("pt", "Português"), ("pl", "Polski"), ("fr", "Français"),
-        ("it", "Italiano"), ("uk", "Українська"), ("ja", "日本語"), ("tr", "Türkçe"), ("ar", "العربية")
+    struct Language { let code: String; let name: String }
+
+    static let all: [Language] = [
+        Language(code: "de", name: "Deutsch"),
+        Language(code: "en", name: "English"),
+        Language(code: "es", name: "Español"),
+        Language(code: "pt", name: "Português"),
+        Language(code: "pl", name: "Polski"),
+        Language(code: "fr", name: "Français"),
+        Language(code: "it", name: "Italiano"),
+        Language(code: "uk", name: "Українська"),
+        Language(code: "ja", name: "日本語"),
+        Language(code: "tr", name: "Türkçe"),
+        Language(code: "ar", name: "العربية")
     ]
 
     private struct Pattern { let regex: NSRegularExpression; let tokens: [Character]; let target: String }
@@ -67,7 +78,7 @@ enum SlesLang {
         if core.contains("\n") { // two-line title: the break stays after the first sentence
             guard let hit = find(core.replacingOccurrences(of: "\n", with: " ")) else { return nil }
             guard let r = hit.range(of: "[.。] ?", options: .regularExpression) else { return hit }
-            return hit[..<r.upperBound].trimmingCharacters(in: .whitespaces) + "\n" + hit[r.upperBound...]
+            return String(hit[..<r.upperBound]).trimmingCharacters(in: .whitespaces) + "\n" + String(hit[r.upperBound...])
         }
         if let hit = table[core] { return hit }
         let whole = NSRange(core.startIndex..., in: core)
