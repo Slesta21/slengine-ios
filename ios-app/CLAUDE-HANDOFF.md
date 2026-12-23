@@ -47,3 +47,17 @@ Zwei Modi per 1-Tap umschaltbar (`Voll` `800×540` und `Kompakt` `800×310`):
 
 - **XcodeGen:** `ios-app/project.yml` bindet alle `.swift`-Dateien unter `Shared/`, `Slengine/`, `SlengineBroadcast/` und alle PNGs in `Resources/OfficialAssets/` automatisch ein.
 - **GitHub Actions:** `.github/workflows/build-ios-ipa.yml` (`macos-15`) → Artifact `Slengine-iOS-IPA.zip` → per **`iloader`** über USB-C aufs iPad laden.
+
+---
+
+## 5. Oberfläche (seit 23.12.)
+
+- Vorbild ist die Slengine auf der Website, Android sieht gleich aus. Bausteine: `Views/SlesParts.swift` (Schrift `.sles`, eigene Icons `GlyphIcon`, Knöpfe, Schalter, `SlesSheet` liegt in `SlengineDetailViews.swift`), Hauptbildschirm: `Views/DraftScreen.swift` und `ContentView.swift`.
+- Keine SF Symbols, keine grünen Schalter, keine Verläufe. Farbe nur für Daten. Texte immer deutsch und englisch (`\.slesEnglish`).
+- Prozentzahl je Vorschlag kommt vom Server (`nach`, `nachP`), fehlt sie, gilt der alte Wert.
+- Die PiP-Vorschau in `BroadcastControlCard` muss sichtbar bleiben, sonst startet Bild-in-Bild nicht.
+
+## 6. Prüfen ohne Gerät
+
+- `.github/workflows/ios-screenshots.yml` baut für den Simulator und startet die App mit `SLES_DEMO`: `Slengine/DemoShots.swift` zeichnet alle Bildschirme aus echten Serverantworten (`android-app/app/src/test/resources/ui`). Bilder liegen als Artefakt `ios-pictures` am Lauf.
+- Derselbe Lauf prüft die Bilderkennung mit den gemeinsamen Screenshots aus `android-app/app/src/test/resources/screens`, Soll-Werte in `soll.json`. Falscher Name = Fehler, ungelesen = nur gezählt. Neue Bilder immer dort eintragen, damit alle drei Erkennungen (Website, Android, iOS) dasselbe prüfen.
