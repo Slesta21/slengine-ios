@@ -81,6 +81,11 @@ def overlay():
     return any(PKG in l and "MainActivity" not in l for l in sh("dumpsys window windows | grep -E 'Window #'").splitlines())
 
 
+def install(*a):
+    adb("install", *a)
+    time.sleep(10)  # Android stops the package once more shortly after an install
+
+
 def app():
     sh(f"am start -n {PKG}/.MainActivity >/dev/null")
     time.sleep(2)
@@ -96,90 +101,131 @@ sh("settings put global window_animation_scale 0; settings put global transition
 sh("settings put secure immersive_mode_confirmations confirmed", check=False)
 sh("wm size 923x2000; wm density 370")
 adb("logcat", "-c", check=False)
-if os.path.exists("old.apk"):  # 0. Update over the version that people have installed
-    adb("install", "old.apk")
-    sh(f"am start -W -n {PKG}/.MainActivity >/dev/null", check=False)
-    time.sleep(8)
-    adb("logcat", "-c", check=False)
-    adb("install", "-r", APK)
-    app()
-    need("Start live", 60)
-    alive()
-    print("update over the old version: OK")
-    adb("uninstall", PKG)
-adb("install", "-r", APK)
-adb("install", "-r", SCREEN)
+failed = []
+
+
+def part(name):
+    """Runs a part at once; the other parts still run after a failure, the run fails at the end."""
+    def run(f):
+        try:
+            f()
+            alive()
+            print(f"{name}: OK")
+        except (SystemExit, subprocess.TimeoutExpired) as e:
+            failed.append(name)
+            print(f"{name}: FAILED - {e}")
+            adb("logcat", "-b", "crash", "-c", check=False)
+    return run
+
+
+if os.path.exists("old.apk"):
+    @part("update over the installed version")
+    def _():
+        install("old.apk")
+        app()
+        p = find("Allow", 8)  # the old version asks for notifications at its first start
+        if p:
+            sh(f"input tap {p[0]} {p[1]}")
+            time.sleep(2)
+        adb("logcat", "-b", "crash", "-c", check=False)
+        install("-r", APK)
+        app()
+        need("Start live|Live starten", 60)
+        shot("updated")
+    adb("uninstall", PKG, check=False)
+install("-r", APK)
+install("-r", SCREEN)
 adb("logcat", "-c", check=False)
 
-# 1. First start: phone language (English), every page opens
-app()
-need("Start live", 60)
-time.sleep(4)
-shot("start")
-for tab, text in (("History", "Recent drafts"), ("Me", "Your profile"), ("Settings", "Language")):
-    tap(tab)
-    need(text)
-    shot(tab.lower())
-tap("Deutsch"); need("Einstellungen"); tap("English")
-tap("Draft")
 
-# 2. By hand: map, bans, picks, answer of the Slengine
-tap("Manual"); need("Enter bans")
-tap("Go to picks")
-tap("8-Bit")
-time.sleep(5)
-shot("manual")
-need("Pick 2/6")
-tap("Close")
+@part("first start and pages")  # phone language (English)
+def _():
+    app()
+    need("Start live", 60)
+    time.sleep(4)
+    shot("start")
+    if find("Allow", 1):
+        raise SystemExit("The app asks for a right before anything was tapped")
+    for tab, text in (("History", "Recent drafts"), ("Me", "Your profile"), ("Settings", "Language")):
+        tap(tab)
+        need(text)
+        shot(tab.lower())
+    tap("Deutsch"); need("Einstellungen"); tap("English")
+    tap("Draft")
 
-# 3. Live: without the overlay right the system page opens, with it the capture dialog
-tap("Start live")
-time.sleep(2)
-shot("overlay-right")
-sh(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow")
-sh("input keyevent BACK")
-time.sleep(3)
-for _ in range(4):  # notification question, then the capture dialog
-    p = find("Allow|Start now|Start recording|Start|Share screen|Next", 8)
-    if p is None:
-        break
-    shot("dialog")
-    sh(f"input tap {p[0]} {p[1]}")
+
+@part("draft by hand")
+def _():
+    app()
+    tap("Manual"); need("Enter bans")
+    tap("Go to picks")
+    tap("8-Bit")
+    time.sleep(5)
+    shot("manual")
+    need("Pick 2/6")
+    tap("Close")
+
+
+@part("start live")  # without the overlay right the system page opens, with it the capture dialog
+def _():
+    app()
+    tap("Start live")
+    time.sleep(2)
+    shot("overlay-right")
+    sh(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow")
+    sh("input keyevent BACK")
     time.sleep(3)
-alive()
-if not overlay():
-    shot("no-overlay")
-    raise SystemExit("The floating window is missing after Start live")
-need("Live|Stop live")
-shot("live-waiting")
+    for _ in range(4):  # notification question, then the capture dialog
+        p = find("Allow|Start now|Start recording|Start|Share screen|Next", 8)
+        if p is None:
+            break
+        shot("dialog")
+        sh(f"input tap {p[0]} {p[1]}")
+        time.sleep(3)
+    alive()
+    if not overlay():
+        shot("no-overlay")
+        raise SystemExit(f"The floating window is missing after Start live. Visible: {texts()}")
+    need("Live|Stop live")
+    shot("live-waiting")
 
-# 4. A draft on the screen is read and shown
-screen("phone-pick-gemgrab-gemfort-hover.jpg", 25)
-shot("live-phone")
-app()
-need("Gem Fort", 10)
-shot("live-phone-app")
 
-# 5. Tablet format while Live is running: five picks
-sh("wm size 1396x2000; wm density 320")
-screen("ipad-pick-knockout-flaringphoenix.jpg", 30)
-shot("live-tablet")
-app()
-need("Flaring Phoenix", 10)
-found = [k for k in ("Mandy", "Max", "Barley", "Najia", "Berry") if find(k, 4)]
-shot("live-tablet-app")
-print("read picks:", found)
-if len(found) < 5:
-    raise SystemExit(f"only {found} of 5 picks were read")
+@part("live reads a phone draft")
+def _():
+    screen("phone-pick-gemgrab-gemfort-hover.jpg", 25)
+    shot("live-phone")
+    app()
+    need("Gem Fort", 10)
+    shot("live-phone-app")
 
-# 6. Stop, then start again (old and new capture must not mix)
-tap("Live|Stop live", 10)
-time.sleep(3)
-if overlay():
-    raise SystemExit("The floating window stays after Stop live")
-alive()
-print("texts at the end:", texts())
-shot("stopped")
-if sh(f"pidof {PKG}", check=False).strip() == "":
-    raise SystemExit("The app is not running any more")
-print("OK")
+
+@part("live reads a tablet draft")  # the format changes while Live is running: five picks
+def _():
+    sh("wm size 1396x2000; wm density 320")
+    screen("ipad-pick-knockout-flaringphoenix.jpg", 30)
+    shot("live-tablet")
+    app()
+    need("Flaring Phoenix", 10)
+    found = [k for k in ("Mandy", "Max", "Barley", "Najia", "Berry") if find(k, 4)]
+    shot("live-tablet-app")
+    print("read picks:", found)
+    if len(found) < 5:
+        raise SystemExit(f"only {found} of 5 picks were read")
+
+
+@part("stop live")
+def _():
+    app()
+    tap("Live|Stop live", 10)
+    time.sleep(3)
+    if overlay():
+        raise SystemExit("The floating window stays after Stop live")
+    print("texts at the end:", texts())
+    shot("stopped")
+    if sh(f"pidof {PKG}", check=False).strip() == "":
+        raise SystemExit("The app is not running any more")
+
+
+if failed:
+    raise SystemExit("FAILED: " + ", ".join(failed))
+print("ALL OK")
