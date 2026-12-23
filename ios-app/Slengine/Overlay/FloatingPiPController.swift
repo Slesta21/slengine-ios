@@ -1396,11 +1396,11 @@ final class FloatingPiPController: NSObject, ObservableObject {
         UIBezierPath(roundedRect: CGRect(x: box.minX + padX + splitW + 1.5, y: barY, width: max(8, innerW - splitW - 1.5), height: 6), cornerRadius: 3).fill()
 
         let verdictPrefix: String
-        if setBlue >= 62 { verdictPrefix = eng ? "Clear lead · likely " : "Klar vorn · wahrsch. " }
-        else if setBlue >= 53 { verdictPrefix = eng ? "Narrow lead · likely " : "Knapp vorn · wahrsch. " }
-        else if setBlue >= 47 { verdictPrefix = eng ? "Even set · likely " : "Offen · wahrsch. " }
-        else if setBlue >= 38 { verdictPrefix = eng ? "Narrowly behind · likely " : "Knapp hinten · wahrsch. " }
-        else { verdictPrefix = eng ? "Clearly behind · likely " : "Klar hinten · wahrsch. " }
+        if setBlue >= 60 { verdictPrefix = eng ? "Clearly ahead · most likely " : "Klar vorn · am ehesten " }
+        else if setBlue >= 54 { verdictPrefix = eng ? "Slightly ahead · most likely " : "Leicht vorn · am ehesten " }
+        else if setBlue > 46 { verdictPrefix = eng ? "Even · most likely " : "Ausgeglichen · am ehesten " }
+        else if setBlue > 40 { verdictPrefix = eng ? "Slightly behind · most likely " : "Leicht hinten · am ehesten " }
+        else { verdictPrefix = eng ? "Clearly behind · most likely " : "Klar hinten · am ehesten " }
         let spacedLikely = bo3.mostLikelyLabel.replacingOccurrences(of: ":", with: " : ")
         ("\(verdictPrefix)\(spacedLikely)" as NSString).draw(
             in: CGRect(x: box.minX + padX, y: barY + 13, width: innerW, height: 18),

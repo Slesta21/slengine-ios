@@ -712,3 +712,13 @@ final class AccountEloService: ObservableObject {
         recomputeEstimateFromStoredOrAccount()
     }
 }
+
+#if targetEnvironment(simulator)
+extension AccountEloService {
+    /// Only for the pictures in `DemoShots`.
+    func setDemo(account: ConnectedAccount?, estimate: RankedEloEstimate?) {
+        activeAccount = account
+        eloEstimate = estimate
+    }
+}
+#endif

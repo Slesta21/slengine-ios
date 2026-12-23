@@ -330,7 +330,7 @@ struct LiveBridgePayload: Codable, Equatable {
 
         let activeChance: Double
         if let top = evaluation.topPick {
-            activeChance = top.winChance
+            activeChance = top.shownChance
         } else {
             activeChance = evaluation.blueWinChance
         }
@@ -427,7 +427,7 @@ struct LiveBridgePayload: Codable, Equatable {
                 counterGain: rec.counterRankGain,
                 partnerKey: altPartnerKey,
                 partnerName: altPartnerName,
-                deltaText: SlengineAnalytics.formatPoints(rec.winChance - teamChanceBefore, english: english)
+                deltaText: SlengineAnalytics.formatPoints(rec.shownChance - teamChanceBefore, english: english)
             )
         }
 
@@ -437,7 +437,7 @@ struct LiveBridgePayload: Codable, Equatable {
         var instantDeltaText: String? = nil
         if let top {
             let teamBefore = (evaluation.activeTeam == .red) ? (1.0 - evaluation.blueWinChance) : evaluation.blueWinChance
-            let delta = top.winChance - teamBefore
+            let delta = top.shownChance - teamBefore
             if abs(delta) >= 0.005 {
                 instantDeltaText = SlengineAnalytics.formatPoints(delta, english: english)
             }
@@ -639,7 +639,7 @@ struct LiveBridgePayload: Codable, Equatable {
             let rec = evaluation.recommendations[idx]
             let loss = max(0.0, best.winChance - rec.winChance)
             let grade = PickGrade.classify(loss: loss, rank: idx + 1, gap: gap)
-            let delta = rec.winChance - teamBefore
+            let delta = rec.shownChance - teamBefore
             return HoverPreGrade(
                 brawlerKey: canon,
                 grade: grade,

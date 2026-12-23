@@ -27,7 +27,7 @@ enum PickGrade: String, Codable, Hashable, CaseIterable {
 
     func label(english: Bool = false) -> String {
         switch self {
-        case .brill: return english ? "Brilliant – clearly the best move" : "Brillant – klar der beste Zug"
+        case .brill: return english ? "Brilliant" : "Brillant"
         case .best: return english ? "Best move" : "Bester Zug"
         case .gut: return english ? "Strong" : "Stark"
         case .komf: return english ? "Comfort pick" : "Komfort-Pick"
@@ -73,7 +73,7 @@ struct PickHistoryEntry: Identifiable, Codable, Hashable {
     let loss: Double              // verlust: best.wert - picked.wert (>= 0)
     let gap: Double               // z[0].wert - z[1].wert
     let deltaFromBefore: Double   // team win chance after - before (signed, e.g. +0.042)
-    let blueChanceAfter: Double   // pA after this pick (for win-chance curve)
+    var blueChanceAfter: Double   // pA after this pick (for win-chance curve)
     let bestAlternativeKey: String?
     let grade: PickGrade
 
@@ -176,10 +176,10 @@ enum SlengineStyle: String, Codable, CaseIterable, Identifiable {
 
     func title(english: Bool = false) -> String {
         switch self {
-        case .zahlen: return english ? "Numbers" : "Zahlen"
+        case .zahlen: return english ? "Win" : "Gewinnen"
         case .sicher: return english ? "Safe" : "Sicher"
-        case .konter: return english ? "Counter" : "Konter"
-        case .team: return english ? "Team" : "Team"
+        case .konter: return "Counter"
+        case .team: return "Teamplay"
         case .meta: return english ? "Meta" : "Meta"
         case .auto: return english ? "Auto" : "Auto"
         }
@@ -194,7 +194,7 @@ enum SlengineModelKind: String, Codable, CaseIterable, Identifiable {
 
     func title(english: Bool = false) -> String {
         switch self {
-        case .ranked: return english ? "Ranked + Pro" : "Mix"
+        case .ranked: return "Ranked + Pro"
         case .pro: return "Pro"
         }
     }

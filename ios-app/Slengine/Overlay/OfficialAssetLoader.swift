@@ -94,7 +94,7 @@ struct OfficialLogoMarkView: View {
                             .stroke(SlesdraftsTheme.green.opacity(0.6), lineWidth: 1.5)
                     )
                 Text("S")
-                    .font(.system(size: size * 0.54, weight: .heavy))
+                    .font(.sles(size * 0.54, .heavy))
                     .foregroundStyle(SlesdraftsTheme.textPrimary)
             }
         }

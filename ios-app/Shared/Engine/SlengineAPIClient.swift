@@ -175,6 +175,25 @@ final class SlengineAPIClient {
         let activeSide: String = (activeTeam == .red) ? "b" : "a"
         // POST is reserved for slesdrafts.com (origin check since Build 745), so the apps use the open GET API.
         let json = try await fetchEngine(draft: draft, settings: settings, side: activeSide, limit: 40, full: true)
+        let evaluation = parse(
+            json: json, draft: draft, settings: settings, p11Keys: p11Keys, favoriteKeys: favoriteKeys,
+            latencyMs: Int((Date().timeIntervalSince(start) * 1000.0).rounded())
+        )
+        storeEvalCache(key: cacheKey, evaluation: evaluation)
+        return evaluation
+    }
+
+    /// Turns one server answer into an evaluation, without any network access.
+    func parse(
+        json: [String: Any],
+        draft: DraftSnapshot,
+        settings: SlengineSettings = SlengineSettings(),
+        p11Keys: Set<String> = [],
+        favoriteKeys: Set<String> = [],
+        latencyMs: Int = 0
+    ) -> SlengineEvaluation {
+        let activeTeam = draft.currentTurnTeam
+        let activeSide: String = (activeTeam == .red) ? "b" : "a"
         let blueWinChance = Self.number(json["chance"]) ?? 0.5
         let confidence = extractConfidence(json["sicher"].map { ["v": $0] })
         let zuegeEntry: [String: Any]? = draft.totalPicks < 6 ? ["v": json["vorschlaege"] ?? [Any]()] : nil
@@ -220,7 +239,7 @@ final class SlengineAPIClient {
                     let overallBest = fullMetaExtracted.first
                     let filteredOnly = fullMetaExtracted.filter { allowedPool.contains(BrawlerCatalog.canonicalKey($0.key)) }
                     if let bestAny = overallBest, let bestFiltered = filteredOnly.first, bestAny.key != bestFiltered.key {
-                        let diff = max(0.0, (bestAny.winChance - bestFiltered.winChance) * 100.0)
+                        let diff = max(0.0, (bestAny.shownChance - bestFiltered.shownChance) * 100.0)
                         if diff >= 0.3 {
                             p11LostPoints = diff
                             p11SkippedBest = bestAny.displayName
@@ -258,13 +277,11 @@ final class SlengineAPIClient {
                 matchups = nil
             }
 
-            // Reasons, counters and last-pick danger came from POST-only calls; the GET API does not offer them.
             let topAdvantage: AdvantageBreakdown? = nil
 
             let banRecs = draft.phase == .ban ? banRecommendations(for: draft, english: settings.english) : []
-            let ms = Int((Date().timeIntervalSince(start) * 1000.0).rounded())
 
-            let evaluation = SlengineEvaluation(
+            return SlengineEvaluation(
                 mapKey: draft.mapKey,
                 mapName: draft.mapName,
                 modeKey: draft.modeKey,
@@ -277,12 +294,10 @@ final class SlengineAPIClient {
                 banRecommendations: banRecs,
                 topAdvantage: topAdvantage,
                 matchups: matchups,
-                latencyMs: ms,
+                latencyMs: latencyMs,
                 p11LostWinPoints: p11LostPoints,
                 p11SkippedBestName: p11SkippedBest
             )
-            storeEvalCache(key: cacheKey, evaluation: evaluation)
-            return evaluation
         }
     }
 
@@ -415,7 +430,8 @@ final class SlengineAPIClient {
             URLQueryItem(name: "n", value: String(max(1, min(40, limit)))),
             URLQueryItem(name: "modell", value: settings.model.rawValue),
             URLQueryItem(name: "stil", value: settings.style.rawValue),
-            URLQueryItem(name: "fak", value: fak)
+            URLQueryItem(name: "fak", value: fak),
+            URLQueryItem(name: "lang", value: settings.english ? "en" : "de")
         ]
         if settings.rankBlue > 0 { items.append(URLQueryItem(name: "ra", value: String(settings.rankBlue))) }
         if settings.rankRed > 0 { items.append(URLQueryItem(name: "rb", value: String(settings.rankRed))) }
@@ -501,6 +517,18 @@ final class SlengineAPIClient {
                 partner = firstStep.key
             }
 
+            // Fields since website build 885; older answers fall back to `sieg`.
+            let after = Self.number(item[partner != nil ? "nachP" : "nach"])
+            let reasons: [PickReason] = ((item["gr"] as? [[String: Any]]) ?? []).compactMap { g in
+                guard let text = g["x"] as? String, (Self.number(g["p"]) ?? 0) == 1 else { return nil }
+                return PickReason(type: (g["t"] as? String) ?? "map", value: 0.01, text: text)
+            }
+            var danger: LastPickDanger?
+            if let g = item["gefahr"] as? [String: Any], let k = g["k"] as? String, let cost = Self.number(g["p"]) {
+                let counter = BrawlerCatalog.canonicalKey(k)
+                danger = LastPickDanger(counterKey: counter, counterName: BrawlerCatalog.displayName(for: counter), cost: cost)
+            }
+
             out.append(
                 PickRecommendation(
                     key: key,
@@ -509,10 +537,11 @@ final class SlengineAPIClient {
                     instantChance: min(0.99, max(0.01, jetzt)),
                     expectedLine: lineSteps,
                     gamesCount: n,
-                    reasons: [],
+                    reasons: reasons,
                     partnerKey: partner,
-                    counterRankGain: 0,
-                    lastPickDanger: nil
+                    counterRankGain: Int(Self.number(item["kt"]) ?? 0),
+                    lastPickDanger: danger,
+                    chanceAfter: after.map { min(0.99, max(0.01, $0)) }
                 )
             )
         }
@@ -569,6 +598,11 @@ final class SlengineAPIClient {
             if (counts[candidate.key] ?? 0) >= 2 || (counts[validPartner] ?? 0) >= 2 { continue }
             if result.isEmpty && teamHasThrower && isThrower(candidate.key) { continue }
 
+            // The server counted its own partner; with another one its number and line no longer fit.
+            if validPartner != rec.partnerKey {
+                candidate.chanceAfter = nil
+                candidate.expectedLine = []
+            }
             candidate.partnerKey = validPartner
             seenPairs.insert(pairSig)
             counts[candidate.key, default: 0] += 1

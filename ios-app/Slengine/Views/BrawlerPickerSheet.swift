@@ -10,6 +10,7 @@ struct BrawlerPickerSheet: View {
     let onSelect: (String?) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.slesEnglish) private var en
     @State private var searchText: String = ""
     @State private var selectedRole: BrawlerRole?
     @State private var onlyMains: Bool = false
@@ -42,12 +43,12 @@ struct BrawlerPickerSheet: View {
                 // Role filter pills with official bundled Slesdrafts role icons + "Mains" Comfort filter
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        rolePill(title: "Alle", role: nil, isMainsPill: false)
+                        rolePill(title: en ? "All" : "Alle", role: nil, isMainsPill: false)
                         if !comfortKeys.isEmpty || onToggleComfort != nil {
-                            rolePill(title: "Mains", role: nil, isMainsPill: true)
+                            rolePill(title: en ? "Comfort" : "Komfort", role: nil, isMainsPill: true)
                         }
                         ForEach(BrawlerRole.allCases, id: \.self) { role in
-                            rolePill(title: role.displayNameDE, role: role, isMainsPill: false)
+                            rolePill(title: role.name(english: en), role: role, isMainsPill: false)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -77,7 +78,7 @@ struct BrawlerPickerSheet: View {
 
                                             if let pw = power, pw > 0 {
                                                 Text("P\(pw)")
-                                                    .font(.system(size: 9, weight: .black))
+                                                    .font(.sles(9, .black))
                                                     .monospacedDigit()
                                                     .foregroundStyle(pw >= 11 ? Color.black : SlesdraftsTheme.textPrimary)
                                                     .padding(.horizontal, 4)
@@ -96,7 +97,7 @@ struct BrawlerPickerSheet: View {
                                             toggle(info.key)
                                         } label: {
                                             Image(systemName: isMain ? "heart.fill" : "heart")
-                                                .font(.system(size: 11, weight: .bold))
+                                                .font(.sles(11, .bold))
                                                 .foregroundStyle(isMain ? Color(hex: 0xF9A8D4) : SlesdraftsTheme.textMuted)
                                                 .padding(4)
                                                 .background(Color.black.opacity(0.78))
@@ -108,7 +109,7 @@ struct BrawlerPickerSheet: View {
                                 }
 
                                 Text(info.displayName)
-                                    .font(.system(size: 11.5, weight: isCurrent ? .bold : .medium))
+                                    .font(.sles(11.5, isCurrent ? .bold : .medium))
                                     .foregroundStyle(isAlreadyUsed ? SlesdraftsTheme.textMuted : SlesdraftsTheme.textPrimary)
                                     .lineLimit(1)
                             }
@@ -120,19 +121,19 @@ struct BrawlerPickerSheet: View {
             }
             .padding(.top, 8)
             .background(SlesdraftsTheme.background.ignoresSafeArea())
-            .navigationTitle(target.title)
+            .navigationTitle(target.title(english: en))
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Brawler suchen")
+            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: en ? "Search brawler" : "Brawler suchen")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Abbrechen") {
+                    Button(en ? "Cancel" : "Abbrechen") {
                         dismiss()
                     }
                     .foregroundStyle(SlesdraftsTheme.textSecondary)
                 }
                 if currentKey != nil {
                     ToolbarItem(placement: .destructiveAction) {
-                        Button("Leeren") {
+                        Button(en ? "Clear" : "Leeren") {
                             onSelect(nil)
                         }
                         .foregroundStyle(SlesdraftsTheme.red)
@@ -157,7 +158,7 @@ struct BrawlerPickerSheet: View {
             HStack(spacing: 5) {
                 if isMainsPill {
                     Image(systemName: "heart.fill")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.sles(11, .bold))
                         .foregroundStyle(isSelected ? Color.black : Color(hex: 0xF9A8D4))
                 } else if let role, let icon = OfficialAssetLoader.shared.roleIcon(for: role) {
                     Image(uiImage: icon)
@@ -167,7 +168,7 @@ struct BrawlerPickerSheet: View {
                         .frame(width: 14, height: 14)
                 }
                 Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.sles(12.5, .semibold))
                     .foregroundStyle(isSelected ? Color.black : SlesdraftsTheme.textSecondary)
             }
             .padding(.horizontal, 12)

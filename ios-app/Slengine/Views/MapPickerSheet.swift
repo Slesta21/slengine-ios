@@ -6,6 +6,7 @@ struct MapPickerSheet: View {
     let onSelect: (DraftMapInfo) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.slesEnglish) private var en
     @State private var searchText: String = ""
 
     private var groupedByMode: [(modeKey: String, modeName: String, modeHex: UInt32, items: [DraftMapInfo])] {
@@ -46,12 +47,12 @@ struct MapPickerSheet: View {
                                         height: 40
                                     )
                                     Text(map.name)
-                                        .font(.system(size: 15, weight: map.key == selectedMapKey ? .bold : .medium))
+                                        .font(.sles(15, map.key == selectedMapKey ? .bold : .medium))
                                         .foregroundStyle(SlesdraftsTheme.textPrimary)
                                     Spacer()
                                     if map.key == selectedMapKey {
                                         Image(systemName: "checkmark")
-                                            .font(.system(size: 13, weight: .bold))
+                                            .font(.sles(13, .bold))
                                             .foregroundStyle(SlesdraftsTheme.green)
                                     }
                                 }
@@ -62,7 +63,7 @@ struct MapPickerSheet: View {
                         HStack(spacing: 6) {
                             OfficialModeIconView(modeKey: group.modeKey, size: 15)
                             Text(group.modeName)
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.sles(12, .bold))
                                 .foregroundStyle(SlesdraftsTheme.textSecondary)
                         }
                     }
@@ -70,12 +71,12 @@ struct MapPickerSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(SlesdraftsTheme.background.ignoresSafeArea())
-            .navigationTitle("Map wählen")
+            .navigationTitle(en ? "Choose map" : "Map wählen")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Map oder Modus suchen")
+            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: en ? "Search map or mode" : "Map oder Modus suchen")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Schließen") {
+                    Button(en ? "Close" : "Schließen") {
                         dismiss()
                     }
                     .foregroundStyle(SlesdraftsTheme.textSecondary)

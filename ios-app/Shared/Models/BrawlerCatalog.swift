@@ -9,6 +9,17 @@ enum BrawlerRole: String, Codable, CaseIterable, Hashable {
     case antiTank = "AntiTank"
     case assassin = "SpA"
 
+    func name(english: Bool) -> String {
+        guard english else { return displayNameDE }
+        switch self {
+        case .thrower: return "Thrower"
+        case .control: return "Control"
+        case .assassin: return "Assassin"
+        case .antiTank: return "Anti-tank"
+        default: return displayNameDE
+        }
+    }
+
     var displayNameDE: String {
         switch self {
         case .tank: return "Tank"

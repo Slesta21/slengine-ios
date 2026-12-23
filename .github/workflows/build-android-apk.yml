@@ -35,7 +35,7 @@ jobs:
 
       - name: Run JVM unit tests
         working-directory: android-app
-        run: gradle :app:testReleaseUnitTest --no-daemon --stacktrace
+        run: gradle :app:testReleaseUnitTest testDebugUnitTest --no-daemon --stacktrace
 
       - name: Upload test report
         if: always()

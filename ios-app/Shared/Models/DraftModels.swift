@@ -162,12 +162,22 @@ struct PickRecommendation: Identifiable, Hashable {
     let displayName: String
     let winChance: Double         // 0.0...1.0 for the acting team (`wert` / `sieg`)
     let instantChance: Double     // 0.0...1.0 immediate win chance (`jetzt`)
-    let expectedLine: [LineStep]  // Expected continuation picks (`linie`)
+    var expectedLine: [LineStep]  // Expected continuation picks (`linie`)
     let gamesCount: Int
     var reasons: [PickReason]
     var partnerKey: String?       // Suggested 2nd pick on double-pick turns (`linie[0]` if same team)
     var counterRankGain: Int      // From `lvKonter`: places gained due to enemy picks (>= 10 highlighted)
     var lastPickDanger: LastPickDanger?
+    var chanceAfter: Double? = nil // Chance right after this pick (with partner), the number the website shows
+
+    /// What the apps show; `winChance` (look-ahead) only decides order and grades.
+    var shownChance: Double { chanceAfter ?? winChance }
+
+    /// Expected answers after this pick, without the own partner of a double pick.
+    var nextSteps: [LineStep] {
+        if let p = partnerKey, expectedLine.first?.key == p { return Array(expectedLine.dropFirst()) }
+        return expectedLine
+    }
 
     var id: String {
         if let p = partnerKey { return "\(key)+\(p)" }
@@ -175,7 +185,7 @@ struct PickRecommendation: Identifiable, Hashable {
     }
 
     var winPercentInt: Int {
-        Int((winChance * 100.0).rounded())
+        Int((shownChance * 100.0).rounded())
     }
 
     var portraitURL: URL? {

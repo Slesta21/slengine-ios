@@ -16,11 +16,11 @@ enum SlotPickerTarget: Identifiable {
         }
     }
 
-    var title: String {
+    func title(english: Bool) -> String {
         switch self {
-        case .bluePick(let i): return "Blau · Pick \(i + 1)"
-        case .redPick(let i): return "Rot · Pick \(i + 1)"
-        case .ban(let i): return "Ban \(i + 1)"
+        case .bluePick(let i): return "\(english ? "Blue" : "Blau") · Pick \(i + 1)"
+        case .redPick(let i): return "\(english ? "Red" : "Rot") · Pick \(i + 1)"
+        case .ban(let i): return "\(i < 3 ? (english ? "Blue" : "Blau") : (english ? "Red" : "Rot")) · Ban \(i % 3 + 1)"
         }
     }
 }
@@ -458,7 +458,7 @@ final class SlengineViewModel: ObservableObject {
                     )
                 }
             }
-            pickHistory = synced
+            pickHistory = Self.withCurve(synced, now: payload.blueWinChance, draft: currentSnapshot)
         } else if payload.bluePicks.isEmpty && payload.redPicks.isEmpty && payload.phase != "finished" {
             pickHistory = []
         }
@@ -476,7 +476,7 @@ final class SlengineViewModel: ObservableObject {
                 refreshPiPOverlayMetadata()
                 // Enrich Matchup Matrix + Advantage Breakdown in the background (uses 5-min LRU cache)
                 let snapForEnrich = currentSnapshot
-                if !snapForEnrich.bluePicks.isEmpty && !snapForEnrich.redPicks.isEmpty {
+                if snapForEnrich.phase != .ban {
                     let activeSettings = settings
                     let p11Set = ownedP11Keys
                     let favSet = favoriteBrawlerKeys
@@ -690,6 +690,7 @@ final class SlengineViewModel: ObservableObject {
     func setFirstPick(_ team: TeamColor) {
         pushUndoSnapshot()
         firstPick = team
+        pickHistory = []
         triggerEvaluation()
     }
 
@@ -699,7 +700,8 @@ final class SlengineViewModel: ObservableObject {
         triggerEvaluation()
     }
 
-    func resetDraft() {
+    /// - Parameter bans: start with the bans (by hand) instead of the picks.
+    func resetDraft(bans: Bool = false) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         pushUndoSnapshot()
         isMapLockedManually = false
@@ -712,7 +714,7 @@ final class SlengineViewModel: ObservableObject {
         hoveringBlueKey = nil
         hoveringRedKey = nil
         pickHistory = []
-        phase = .pick
+        phase = bans ? .ban : .pick
         screenshotStatus = nil
         visionDebugImage = nil
         syncConfigToBroadcast()
@@ -720,10 +722,8 @@ final class SlengineViewModel: ObservableObject {
     }
 
     func assignBrawler(_ key: String?, to target: SlotPickerTarget) {
-        let before = currentSnapshot
         pushUndoSnapshot()
 
-        var newlyPicked: (key: String, team: TeamColor)? = nil
         switch target {
         case .bluePick(let i):
             guard i >= 0 && i < 3 else { return }
@@ -732,13 +732,8 @@ final class SlengineViewModel: ObservableObject {
             if isSlengineBroadcastActive {
                 manualBlueOverrides[i] = key
             }
-            if let key {
-                if phase == .ban { phase = .pick }
-                if old == nil { newlyPicked = (key, .blue) }
-            } else if let old {
-                let canon = BrawlerCatalog.canonicalKey(old)
-                pickHistory.removeAll { BrawlerCatalog.canonicalKey($0.brawlerKey) == canon }
-            }
+            if key != nil && phase == .ban { phase = .pick }
+            if old != nil { pickHistory = [] }
         case .redPick(let i):
             guard i >= 0 && i < 3 else { return }
             let old = redSlots[i]
@@ -746,25 +741,22 @@ final class SlengineViewModel: ObservableObject {
             if isSlengineBroadcastActive {
                 manualRedOverrides[i] = key
             }
-            if let key {
-                if phase == .ban { phase = .pick }
-                if old == nil { newlyPicked = (key, .red) }
-            } else if let old {
-                let canon = BrawlerCatalog.canonicalKey(old)
-                pickHistory.removeAll { BrawlerCatalog.canonicalKey($0.brawlerKey) == canon }
-            }
+            if key != nil && phase == .ban { phase = .pick }
+            if old != nil { pickHistory = [] }
         case .ban(let i):
             guard i >= 0 && i < 6 else { return }
             banSlots[i] = key
             if isSlengineBroadcastActive {
                 manualBanOverrides[i] = key
+            } else if phase == .ban && !banSlots.contains(nil) {
+                phase = .pick
             }
         }
         activeSlotTarget = nil
         if isSlengineBroadcastActive {
             syncConfigToBroadcast()
         }
-        triggerEvaluation(gradingPick: newlyPicked, beforeDraft: before)
+        triggerEvaluation()
     }
 
     func applyRecommendedPick(_ key: String) {
@@ -773,6 +765,7 @@ final class SlengineViewModel: ObservableObject {
             if let emptyIdx = banSlots.firstIndex(where: { $0 == nil }) {
                 pushUndoSnapshot()
                 banSlots[emptyIdx] = key
+                if !banSlots.contains(nil) { phase = .pick }
                 triggerEvaluation()
             }
             return
@@ -783,13 +776,13 @@ final class SlengineViewModel: ObservableObject {
             if let idx = blueSlots.firstIndex(where: { $0 == nil }) {
                 pushUndoSnapshot()
                 blueSlots[idx] = key
-                triggerEvaluation(gradingPick: (key, .blue), beforeDraft: before)
+                triggerEvaluation()
             }
         } else {
             if let idx = redSlots.firstIndex(where: { $0 == nil }) {
                 pushUndoSnapshot()
                 redSlots[idx] = key
-                triggerEvaluation(gradingPick: (key, .red), beforeDraft: before)
+                triggerEvaluation()
             }
         }
     }
@@ -817,13 +810,10 @@ final class SlengineViewModel: ObservableObject {
                 redSlots[idx2] = partnerKey
             }
         }
-        triggerEvaluation(gradingPick: (firstKey, turn), beforeDraft: before)
+        triggerEvaluation()
     }
 
-    func triggerEvaluation(
-        gradingPick: (key: String, team: TeamColor)? = nil,
-        beforeDraft: DraftSnapshot? = nil
-    ) {
+    func triggerEvaluation() {
         evalTask?.cancel()
         let snapshot = currentSnapshot
         let activeSettings = settings
@@ -833,18 +823,14 @@ final class SlengineViewModel: ObservableObject {
         evalTask = Task { [weak self] in
             await self?.performEvaluation(
                 snapshot: snapshot,
-                activeSettings: activeSettings,
-                gradingPick: gradingPick,
-                beforeDraft: beforeDraft
+                activeSettings: activeSettings
             )
         }
     }
 
     private func performEvaluation(
         snapshot: DraftSnapshot,
-        activeSettings: SlengineSettings,
-        gradingPick: (key: String, team: TeamColor)?,
-        beforeDraft: DraftSnapshot?
+        activeSettings: SlengineSettings
     ) async {
         let comfortSet = archiveStore.comfortBrawlerKeys
         let p11Set = ownedP11Keys
@@ -856,29 +842,12 @@ final class SlengineViewModel: ObservableObject {
                 p11Keys: p11Set,
                 favoriteKeys: favSet
             )
-            async let gradeFuture: PickHistoryEntry? = {
-                guard let picked = gradingPick, let before = beforeDraft else { return nil }
-                return await SlengineAPIClient.shared.gradePick(
-                    pickedKey: picked.key,
-                    team: picked.team,
-                    beforeDraft: before,
-                    afterDraft: snapshot,
-                    settings: activeSettings,
-                    comfortKeys: comfortSet
-                )
-            }()
-
             let result = try await evalFuture
-            let gradedEntry = await gradeFuture
             guard !Task.isCancelled else { return }
-
-            if let entry = gradedEntry {
-                let canon = BrawlerCatalog.canonicalKey(entry.brawlerKey)
-                pickHistory.removeAll { BrawlerCatalog.canonicalKey($0.brawlerKey) == canon }
-                pickHistory.append(entry)
-            }
             evaluation = result
             isEvaluating = false
+            await gradeMissingPicks(in: snapshot, settings: activeSettings, comfortKeys: comfortSet)
+            guard !Task.isCancelled else { return }
             if snapshot.phase == .finished {
                 archiveStore.recordCompletedDraft(
                     snapshot: snapshot,
@@ -917,6 +886,54 @@ final class SlengineViewModel: ObservableObject {
             isEvaluating = false
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Grades every pick that has no grade yet: both of a double pick, screenshots and swapped picks too.
+    private func gradeMissingPicks(in draft: DraftSnapshot, settings: SlengineSettings, comfortKeys: Set<String>) async {
+        let inDraft = Set((draft.bluePicks + draft.redPicks).map { BrawlerCatalog.canonicalKey($0) })
+        pickHistory.removeAll { !inDraft.contains(BrawlerCatalog.canonicalKey($0.brawlerKey)) }
+        guard !isSlengineBroadcastActive else { return }
+        let open = draft.bluePicks.map { ($0, TeamColor.blue) } + draft.redPicks.map { ($0, TeamColor.red) }
+        let entries = await withTaskGroup(of: PickHistoryEntry?.self) { group in
+            for (key, team) in open where historyEntry(for: key) == nil {
+                guard let around = draft.stateAround(pick: key, team: team) else { continue }
+                group.addTask {
+                    await SlengineAPIClient.shared.gradePick(
+                        pickedKey: key, team: team, beforeDraft: around.before, afterDraft: around.after,
+                        settings: settings, comfortKeys: comfortKeys
+                    )
+                }
+            }
+            var out: [PickHistoryEntry] = []
+            for await e in group { if let e { out.append(e) } }
+            return out
+        }
+        guard !Task.isCancelled else { return }
+        pickHistory = Self.inPickOrder(pickHistory + entries, draft: draft)
+    }
+
+    /// The history in the order in which the brawlers were picked.
+    var orderedHistory: [PickHistoryEntry] { Self.inPickOrder(pickHistory, draft: currentSnapshot) }
+
+    private static func inPickOrder(_ entries: [PickHistoryEntry], draft: DraftSnapshot) -> [PickHistoryEntry] {
+        func place(_ e: PickHistoryEntry) -> Int {
+            let keys = (e.team == .blue ? draft.bluePicks : draft.redPicks).map { BrawlerCatalog.canonicalKey($0) }
+            let numbers = draft.pickOrder.indices.filter { draft.pickOrder[$0] == e.team }
+            guard let i = keys.firstIndex(of: BrawlerCatalog.canonicalKey(e.brawlerKey)), i < numbers.count else { return 9 }
+            return numbers[i]
+        }
+        return entries.sorted { place($0) < place($1) }
+    }
+
+    /// The live extension sends only the change per pick, so the curve is counted back from the chance now.
+    private static func withCurve(_ entries: [PickHistoryEntry], now: Double, draft: DraftSnapshot) -> [PickHistoryEntry] {
+        var out = inPickOrder(entries, draft: draft)
+        var chance = now
+        for i in out.indices.reversed() {
+            out[i].blueChanceAfter = min(0.99, max(0.01, chance))
+            chance -= out[i].team == .blue ? out[i].deltaFromBefore : -out[i].deltaFromBefore
+        }
+        return out
     }
 
     // MARK: - Discord-Stream Compatibility Modes (iPad Auto-Screenshot Watcher & PC Wi-Fi Relay)
@@ -1054,18 +1071,9 @@ final class SlengineViewModel: ObservableObject {
                 pickHistory = []
             }
 
-            var newPick: (key: String, team: TeamColor)? = nil
-            if beforeDraft.mapKey == afterDraft.mapKey && afterDraft.totalPicks == beforeDraft.totalPicks + 1 {
-                if afterDraft.bluePicks.count == beforeDraft.bluePicks.count + 1, let k = afterDraft.bluePicks.last {
-                    newPick = (k, .blue)
-                } else if afterDraft.redPicks.count == beforeDraft.redPicks.count + 1, let k = afterDraft.redPicks.last {
-                    newPick = (k, .red)
-                }
-            }
-
             liveBridgeStatus = "Discord-Modus · \(selectedMap.name) (\(afterDraft.totalPicks)/6 Picks)"
             pipController.update(payload: .pendingEvaluation(from: afterDraft))
-            triggerEvaluation(gradingPick: newPick, beforeDraft: beforeDraft)
+            triggerEvaluation()
         }
     }
 
@@ -1085,7 +1093,7 @@ final class SlengineViewModel: ObservableObject {
                 guard let data = try await item.loadTransferable(type: Data.self),
                       let uiImage = UIImage(data: data),
                       let cgImage = normalizeOrientationCGImage(uiImage) else {
-                    screenshotStatus = "Bild konnte nicht geladen werden."
+                    screenshotStatus = settings.english ? "The picture could not be loaded." : "Bild konnte nicht geladen werden."
                     return
                 }
 
@@ -1119,11 +1127,11 @@ final class SlengineViewModel: ObservableObject {
                     return (snap, analysis, mapRes)
                 }.value
 
-                let (snapshot, analysis, mapRes) = outcome
+                let (_, analysis, mapRes) = outcome
                 visionDebugImage = VisionDebugRenderer.render(source: cgImage, analysis: analysis, mapResult: mapRes)
 
                 guard analysis.isDraftScreen else {
-                    screenshotStatus = "Kein Brawl-Stars-Draft im Screenshot erkannt (Tippe auf Diagnose)."
+                    screenshotStatus = settings.english ? "No Brawl Stars draft found in the screenshot." : "Kein Brawl-Stars-Draft im Screenshot erkannt."
                     return
                 }
 
@@ -1164,12 +1172,10 @@ final class SlengineViewModel: ObservableObject {
                     return (!b.isEmpty && b.isLocked) ? b.matchedKey : nil
                 }
 
-                let layoutTag = (analysis.gameRect?.isWidePhone == true) ? "iPhone-Querformat" : "iPad-Format"
-                let phaseTag = analysis.isBanPhase ? "Ban-Phase" : "Pick-Phase"
                 let picksFound = blueSlots.compactMap({ $0 }).count + redSlots.compactMap({ $0 }).count
                 let bansFound = banSlots.compactMap({ $0 }).count
-                let mapLabel = mapRes?.map.name ?? (snapshot?.mapName ?? "Map manuell wählen")
-                screenshotStatus = "Erkannt (\(layoutTag) · \(phaseTag)): \(mapLabel) · \(picksFound) Picks · \(bansFound) Bans"
+                let mapLabel = mapRes?.map.name ?? (settings.english ? "Map not found, please choose" : "Map nicht erkannt, bitte wählen")
+                screenshotStatus = "\(mapLabel) · \(picksFound) Picks · \(bansFound) Bans"
 
                 triggerEvaluation()
             } catch {

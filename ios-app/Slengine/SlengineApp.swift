@@ -22,17 +22,29 @@ struct SlengineApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environmentObject(viewModel)
-                .preferredColorScheme(.dark)
-                .task {
-                    await viewModel.bootstrap()
-                }
-                .onChange(of: scenePhase) { _, newPhase in
-                    if newPhase == .active {
-                        viewModel.ensureLiveBridgeHealthy()
-                    }
-                }
+            #if targetEnvironment(simulator)
+            if DemoShots.isActive {
+                Color.black.task { await DemoShots.run() }
+            } else {
+                app
+            }
+            #else
+            app
+            #endif
         }
+    }
+
+    private var app: some View {
+        ContentView()
+            .environmentObject(viewModel)
+            .preferredColorScheme(.dark)
+            .task {
+                await viewModel.bootstrap()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    viewModel.ensureLiveBridgeHealthy()
+                }
+            }
     }
 }

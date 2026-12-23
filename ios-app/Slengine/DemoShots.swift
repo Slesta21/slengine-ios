@@ -1,0 +1,126 @@
+#if targetEnvironment(simulator)
+import SwiftUI
+import UIKit
+
+/// Pictures of the real screens from real server answers, for checking the look without a device.
+/// Only in simulator builds: `SLES_DEMO` = folder with the answers, `SLES_SHOTS` = folder for the PNG files.
+@MainActor
+enum DemoShots {
+    static var isActive: Bool { ProcessInfo.processInfo.environment["SLES_DEMO"] != nil }
+
+    private static let env = ProcessInfo.processInfo.environment
+    private static let blue = ["MANDY", "MAX", "VINCE"]
+    private static let red = ["NAJIA", "BERRY", "BROCK"]
+    private static let bans = ["MORTIS", "CROW", "EDGAR", "GRAY", "PIPER"]
+
+    private static func entry(_ k: String, _ t: TeamColor, _ rank: Int, _ g: PickGrade, _ delta: Double, _ better: String?, _ loss: Double, _ after: Double) -> PickHistoryEntry {
+        PickHistoryEntry(brawlerKey: k, team: t, rank: rank, loss: loss, gap: 0, deltaFromBefore: delta / 100, blueChanceAfter: after, bestAlternativeKey: better, grade: g)
+    }
+
+    private static let history = [
+        entry("MANDY", .blue, 1, .brill, 2.1, nil, 0, 0.521),
+        entry("NAJIA", .red, 14, .fehl, -9.6, "THUNDERFROGS", 0.096, 0.571),
+        entry("BERRY", .red, 6, .ok, 1.9, nil, 0.02, 0.552),
+        entry("MAX", .blue, 9, .komf, 0.9, "EDGAR", 0.05, 0.561),
+        entry("VINCE", .blue, 1, .best, 6.1, nil, 0.001, 0.62),
+        entry("BROCK", .red, 8, .ung, -4.4, "LOU", 0.06, 0.664)
+    ]
+
+    private static func model(_ a: Int, _ b: Int, bans n: Int = 5, file: String?, english: Bool = false) -> SlengineViewModel {
+        let vm = SlengineViewModel()
+        vm.settings = SlengineSettings()
+        vm.settings.english = english
+        vm.accountService.setDemo(account: nil, estimate: nil)
+        if let map = MapCatalog.shared.map(forKey: "BELLESROCK") { vm.selectedMap = map }
+        vm.phase = a + b == 0 && n > 0 ? .ban : .pick
+        vm.blueSlots = (0..<3).map { $0 < a ? blue[$0] : nil }
+        vm.redSlots = (0..<3).map { $0 < b ? red[$0] : nil }
+        vm.banSlots = (0..<6).map { $0 < n ? bans[$0] : nil }
+        vm.myBlueSlot = 2
+        let order = vm.currentSnapshot.pickOrder
+        var left: [TeamColor: Int] = [.blue: a, .red: b]
+        vm.pickHistory = zip(history, order).compactMap { h, _ in
+            guard let n = left[h.team], n > 0 else { return nil }
+            left[h.team] = n - 1
+            return h
+        }
+        if let file, let dir = env["SLES_DEMO"],
+           let data = FileManager.default.contents(atPath: "\(dir)/\(file).json"),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            vm.evaluation = SlengineAPIClient.shared.parse(json: json, draft: vm.currentSnapshot, settings: vm.settings)
+        }
+        return vm
+    }
+
+    private static let account = ConnectedAccount(
+        tag: "TEST", name: "Testspieler", trophies: 61234, rankedElo: 9400, rankedRank: nil,
+        brawlerPowers: ["MANDY": 11, "MAX": 11], updatedAt: 1_766_480_000
+    )
+
+    static func run() async {
+        for k in blue + red + bans + ["THUNDERFROGS", "LOU"] { BrawlerPortraitCache.shared.prefetch(keys: [k]) }
+        BrawlerPortraitCache.shared.prefetchAllBrawlers()
+        BrawlerPortraitCache.shared.prefetchAllMaps()
+        try? await Task.sleep(nanoseconds: 9_000_000_000)
+
+        let phone = CGSize(width: 393, height: 2300)
+        let pad = CGSize(width: 1180, height: 1700)
+        await screen("start", model(0, 0, bans: 0, file: nil), phone)
+        await screen("ban", model(0, 0, bans: 3, file: "ban"), phone)
+        await screen("duo", model(1, 2, file: "duo"), phone)
+
+        let live = model(2, 2, file: "pick")
+        live.isSlengineBroadcastActive = true
+        live.liveBridgeStatus = "Liest den Draft"
+        live.accountService.setDemo(account: account, estimate: nil)
+        await screen("live", live, phone)
+        await screen("pick-schmal", model(2, 2, file: "pick"), CGSize(width: 320, height: 2300))
+        await screen("gegner-en", model(3, 2, file: "p6", english: true), phone)
+
+        let end = model(3, 3, file: "ende")
+        let elo = RankedEloEstimate(e20: 48, e21: 31, e12: -22, e02: -41, ourAvgElo: 9400, enemyAvgElo: 9300, isFromLobby: true, setScore: nil, actualDelta: nil)
+        end.accountService.setDemo(account: account, estimate: elo)
+        await screen("fertig", end, phone)
+        await screen("ipad-pick", model(2, 2, file: "pick"), pad)
+        await screen("ipad-fertig", end, pad)
+        await screen("ipad-start", model(0, 0, bans: 0, file: nil), pad)
+
+        let sheet = CGSize(width: 393, height: 1100)
+        let vm = model(2, 2, file: "pick")
+        if let e = end.evaluation {
+            vm.archiveStore.recordCompletedDraft(snapshot: end.currentSnapshot, evaluation: e, history: history, eloSummary: elo.compactSummary)
+        }
+        await shot("blatt-verlauf", DraftHistorySheet(archiveStore: vm.archiveStore, accountService: end.accountService, english: false) { _ in }, sheet)
+        await shot("blatt-account", AccountConnectSheet(accountService: vm.accountService, currentDraft: vm.currentSnapshot, english: false) {}, sheet)
+        await shot("blatt-account-an", AccountConnectSheet(accountService: end.accountService, currentDraft: end.currentSnapshot, english: false) {}, sheet)
+        await shot("blatt-einstellungen", EngineSettingsSheet(settings: .constant(SlengineSettings()), referenceCount: 800, ownedP11Keys: [], onRefreshCatalogs: {}) {}, sheet)
+        await shot("blatt-map", MapPickerSheet(maps: vm.availableMaps, selectedMapKey: "BELLESROCK") { _ in }, sheet)
+        await shot("blatt-brawler", BrawlerPickerSheet(target: .bluePick(1), currentKey: nil, usedKeys: ["MANDY"], archiveStore: vm.archiveStore, brawlerPowers: [:], onToggleComfort: { _ in }) { _ in }, sheet)
+        FileManager.default.createFile(atPath: "\(env["SLES_SHOTS"] ?? "/tmp")/fertig.txt", contents: Data("ok".utf8))
+    }
+
+    private static func screen(_ name: String, _ vm: SlengineViewModel, _ size: CGSize) async {
+        let payload = LiveBridgePayload.pendingEvaluation(from: vm.currentSnapshot)
+        _ = vm.pipController.update(payload: payload)
+        await shot(name, ContentView().environmentObject(vm).environment(\.horizontalSizeClass, size.width > 700 ? .regular : .compact), size)
+    }
+
+    private static func shot<V: View>(_ name: String, _ view: V, _ size: CGSize) async {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.overrideUserInterfaceStyle = .dark
+        window.rootViewController = UIHostingController(rootView: view.preferredColorScheme(.dark))
+        window.isHidden = false
+        window.frame = CGRect(origin: .zero, size: size)
+        try? await Task.sleep(nanoseconds: 1_600_000_000)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            window.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: true)
+        }
+        try? image.pngData()?.write(to: URL(fileURLWithPath: "\(env["SLES_SHOTS"] ?? "/tmp")/\(name).png"))
+        window.isHidden = true
+    }
+}
+#endif
