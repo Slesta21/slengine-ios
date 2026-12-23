@@ -230,12 +230,12 @@ def _():
         raise SystemExit(f"only {found} of 5 picks were read")
 
 
-@part("covered pick")  # window dragged onto the blue picks: it says so, "Move" makes room, nothing is forgotten
+@part("covered pick")  # window dragged onto the open sixth pick: it says so, "Move" makes room, nothing is forgotten
 def _():
     screen("ipad-pick-knockout-flaringphoenix.jpg", 8)
     x0, y0, x1, y1 = overlay_rect()
     unit = (x1 - x0) / 448
-    sh(f"input swipe {int(x0 + 60 * unit)} {int(y0 + 20 * unit)} {int(60 * unit)} {int(y0 + 420)} 900")
+    sh(f"input swipe {int(x0 + 60 * unit)} {int(y0 + 20 * unit)} {int(75 * unit)} {int(720 + 20 * unit)} 900")
     time.sleep(6)
     shot("covered")
     a = overlay_rect()

@@ -472,6 +472,15 @@ object SlengineSessionStore {
     /** Team + brawler whose rating is being loaded (main thread only). */
     private val gradesInFlight = HashSet<String>()
 
+    /**
+     * What each rating was calculated from. Live, a ban or the First Pick is sometimes read a moment later than
+     * the picks; the rating is then calculated once more instead of keeping the first number.
+     */
+    private val gradeBasis = HashMap<String, String>()
+
+    private fun basis(before: DraftSnapshot) =
+        "${before.mapKey}|${before.firstPick}|${before.bluePicks}|${before.redPicks}|${before.bans.sorted()}"
+
     private fun gradeId(key: String, team: TeamColor) = team.name + BrawlerCatalog.canonicalKey(key)
 
     /**
@@ -480,11 +489,12 @@ object SlengineSessionStore {
      */
     private fun gradeMissingPicks(draft: DraftSnapshot) {
         class Job(val id: String, val key: String, val team: TeamColor, val before: DraftSnapshot, val after: DraftSnapshot)
-        val known = _state.value.pickHistory.map { gradeId(it.brawlerKey, it.team) }.toSet()
+        val rated = _state.value.pickHistory.map { gradeId(it.brawlerKey, it.team) }.toSet()
         val missing = (draft.bluePicks.map { it to TeamColor.BLUE } + draft.redPicks.map { it to TeamColor.RED }).mapNotNull { (key, team) ->
             val id = gradeId(key, team)
-            if (id in known || id in gradesInFlight) return@mapNotNull null
+            if (id in gradesInFlight) return@mapNotNull null
             draft.stateAround(key, team)?.let { (before, after) -> Job(id, key, team, before, after) }
+                ?.takeUnless { id in rated && gradeBasis[id].let { b -> b == null || b == basis(it.before) } }
         }
         if (missing.isEmpty()) return
         val ids = missing.map { it.id }
@@ -502,6 +512,7 @@ object SlengineSessionStore {
                         val entry = SlengineApiClient.gradePick(job.before, job.after, job.key, job.team, job.after.totalPicks, settings, _state.value.comfortKeys)
                         if (run != draftRun) return@launch
                         if (entry == null) { failed.add(job); continue }
+                        gradeBasis[job.id] = basis(job.before)
                         _state.update { cur ->
                             val others = cur.pickHistory.filterNot { gradeId(it.brawlerKey, it.team) == job.id }
                             cur.copy(pickHistory = (others + entry).sortedBy { it.pickNumber })
@@ -521,6 +532,7 @@ object SlengineSessionStore {
     private fun startDraftRun() {
         draftRun++
         gradesInFlight.clear()
+        gradeBasis.clear()
         polledPickCount = 0
     }
 
