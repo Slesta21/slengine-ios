@@ -300,7 +300,7 @@ struct AccountConnectSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(acc.name).font(.sles(19, .heavy)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1)
-                    Text("\(acc.displayTag) · \(acc.trophies.formatted()) \(english ? "trophies" : "Trophäen")")
+                    Text("\(acc.displayTag) · \(acc.trophies.grouped(english)) \(english ? "trophies" : "Trophäen")")
                         .font(.sles(12.5))
                         .foregroundStyle(SlesdraftsTheme.textSecondary)
                         .lineLimit(1)
@@ -308,7 +308,7 @@ struct AccountConnectSheet: View {
                 Spacer(minLength: 0)
                 if let elo = acc.rankedElo {
                     VStack(alignment: .trailing, spacing: 1) {
-                        Text(elo.formatted()).font(.sles(22, .heavy)).monospacedDigit().foregroundStyle(SlesdraftsTheme.textPrimary)
+                        Text(elo.grouped(english)).font(.sles(22, .heavy)).monospacedDigit().foregroundStyle(SlesdraftsTheme.textPrimary)
                         Text("Elo").font(.sles(12)).foregroundStyle(SlesdraftsTheme.textMuted)
                     }
                 }
@@ -400,7 +400,7 @@ struct AccountConnectSheet: View {
                         Text(acc.name).font(.sles(15, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1)
                         Text(acc.displayTag).font(.sles(12.5)).foregroundStyle(SlesdraftsTheme.textMuted).lineLimit(1)
                         Spacer(minLength: 0)
-                        if let elo = acc.rankedElo { Text(elo.formatted()).font(.sles(13, .bold)).monospacedDigit().foregroundStyle(SlesdraftsTheme.textSecondary) }
+                        if let elo = acc.rankedElo { Text(elo.grouped(english)).font(.sles(13, .bold)).monospacedDigit().foregroundStyle(SlesdraftsTheme.textSecondary) }
                         if acc.tag == accountService.activeAccount?.tag { GlyphIcon(glyph: .check, size: 16) }
                     }
                     .frame(minHeight: 46)
@@ -478,7 +478,7 @@ struct DraftHistorySheet: View {
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text("\(elo.formatted()) Elo").font(.sles(17, .heavy)).monospacedDigit().foregroundStyle(SlesdraftsTheme.textPrimary)
+                    Text("\(elo.grouped(english)) Elo").font(.sles(17, .heavy)).monospacedDigit().foregroundStyle(SlesdraftsTheme.textPrimary)
                     if delta != 0 {
                         Text(RankedEloEstimate.formatDelta(delta)).font(.sles(15, .bold)).monospacedDigit().foregroundStyle(delta > 0 ? SlesdraftsTheme.green : SlesdraftsTheme.red)
                     }

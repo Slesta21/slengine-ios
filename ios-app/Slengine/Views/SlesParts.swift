@@ -248,6 +248,11 @@ struct SlesLogo: View {
     }
 }
 
+extension Int {
+    /// 9400 → "9.400" / "9,400", by the language of the app and not of the device.
+    func grouped(_ english: Bool) -> String { formatted(.number.locale(Locale(identifier: english ? "en_US" : "de_DE"))) }
+}
+
 struct Hairline: View {
     var body: some View {
         Rectangle().fill(SlesdraftsTheme.hairline).frame(height: 1)
@@ -264,6 +269,7 @@ struct Caps: View {
             .tracking(1.4)
             .foregroundStyle(color)
             .lineLimit(1)
+            .minimumScaleFactor(0.7)
     }
 }
 

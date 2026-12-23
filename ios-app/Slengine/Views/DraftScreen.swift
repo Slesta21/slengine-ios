@@ -121,8 +121,8 @@ struct DraftCard: View {
                             .font(.sles(16, .bold))
                             .tracking(-0.2)
                             .foregroundStyle(SlesdraftsTheme.textPrimary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.65)
                         Caps(text: viewModel.selectedMap.modeDisplayName)
                     }
                     Spacer(minLength: 0)
@@ -209,7 +209,7 @@ struct ChanceHeader: View {
                     }
                 }
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.6)
             }
             .frame(maxWidth: .infinity)
             BigPercent(value: 100 - blue, color: SlesdraftsTheme.red)
@@ -417,6 +417,8 @@ struct TeamRow: View {
                 ForEach(0..<3, id: \.self) { i in ban(i + (blue ? 0 : 3)) }
             }
         }
+        // The portraits are as high as they are wide, whatever height the column offers.
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func ban(_ index: Int) -> some View {

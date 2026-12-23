@@ -81,6 +81,8 @@ enum DemoShots {
         let elo = RankedEloEstimate(e20: 48, e21: 31, e12: -22, e02: -41, ourAvgElo: 9400, enemyAvgElo: 9300, isFromLobby: true, setScore: nil, actualDelta: nil)
         end.accountService.setDemo(account: account, estimate: elo)
         await screen("fertig", end, phone)
+        live.pipController.isCompactMode = true
+        await screen("live-kompakt", live, phone)
         await screen("ipad-pick", model(2, 2, file: "pick"), pad)
         await screen("ipad-fertig", end, pad)
         await screen("ipad-start", model(0, 0, bans: 0, file: nil), pad)
@@ -123,6 +125,8 @@ enum DemoShots {
                 if t == "?" || got == t { return }
                 if got == nil { missing.append(name) } else { wrong.append("\(name)=\(got ?? "") statt \(t ?? "leer")") }
             }
+            // A window over a whole team: the app waits for the next picture instead of guessing.
+            if !r.isDraftScreen { out.append("LÜCKE \(file) kein Draft erkannt \(r.diagnosticSummary)"); continue }
             check("Phase", r.isDraftScreen ? (r.isBanPhase ? "ban" : (r.isPickPhase ? "pick" : nil)) : nil, want["phase"])
             check("Modus", r.modeColorHint, want["mode"])
             if want["map"] is String { check("Map", map, want["map"]) }
@@ -139,7 +143,9 @@ enum DemoShots {
     }
 
     private static func screen(_ name: String, _ vm: SlengineViewModel, _ size: CGSize) async {
-        let payload = LiveBridgePayload.pendingEvaluation(from: vm.currentSnapshot)
+        let payload = vm.evaluation.map {
+            LiveBridgePayload.from(draft: vm.currentSnapshot, evaluation: $0, history: vm.pickHistory, english: vm.settings.english, eloStakes: vm.accountService.lobbyEloEstimate?.values)
+        } ?? LiveBridgePayload.pendingEvaluation(from: vm.currentSnapshot)
         _ = vm.pipController.update(payload: payload)
         await shot(name, ContentView().environmentObject(vm).environment(\.horizontalSizeClass, size.width > 700 ? .regular : .compact), size)
     }

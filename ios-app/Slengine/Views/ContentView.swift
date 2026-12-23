@@ -7,6 +7,7 @@ struct ContentView: View {
 
     /// Drafting by hand: starts with the bans and shows all brawlers.
     @State private var byHand = false
+    @State private var width: CGFloat = 0
 
     private var english: Bool { viewModel.settings.english }
 
@@ -30,6 +31,9 @@ struct ContentView: View {
                 .scrollDismissesKeyboard(.interactively)
             }
         }
+        .background(GeometryReader { geo in
+            Color.clear.onAppear { width = geo.size.width }.onChange(of: geo.size.width) { _, w in width = w }
+        })
         .environment(\.slesEnglish, english)
         .tint(SlesdraftsTheme.textPrimary)
         .onChange(of: viewModel.screenshotItem) { _, newValue in
@@ -100,12 +104,12 @@ struct ContentView: View {
             HStack(alignment: .top, spacing: 14) {
                 VStack(spacing: 14) {
                     draftPart
-                    liveCard
-                    if !showsStart { accountRow }
+                    if !showsStart { liveCard }
+                    accountRow
                 }
                 .frame(maxWidth: .infinity)
                 VStack(spacing: 14) {
-                    if showsStart { accountRow } else { enginePart }
+                    if showsStart { liveCard } else { enginePart }
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -200,7 +204,8 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Slesdrafts")
             Spacer(minLength: 0)
-            Button { viewModel.toggleLanguage() } label: {
+            // On very narrow phones the language is in the settings only.
+            if width == 0 || width >= 360 { Button { viewModel.toggleLanguage() } label: {
                 Text(english ? "EN" : "DE")
                     .font(.sles(13, .bold))
                     .foregroundStyle(SlesdraftsTheme.textPrimary)
@@ -209,7 +214,7 @@ struct ContentView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(english ? "Switch language" : "Sprache wechseln")
+            .accessibilityLabel(english ? "Switch language" : "Sprache wechseln") }
             Button { viewModel.showingHistorySheet = true } label: { SquareLabel(glyph: .history, round: true) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(english ? "Recent drafts" : "Letzte Drafts")

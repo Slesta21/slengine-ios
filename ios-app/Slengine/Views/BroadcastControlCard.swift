@@ -83,7 +83,7 @@ struct BroadcastControlCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text(en ? "Floating window" : "Schwebendes Fenster").font(.sles(16, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+                Text(en ? "Floating window" : "Schwebefenster").font(.sles(16, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 8)
                 SlesSegmented(options: [en ? "Full" : "Voll", en ? "Compact" : "Kompakt"], selected: pipController.isCompactMode ? 1 : 0, height: 36) {
                     pipController.isCompactMode = $0 == 1
@@ -92,10 +92,10 @@ struct BroadcastControlCard: View {
             }
             PiPDisplayLayerHostView(displayLayer: pipController.displayLayer)
                 .aspectRatio(pipController.isCompactMode ? (800.0 / 310.0) : (800.0 / 540.0), contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .frame(maxHeight: pipController.isCompactMode ? 155 : 245)
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(SlesdraftsTheme.hairline, lineWidth: 1))
+                .frame(maxHeight: pipController.isCompactMode ? 200 : 330)
+                .frame(maxWidth: .infinity)
                 .animation(.easeOut(duration: 0.2), value: pipController.isCompactMode)
             Button { pipController.togglePiP() } label: {
                 ActionLabel(
