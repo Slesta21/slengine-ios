@@ -564,11 +564,14 @@ final class DraftFrameAnalyzer {
         var matchedTotal = 0
         var matchedBlue = 0
         var matchedRed = 0
+        var visible = 0, visibleBlue = 0, visibleRed = 0
 
         for p in Self.proben {
             let x = Int((p.0 / Self.refW * w).rounded())
             let y = Int((p.1 / Self.refH * rh).rounded())
             guard x >= 0 && y >= 0 && x < frame.width && y < frame.height else { continue }
+            visible += 1
+            if p.2 == "b" { visibleBlue += 1 } else if p.2 == "r" { visibleRed += 1 }
             if Self.probeMatches(px, w: frame.width, x: x, y: y, expected: p.2) {
                 matchedTotal += 1
                 if p.2 == "b" { matchedBlue += 1 }
@@ -576,8 +579,9 @@ final class DraftFrameAnalyzer {
             }
         }
 
-        // A window over the lower blue rows leaves one blue probe: then all others must fit.
-        let windowOverBlue = matchedTotal >= 7 && matchedBlue >= 1 && matchedRed == 4
+        // A window over the lower blue rows leaves one blue probe: then every visible red and black one must fit.
+        let windowOverBlue = matchedBlue >= 1 && visibleRed >= 3
+            && matchedTotal - matchedBlue == visible - visibleBlue
         if (matchedTotal >= 5 && matchedBlue >= 2 && matchedRed >= 2) || windowOverBlue {
             return GameRect(x: 0, y: 0, w: w, h: rh, isWidePhone: false, isExactRedBlock: false)
         }

@@ -22,7 +22,17 @@ private struct SlesEnglishKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct SlesNarrowKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
+    /// Very narrow phones (under 360 pt)
+    var slesNarrow: Bool {
+        get { self[SlesNarrowKey.self] }
+        set { self[SlesNarrowKey.self] = newValue }
+    }
+
     var slesEnglish: Bool {
         get { self[SlesEnglishKey.self] }
         set { self[SlesEnglishKey.self] = newValue }
@@ -269,7 +279,6 @@ struct Caps: View {
             .tracking(1.4)
             .foregroundStyle(color)
             .lineLimit(1)
-            .minimumScaleFactor(0.7)
     }
 }
 

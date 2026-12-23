@@ -90,6 +90,7 @@ struct DraftCard: View {
     @EnvironmentObject private var viewModel: SlengineViewModel
     @ObservedObject var accountService: AccountEloService
     @Environment(\.slesEnglish) private var en
+    @Environment(\.slesNarrow) private var narrow
     let onNew: () -> Void
 
     var body: some View {
@@ -112,7 +113,7 @@ struct DraftCard: View {
     }
 
     private func header(live: Bool) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: narrow ? 4 : 6) {
             Button { viewModel.showingMapPicker = true } label: {
                 HStack(spacing: 10) {
                     MapThumbnailView(mapKey: viewModel.selectedMap.key, modeHex: viewModel.selectedMap.mode?.accentHex ?? 0x3ECF8E, width: 34, height: 44)
@@ -134,26 +135,26 @@ struct DraftCard: View {
 
             if live || viewModel.isMapLockedManually {
                 Button { viewModel.toggleManualMapLock() } label: {
-                    SquareLabel(glyph: .lock, white: viewModel.isMapLockedManually, size: 36)
+                    SquareLabel(glyph: .lock, white: viewModel.isMapLockedManually, size: narrow ? 32 : 36)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(en ? "Lock map" : "Map festhalten")
             }
             PhotosPicker(selection: $viewModel.screenshotItem, matching: .images) {
-                SquareLabel(glyph: .camera, white: !live, size: 36)
+                SquareLabel(glyph: .camera, white: !live, size: narrow ? 32 : 36)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Screenshot")
-            if !live {
-                Button { viewModel.undoLastAction() } label: { SquareLabel(glyph: .undo, size: 36).opacity(viewModel.canUndo ? 1 : 0.4) }
+            if !live && (!narrow || viewModel.canUndo) {
+                Button { viewModel.undoLastAction() } label: { SquareLabel(glyph: .undo, size: narrow ? 32 : 36).opacity(viewModel.canUndo ? 1 : 0.4) }
                     .buttonStyle(.plain)
                     .disabled(!viewModel.canUndo)
                     .accessibilityLabel(en ? "Undo" : "Rückgängig")
             }
-            Button(action: onNew) { SquareLabel(glyph: .reload, size: 36) }
+            Button(action: onNew) { SquareLabel(glyph: .reload, size: narrow ? 32 : 36) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(en ? "New draft" : "Neuer Draft")
-            LiveButton { SquareLabel(glyph: live ? .stop : .play, tint: live ? SlesdraftsTheme.red : nil, size: 36) }
+            LiveButton { SquareLabel(glyph: live ? .stop : .play, tint: live ? SlesdraftsTheme.red : nil, size: narrow ? 32 : 36) }
                 .accessibilityLabel(live ? (en ? "Stop live" : "Live stoppen") : (en ? "Start live" : "Live starten"))
         }
     }
@@ -199,21 +200,27 @@ struct ChanceHeader: View {
             BigPercent(value: blue, color: SlesdraftsTheme.blue)
             VStack(spacing: 6) {
                 WinCurve(history: history, forecast: forecast)
-                HStack(spacing: 6) {
-                    Circle().fill(color).frame(width: 7, height: 7)
-                    Text(ban ? "Bans" : (turn == .red ? (en ? "Enemy turn" : "Gegner dran") : (en ? "Your turn" : "Ihr seid dran")))
-                        .font(.sles(13, .bold))
-                        .foregroundStyle(color)
-                    if !ban {
-                        Text("· Pick \(snap.totalPicks + 1)").font(.sles(13)).foregroundStyle(SlesdraftsTheme.textMuted)
-                    }
+                ViewThatFits(in: .horizontal) {
+                    turnLine(ban: ban, turn: turn, color: color, number: true)
+                    turnLine(ban: ban, turn: turn, color: color, number: false)
                 }
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
             }
             .frame(maxWidth: .infinity)
             BigPercent(value: 100 - blue, color: SlesdraftsTheme.red)
         }
+    }
+
+    private func turnLine(ban: Bool, turn: TeamColor?, color: Color, number: Bool) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(ban ? "Bans" : (turn == .red ? (en ? "Enemy turn" : "Gegner dran") : (en ? "Your turn" : "Ihr seid dran")))
+                .font(.sles(13, .bold))
+                .foregroundStyle(color)
+            if !ban && number {
+                Text("· Pick \(snap.totalPicks + 1)").font(.sles(13)).foregroundStyle(SlesdraftsTheme.textMuted)
+            }
+        }
+        .fixedSize()
     }
 
     private var forecast: Double? {
@@ -973,7 +980,7 @@ struct AccountRow: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(acc.name).font(.sles(15, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1)
                         if let elo = acc.rankedElo {
-                            Text("\(RankedRank(elo: elo)?.name(english: en) ?? "Ranked") · \(elo)").font(.sles(12.5)).foregroundStyle(SlesdraftsTheme.textMuted)
+                            Text("\(RankedRank(elo: elo)?.name(english: en) ?? "Ranked") · \(elo.grouped(en))").font(.sles(12.5)).foregroundStyle(SlesdraftsTheme.textMuted)
                         }
                     }
                 } else {

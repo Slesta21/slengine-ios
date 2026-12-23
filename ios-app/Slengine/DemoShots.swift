@@ -125,8 +125,7 @@ enum DemoShots {
                 if t == "?" || got == t { return }
                 if got == nil { missing.append(name) } else { wrong.append("\(name)=\(got ?? "") statt \(t ?? "leer")") }
             }
-            // A window over a whole team: the app waits for the next picture instead of guessing.
-            if !r.isDraftScreen { out.append("LÜCKE \(file) kein Draft erkannt \(r.diagnosticSummary)"); continue }
+            if !r.isDraftScreen { wrong.append("kein Draft erkannt") }
             check("Phase", r.isDraftScreen ? (r.isBanPhase ? "ban" : (r.isPickPhase ? "pick" : nil)) : nil, want["phase"])
             check("Modus", r.modeColorHint, want["mode"])
             if want["map"] is String { check("Map", map, want["map"]) }

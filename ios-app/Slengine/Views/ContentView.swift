@@ -35,6 +35,7 @@ struct ContentView: View {
             Color.clear.onAppear { width = geo.size.width }.onChange(of: geo.size.width) { _, w in width = w }
         })
         .environment(\.slesEnglish, english)
+        .environment(\.slesNarrow, width > 0 && width < 360)
         .tint(SlesdraftsTheme.textPrimary)
         .onChange(of: viewModel.screenshotItem) { _, newValue in
             viewModel.analyzeSelectedScreenshot(newValue)

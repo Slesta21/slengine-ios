@@ -392,11 +392,11 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         var bestTotal = -1
         for (oy in offsets) {
             val c = vollTabProbes(frame, oy, rh)
-            val total = c[0]; val blue = c[1]; val red = c[2]; val visible = c[3]; val visibleRed = c[4]
+            val total = c[0]; val blue = c[1]; val red = c[2]; val visible = c[3]; val visibleRed = c[4]; val visibleBlue = c[5]
             // Probes cut off by a flat screen cannot count, so the bar drops with them (iOS: 5 / 2 / 2).
-            // A foreign window over the lower blue rows leaves one blue probe: then all others must fit.
+            // A foreign window over the lower blue rows leaves one blue probe: then every visible red and black one must fit.
             val enough = total >= min(5, visible - 1) && blue >= 2 && red >= min(2, max(1, visibleRed))
-            val windowOverBlue = total >= 7 && blue >= 1 && red == 4
+            val windowOverBlue = blue >= 1 && visibleRed >= 3 && total - blue == visible - visibleBlue
             if ((enough || windowOverBlue) && total > bestTotal) {
                 bestTotal = total
                 best = GameRect(0.0, oy, w, rh, false, false)
@@ -405,23 +405,23 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         return best
     }
 
-    /** Returns [matched, blue, red, visible, visibleRed]. */
+    /** Returns [matched, blue, red, visible, visibleRed, visibleBlue]. */
     private fun vollTabProbes(frame: RgbaFrame, oy: Double, rh: Double): IntArray {
         val w = frame.width.toDouble()
         val px = frame.pixels
-        var total = 0; var blue = 0; var red = 0; var visible = 0; var visibleRed = 0
+        var total = 0; var blue = 0; var red = 0; var visible = 0; var visibleRed = 0; var visibleBlue = 0
         for (p in PROBEN) {
             val x = rnd(p.x / REF_W * w)
             val y = rnd(oy + p.y / REF_H * rh)
             if (x < 0 || y < 0 || x >= frame.width || y >= frame.height || isHidden(x, y)) continue
             visible++
-            if (p.c == "r") visibleRed++
+            if (p.c == "r") visibleRed++ else if (p.c == "b") visibleBlue++
             if (probeMatches(px, frame.width, x, y, p.c)) {
                 total++
                 if (p.c == "b") blue++ else if (p.c == "r") red++
             }
         }
-        return intArrayOf(total, blue, red, visible, visibleRed)
+        return intArrayOf(total, blue, red, visible, visibleRed, visibleBlue)
     }
 
     /** Wide phone drafts, full-screen or embedded in a stream. */
