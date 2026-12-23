@@ -55,6 +55,8 @@ android {
     testOptions {
         // JVM unit tests: android.jar stubs return defaults instead of throwing.
         unitTests.isReturnDefaultValues = true
+        // Screenshot tests (Robolectric) need the real resources and fonts.
+        unitTests.isIncludeAndroidResources = true
     }
     packaging {
         resources {
@@ -83,4 +85,8 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

@@ -54,6 +54,84 @@ object SlengineSessionStore {
     private var lastDraftMapKey: String? = null
     private var manualMyBlueSlot: Int? = null
 
+    lateinit var archive: DraftArchive
+        private set
+
+    fun toggleComfort(key: String) {
+        archive.toggleComfort(key)
+        _state.update { it.copy(comfortKeys = archive.comfortKeys) }
+    }
+
+    fun deleteSaved(timeMs: Long) {
+        archive.delete(timeMs)
+        _state.update { it.copy(savedDrafts = archive.drafts) }
+    }
+
+    /** Takes back the last pick, or the last ban while there is no pick. */
+    fun undo() {
+        val d = _state.value.snapshot ?: return
+        val n = d.totalPicks
+        if (n == 0) {
+            if (d.bans.isEmpty()) return
+            val bans = d.bans.dropLast(1)
+            applyManualDraft(d.copy(phase = DraftPhase.BAN, bans = bans, blueBans = bans.take(3), redBans = bans.drop(3)))
+            return
+        }
+        val planned = d.pickOrder[(n - 1).coerceAtMost(5)]
+        val team = if ((if (planned == TeamColor.BLUE) d.bluePicks else d.redPicks).isEmpty()) planned.opponent else planned
+        val gone = (if (team == TeamColor.BLUE) d.bluePicks else d.redPicks).last()
+        _state.update { s -> s.copy(pickHistory = s.pickHistory.filterNot { it.team == team && it.brawlerKey == BrawlerCatalog.canonicalKey(gone) }) }
+        applyManualDraft(
+            d.copy(
+                phase = DraftPhase.PICK,
+                bluePicks = if (team == TeamColor.BLUE) d.bluePicks.dropLast(1) else d.bluePicks,
+                redPicks = if (team == TeamColor.RED) d.redPicks.dropLast(1) else d.redPicks
+            )
+        )
+    }
+
+    /** Fills the next free slot by hand. */
+    fun placeNext(key: String, asBan: Boolean) {
+        val d = _state.value.snapshot ?: return
+        if (asBan) {
+            if (d.bans.size >= 6) return
+            val bans = d.bans + key
+            val phase = if (bans.size >= 6) DraftPhase.PICK else DraftPhase.BAN
+            applyManualDraft(d.copy(phase = phase, bans = bans, blueBans = bans.take(3), redBans = bans.drop(3)))
+            return
+        }
+        val team = d.copy(phase = DraftPhase.PICK).currentTurnTeam ?: return
+        val blue = if (team == TeamColor.BLUE) d.bluePicks + key else d.bluePicks
+        val red = if (team == TeamColor.RED) d.redPicks + key else d.redPicks
+        applyManualDraft(d.copy(bluePicks = blue, redPicks = red, phase = if (blue.size + red.size >= 6) DraftPhase.FINISHED else DraftPhase.PICK))
+    }
+
+    fun setBanPhase(ban: Boolean) {
+        val d = _state.value.snapshot ?: return
+        if (d.totalPicks == 0) applyManualDraft(d.copy(phase = if (ban) DraftPhase.BAN else DraftPhase.PICK))
+    }
+
+    /** Opens a saved draft again. */
+    fun openSaved(draft: SavedDraft) {
+        startDraftRun()
+        val snap = draft.toSnapshot()
+        lastDraftMapKey = snap.mapKey
+        archive.markKnown(snap)
+        _state.update { it.copy(snapshot = snap, pickHistory = draft.history) }
+        gradeMissingPicks(snap)
+        triggerEvaluate(snap, force = true)
+    }
+
+    /** Saves a finished draft once all numbers for exactly this draft are there. */
+    private fun archiveIfFinished() {
+        val s = _state.value
+        val d = s.snapshot ?: return
+        val e = s.evaluation ?: return
+        if (!::archive.isInitialized || d.totalPicks < 6 || s.isEvaluating || e.activeTeam != null || e.mapKey != d.mapKey || s.pickHistory.size < 6) return
+        archive.record(d, e.bluePercent, s.pickHistory)
+        _state.update { it.copy(savedDrafts = archive.drafts) }
+    }
+
     fun init(context: Context) {
         try {
             val pi = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -66,6 +144,7 @@ object SlengineSessionStore {
         MapCatalog.init(appContext)
         ReferenceMatcher.loadBundledIfNeeded(appContext)
         accountService = AccountEloService(appContext)
+        archive = DraftArchive(appContext.getSharedPreferences("slengine_archive", Context.MODE_PRIVATE))
         refreshBoost(appContext)
 
         val settings = loadSettings()
@@ -85,7 +164,9 @@ object SlengineSessionStore {
             snapshot = initialDraft,
             settings = settings,
             account = accountService.activeAccount,
-            eloEstimate = accountService.lobbyEloEstimate
+            eloEstimate = accountService.lobbyEloEstimate,
+            comfortKeys = archive.comfortKeys,
+            savedDrafts = archive.drafts
         )
 
         scope.launch {
@@ -406,13 +487,14 @@ object SlengineSessionStore {
                     val failed = ArrayList<Job>()
                     for (job in open) {
                         if (run != draftRun) return@launch
-                        val entry = SlengineApiClient.gradePick(job.before, job.after, job.key, job.team, job.after.totalPicks, settings)
+                        val entry = SlengineApiClient.gradePick(job.before, job.after, job.key, job.team, job.after.totalPicks, settings, _state.value.comfortKeys)
                         if (run != draftRun) return@launch
                         if (entry == null) { failed.add(job); continue }
                         _state.update { cur ->
                             val others = cur.pickHistory.filterNot { gradeId(it.brawlerKey, it.team) == job.id }
                             cur.copy(pickHistory = (others + entry).sortedBy { it.pickNumber })
                         }
+                        archiveIfFinished()
                     }
                     open = failed
                     if (open.isEmpty()) break
@@ -434,7 +516,7 @@ object SlengineSessionStore {
         val curSettings = _state.value.settings
         val p11Keys = _state.value.account?.ownedP11Keys ?: emptySet()
         val favKeys = curSettings.favoriteBrawlerKeys.map { BrawlerCatalog.canonicalKey(it) }.toSet()
-        val sig = "${snapshot.changeSignature}|${curSettings.style}|${curSettings.onlyPower11}|${curSettings.onlyFavorites}|${favKeys.size}|${p11Keys.size}|${curSettings.rankBlue}"
+        val sig = "${snapshot.changeSignature}|${curSettings.style}|${curSettings.onlyPower11}|${curSettings.onlyFavorites}|${favKeys.size}|${p11Keys.size}|${curSettings.rankBlue}|${curSettings.rankRed}|${curSettings.model}|${curSettings.factors}|${curSettings.english}"
         // Same draft: skip, unless the last request failed more than 8 s ago (retry without hammering).
         val retryFailed = _state.value.evaluationError != null && System.currentTimeMillis() - lastEvalFailMs > 8_000L
         if (!force && sig == lastEvalSignature && !retryFailed) return
@@ -446,6 +528,7 @@ object SlengineSessionStore {
             try {
                 val eval = SlengineApiClient.evaluate(snapshot, curSettings, p11Keys, favKeys)
                 _state.update { it.copy(evaluation = eval, isEvaluating = false, evaluationError = null) }
+                archiveIfFinished()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -467,6 +550,7 @@ object SlengineSessionStore {
         val obj = JSONObject().apply {
             put("style", s.style.apiValue)
             put("model", s.model)
+            put("factors", s.factors)
             put("rankBlue", s.rankBlue)
             put("rankRed", s.rankRed)
             put("english", s.english)
@@ -490,6 +574,7 @@ object SlengineSessionStore {
             SlengineSettings(
                 style = SlengineStyle.fromApi(o.optString("style", "normal")),
                 model = o.optString("model", "kombi"),
+                factors = o.optString("factors", "").takeIf { it.matches(Regex("[01]{6}")) } ?: com.slesdrafts.slengine.model.ALL_FACTORS,
                 rankBlue = o.optInt("rankBlue", 0),
                 rankRed = o.optInt("rankRed", 0),
                 english = o.optBoolean("english", false),

@@ -9,6 +9,7 @@ import com.slesdrafts.slengine.model.DraftPhase
 import com.slesdrafts.slengine.model.DraftSnapshot
 import com.slesdrafts.slengine.model.MapCatalog
 import com.slesdrafts.slengine.model.MatchupSummary
+import com.slesdrafts.slengine.model.MatchupCell
 import com.slesdrafts.slengine.model.PickGrade
 import com.slesdrafts.slengine.model.PickHistoryEntry
 import com.slesdrafts.slengine.model.PickRecommendation
@@ -150,7 +151,7 @@ object SlengineApiClient {
         val cacheKey = buildString {
             append(draft.changeSignature)
             append("|").append(settings.style.apiValue)
-            append("|").append(settings.model)
+            append("|").append(settings.model).append(settings.factors).append(settings.english)
             append("|").append(settings.rankBlue).append(":").append(settings.rankRed)
             append("|").append(settings.english)
             append("|").append(settings.onlyPower11).append(":").append(p11Keys.size)
@@ -196,9 +197,10 @@ object SlengineApiClient {
         if (settings.rankRed > 0) q("rb", settings.rankRed.toString())
         q("modell", if (settings.model == "pro") "pro" else "ranked")
         q("stil", settings.style.apiValue)
-        q("fak", "111111")
+        q("fak", settings.factors)
         q("n", "40")
         q("voll", "1")
+        q("lang", if (settings.english) "en" else "de")
         return url.toString()
     }
 
@@ -321,7 +323,8 @@ object SlengineApiClient {
         pickedKey: String,
         team: TeamColor,
         pickNumber: Int,
-        settings: SlengineSettings
+        settings: SlengineSettings,
+        comfortKeys: Set<String> = emptySet()
     ): PickHistoryEntry? = withContext(Dispatchers.IO) {
         try {
             val side = if (team == TeamColor.RED) "b" else "a"
@@ -359,9 +362,9 @@ object SlengineApiClient {
             }
             if (pickedWert == null) pickedWert = arr.optJSONObject(arr.length() - 1)?.optDouble("sieg", bestWert)
 
-            val lossPoints = ((bestWert - (pickedWert ?: bestWert)) * 100.0).coerceAtLeast(0.0)
-            val leadOverSecond = ((bestWert - secondWert) * 100.0).coerceAtLeast(0.0)
-            val grade = PickGrade.classify(lossPoints, leadOverSecond, pickedRank)
+            val loss = (bestWert - (pickedWert ?: bestWert)).coerceAtLeast(0.0)
+            val gap = (bestWert - secondWert).coerceAtLeast(0.0)
+            val grade = PickGrade.classify(loss, gap, pickedRank, team == TeamColor.BLUE && canonPicked in comfortKeys)
             val deltaPoints = (pAfterTeam - pBeforeTeam) * 100.0
 
             PickHistoryEntry(
@@ -371,7 +374,9 @@ object SlengineApiClient {
                 grade = grade,
                 rank = pickedRank,
                 deltaPoints = deltaPoints,
-                betterKey = if (bestKey != null && bestKey != canonPicked && lossPoints >= 1.8) bestKey else null
+                betterKey = if (bestKey != null && bestKey != canonPicked && loss >= 0.03) bestKey else null,
+                loss = loss,
+                blueChanceAfter = pAfterBlue
             )
         } catch (_: Exception) {
             null
@@ -418,7 +423,10 @@ object SlengineApiClient {
             result.add(
                 rec.copy(
                     partnerKey = partner,
-                    partnerName = BrawlerCatalog.displayName(partner)
+                    partnerName = BrawlerCatalog.displayName(partner),
+                    // The server counted its own partner; for another one add what that brawler brings alone.
+                    chanceAfter = if (partner == rec.partnerKey) rec.chanceAfter else null,
+                    nextPicks = if (partner == rec.partnerKey) rec.nextPicks else emptyList()
                 )
             )
         }
@@ -470,12 +478,23 @@ object SlengineApiClient {
                     rawScore = item.optDouble("wert", sieg),
                     partnerKey = partner,
                     partnerName = partner?.let { BrawlerCatalog.displayName(it) },
-                    instantDelta = (jetzt - sieg) * 100.0
+                    instantDelta = (jetzt - sieg) * 100.0,
+                    reasons = item.optJSONArray("gr").objects().filter { it.optInt("p") == 1 }.map { it.optString("x") },
+                    counterPlaces = item.optInt("kt", 0),
+                    lastPickDanger = item.optJSONObject("gefahr")?.let { g ->
+                        val k = BrawlerCatalog.canonicalKey(g.optString("k"))
+                        DangerWarning(k, BrawlerCatalog.displayName(k), g.optDouble("p", 0.0) * 100.0)
+                    },
+                    chanceAfter = item.optDouble(if (partner != null) "nachP" else "nach").takeIf { !it.isNaN() },
+                    nextPicks = item.optJSONArray("linie").objects().drop(if (partner != null) 1 else 0).take(2)
+                        .map { BrawlerCatalog.canonicalKey(it.optString("k")) to (it.optString("s") == activeSide) }
                 )
             )
         }
         return out
     }
+
+    private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
     /** `matchups` of the GET answer: mx[i][j] is the logit of our pick i against their pick j. */
     private fun extractMatchups(m: JSONObject?, side: String): MatchupSummary? {
@@ -508,7 +527,7 @@ object SlengineApiClient {
             val s = if (pts >= 0) "+" else ""
             "${BrawlerCatalog.displayName(a)} vs ${BrawlerCatalog.displayName(b)} ($s${Math.round(pts)})"
         }
-        return MatchupSummary(blueAdv, redAdv, even, details)
+        return MatchupSummary(blueAdv, redAdv, even, details, cells.map { MatchupCell(it.first, it.second, it.third) })
     }
 
     /** Strongest open counter against our picks (`schlecht`), as iOS `topThreatToUs` (≥ 2.2 points). */
@@ -516,6 +535,7 @@ object SlengineApiClient {
         m ?: return null
         val tau = m.optDouble("tau", 1.0)
         val schlecht = m.optJSONArray("schlecht") ?: return null
+        val own = m.optJSONArray("wir")
         var best: DangerWarning? = null
         for (i in 0 until schlecht.length()) {
             val list = schlecht.optJSONArray(i) ?: continue
@@ -525,7 +545,7 @@ object SlengineApiClient {
                 if (key.isEmpty() || key in usedKeys) continue
                 val pts = kotlin.math.abs(e.optDouble(1, 0.0)) * tau * 25.0
                 if (pts >= 2.2 && (best == null || pts > best.costPoints)) {
-                    best = DangerWarning(key, BrawlerCatalog.displayName(key), pts)
+                    best = DangerWarning(key, BrawlerCatalog.displayName(key), pts, own?.optString(i)?.takeIf { it.isNotEmpty() })
                 }
                 break
             }

@@ -113,34 +113,35 @@ data class DraftSnapshot(
         ).joinToString("|")
 }
 
+/** The website's 8 grades (`lvKlasse`, `NOTE_P`, `LV_NFARBE`). [icon] is an SVG path on a 12x12 grid, [stroked] = line icon. */
 enum class PickGrade(
-    val symbol: String,
     val labelDe: String,
     val labelEn: String,
-    val colorHex: Long
+    val colorHex: Long,
+    val icon: String,
+    val stroked: Boolean = false
 ) {
-    BRILLIANT("!!", "Brillant", "Brilliant", 0xFF38D4D4),
-    GREAT("!", "Stark", "Great", 0xFF5B9DFF),
-    BEST("★", "Bester Zug", "Best", 0xFF3ECF8E),
-    GOOD("✓", "Gut", "Good", 0xFF8CD97A),
-    INACCURACY("?!", "Ungenau", "Inaccuracy", 0xFFF2C94C),
-    MISTAKE("?", "Fehler", "Mistake", 0xFFF09238),
-    BLUNDER("??", "Patzer", "Blunder", 0xFFFF6B81);
+    BRILL("Brillant", "Brilliant", 0xFF22D3EE, "M6 1.8L10 6L6 10.2L2 6Z"),
+    BEST("Bester Zug", "Best move", 0xFF3ECF8E, "M6 1.5L7.3 4.4L10.5 4.7L8.1 6.8L8.9 10.1L6 8.3L3.1 10.1L3.9 6.8L1.5 4.7L4.7 4.4Z"),
+    GUT("Stark", "Strong", 0xFF9BE7C4, "M6 2.2L9.8 6.4L7.4 6.4L7.4 9.8L4.6 9.8L4.6 6.4L2.2 6.4Z"),
+    KOMF("Komfort", "Comfort", 0xFFF9A8D4, "M6 9.8C3.2 8 2 6.7 2 5C2 3.1 4.3 2.2 6 3.8C7.7 2.2 10 3.1 10 5C10 6.7 8.8 8 6 9.8Z"),
+    OK("Solide", "Solid", 0xFFE8E8F0, "M3 6L9 6", true),
+    UNG("Ungenau", "Inaccurate", 0xFFFFC94D, "M6 9.8L9.8 5.6L7.4 5.6L7.4 2.2L4.6 2.2L4.6 5.6L2.2 5.6Z"),
+    FEHL("Fehler", "Mistake", 0xFFFB923C, "M3.2 3.2L8.8 8.8M8.8 3.2L3.2 8.8", true),
+    PATZ("Patzer", "Blunder", 0xFFFF4D6A, "M6 2.4L6 6.6M6 9.3L6 9.4", true);
+
+    fun label(english: Boolean) = if (english) labelEn else labelDe
 
     companion object {
-        /**
-         * Exact chess-style classification matching `live-ui.js` / `SlengineAnalytics.swift`:
-         * `loss = (bestWin - pickedWin) * 100` (in percentage points, >= 0)
-         * `leadOverSecond = (pickedWin - secondBestWin) * 100`
-         */
-        fun classify(lossPoints: Double, leadOverSecond: Double, rank: Int): PickGrade {
-            if (rank == 1 && leadOverSecond >= 4.0) return BRILLIANT
-            if (rank == 1 && leadOverSecond >= 2.0) return GREAT
-            if (rank == 1 || lossPoints <= 0.6) return BEST
-            if (lossPoints <= 2.2) return GOOD
-            if (lossPoints <= 5.0) return INACCURACY
-            if (lossPoints <= 9.0) return MISTAKE
-            return BLUNDER
+        /** Exact `lvKlasse` (live-ui.js Build 612). [loss] and [gap] are win chances (0.01 = 1 point). */
+        fun classify(loss: Double, gap: Double, rank: Int, isComfort: Boolean = false): PickGrade = when {
+            loss < 0.003 -> if (rank == 1 && gap >= 0.02) BRILL else BEST
+            loss < 0.015 -> GUT
+            loss < 0.08 && isComfort -> KOMF
+            loss < 0.04 -> OK
+            loss < 0.08 -> UNG
+            loss < 0.15 -> FEHL
+            else -> PATZ
         }
     }
 }
@@ -152,8 +153,25 @@ data class PickHistoryEntry(
     val grade: PickGrade,
     val rank: Int,
     val deltaPoints: Double,
-    val betterKey: String?
+    val betterKey: String?,
+    val loss: Double = 0.0,
+    val blueChanceAfter: Double = 0.5
 )
+
+/** `lvGenau`: 0..100 per team, null without a rated pick. */
+fun teamAccuracy(history: List<PickHistoryEntry>, team: TeamColor): Int? {
+    val own = history.filter { it.team == team }
+    if (own.isEmpty()) return null
+    return Math.round(own.sumOf { (1.0 - it.loss / 0.1).coerceAtLeast(0.0) } / own.size * 100.0).toInt()
+}
+
+/** `lvPkt`: "+4,2", "\u22122,1", "\u00b10,0". [value] is a win chance difference (0.042). */
+fun formatPoints(value: Double, english: Boolean): String {
+    val r = Math.round(value * 1000.0) / 10.0
+    val sign = if (r > 0) "+" else if (r < 0) "\u2212" else "\u00b1"
+    val s = String.format(java.util.Locale.US, "%.1f", kotlin.math.abs(r))
+    return sign + if (english) s else s.replace('.', ',')
+}
 
 data class PickRecommendation(
     val key: String,
@@ -165,9 +183,16 @@ data class PickRecommendation(
     val partnerName: String? = null,
     val counterGain: Int = 0,
     val instantDelta: Double? = null,
-    val isComfort: Boolean = false
+    val isComfort: Boolean = false,
+    /** The team's chance right after this pick (with partner): the number the website shows. null = old server. */
+    val chanceAfter: Double? = null,
+    /** Expected next picks, `true` = own team. */
+    val nextPicks: List<Pair<String, Boolean>> = emptyList(),
+    val counterPlaces: Int = 0,
+    val lastPickDanger: DangerWarning? = null
 ) {
-    val winPercent: Int get() = (winChance * 100.0).toInt().coerceIn(0, 100)
+    val shownChance: Double get() = chanceAfter ?: winChance
+    val winPercent: Int get() = Math.round(shownChance * 100.0).toInt().coerceIn(0, 100)
 }
 
 data class BanRecommendation(
@@ -181,13 +206,18 @@ data class MatchupSummary(
     val blueAdvantageCount: Int,
     val redAdvantageCount: Int,
     val evenCount: Int,
-    val details: List<String> = emptyList()
+    val details: List<String> = emptyList(),
+    val cells: List<MatchupCell> = emptyList()
 )
+
+/** Points of win chance in this duel, positive = good for blue. */
+data class MatchupCell(val blueKey: String, val redKey: String, val points: Double)
 
 data class DangerWarning(
     val counterKey: String,
     val counterName: String,
-    val costPoints: Double
+    val costPoints: Double,
+    val ownKey: String? = null
 )
 
 data class SlengineEvaluation(
@@ -202,35 +232,38 @@ data class SlengineEvaluation(
     val p11LostWinPoints: Double? = null,
     val p11SkippedBestName: String? = null
 ) {
-    val bluePercent: Int get() = (blueWinChance * 100.0).toInt().coerceIn(1, 99)
+    val bluePercent: Int get() = Math.round(blueWinChance * 100.0).toInt().coerceIn(1, 99)
     val redPercent: Int get() = 100 - bluePercent
 
-    /** Exact Best-of-3 set probabilities: [2:0, 2:1, 1:2, 0:2] */
-    val bo3Probs: List<Int>
-        get() {
-            val p = blueWinChance.coerceIn(0.02, 0.98)
-            val q = 1.0 - p
-            val p20 = (p * p * 100.0).toInt()
-            val p21 = (2.0 * p * p * q * 100.0).toInt()
-            val p12 = (2.0 * p * q * q * 100.0).toInt()
-            val p02 = (100 - p20 - p21 - p12).coerceAtLeast(0)
-            return listOf(p20, p21, p12, p02)
-        }
+    /** Best-of-3 set probabilities in percent: [2:0, 2:1, 1:2, 0:2] (website `lvErg`, same as iOS). */
+    val bo3Probs: List<Int> get() = Bo3.distribution(blueWinChance).map { Math.round(it * 100.0).toInt() }
 
     val bo3BlueSetPercent: Int
-        get() {
-            val p = blueWinChance.coerceIn(0.02, 0.98)
-            val setWin = p * p * (3.0 - 2.0 * p)
-            return (setWin * 100.0).toInt().coerceIn(1, 99)
-        }
+        get() = Bo3.distribution(blueWinChance).let { Math.round((it[0] + it[1]) * 100.0).toInt().coerceIn(1, 99) }
+}
+
+object Bo3 {
+    val LABELS = listOf("2:0", "2:1", "1:2", "0:2")
+    private val W = arrayOf(
+        doubleArrayOf(0.2274, 0.7735, 0.1343), doubleArrayOf(-0.2188, 0.3709, -0.1066),
+        doubleArrayOf(-0.2190, -0.3271, -0.0481), doubleArrayOf(0.2103, -0.8173, 0.0204)
+    )
+
+    fun distribution(blueChance: Double): DoubleArray {
+        val q = blueChance.coerceIn(0.0001, 0.9999)
+        val z = kotlin.math.ln(q / (1.0 - q))
+        val e = DoubleArray(4) { kotlin.math.exp(W[it][0] + W[it][1] * z + W[it][2] * kotlin.math.abs(z)) }
+        val sum = e.sum()
+        return DoubleArray(4) { e[it] / sum }
+    }
 }
 
 /** iOS `SlengineStyle` (website styles); old Android values are mapped on load. */
 enum class SlengineStyle(val apiValue: String, val labelDe: String, val labelEn: String) {
-    ZAHLEN("zahlen", "Zahlen", "Numbers"),
+    ZAHLEN("zahlen", "Gewinnen", "Win"),
     SICHER("sicher", "Sicher", "Safe"),
-    KONTER("konter", "Konter", "Counter"),
-    TEAM("team", "Team", "Team"),
+    KONTER("konter", "Counter", "Counter"),
+    TEAM("team", "Teamplay", "Teamplay"),
     META("meta", "Meta", "Meta"),
     AUTO("auto", "Auto", "Auto");
 
@@ -242,7 +275,11 @@ enum class SlengineStyle(val apiValue: String, val labelDe: String, val labelEn:
     }
 }
 
+/** On/off per factor in server order: map, counter, synergy, pick order, bans, last pick risk. */
+const val ALL_FACTORS = "111111"
+
 data class SlengineSettings(
+    val factors: String = ALL_FACTORS,
     val style: SlengineStyle = SlengineStyle.ZAHLEN,
     val model: String = "kombi",
     val rankBlue: Int = 0, // 0 = Any, 1..7 = Bronze..Pro
@@ -280,9 +317,7 @@ data class EloEstimate(
 ) {
     fun expectedElo(blueWinChance: Double): Int {
         if (stakes.size != 4) return 0
-        val p = blueWinChance.coerceIn(0.02, 0.98)
-        val q = 1.0 - p
-        val probs = doubleArrayOf(p * p, 2.0 * p * p * q, 2.0 * p * q * q, q * q)
+        val probs = Bo3.distribution(blueWinChance)
         var sum = 0.0
         for (i in 0..3) sum += probs[i] * stakes[i]
         return Math.round(sum).toInt()
@@ -302,5 +337,7 @@ data class OverlayHudState(
     val isEvaluating: Boolean = false,
     val newDraftBannerMap: String? = null,
     /** Why the last evaluation failed (shown in the HUD instead of a silent "Warte auf Draft …"). */
-    val evaluationError: String? = null
+    val evaluationError: String? = null,
+    val comfortKeys: Set<String> = emptySet(),
+    val savedDrafts: List<com.slesdrafts.slengine.engine.SavedDraft> = emptyList()
 )

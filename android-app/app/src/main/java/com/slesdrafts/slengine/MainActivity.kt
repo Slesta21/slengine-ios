@@ -13,6 +13,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -20,6 +21,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.slesdrafts.slengine.engine.SlengineSessionStore
 import com.slesdrafts.slengine.service.LiveOverlayService
+import com.slesdrafts.slengine.ui.MainActions
 import com.slesdrafts.slengine.ui.MainScreen
 import com.slesdrafts.slengine.ui.SlengineTheme
 import kotlinx.coroutines.launch
@@ -88,14 +90,17 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            SlengineTheme {
+            val st by SlengineSessionStore.state.collectAsState()
+            SlengineTheme(st.settings.english) {
                 MainScreen(
                     hasOverlayPermission = hasOverlayPermission,
                     screenshotFeedback = screenshotFeedback,
-                    onRequestOverlayPermission = { openOverlayPermissionSettings() },
-                    onStartLiveOverlay = { startLiveFlow() },
-                    onStopLiveOverlay = { LiveOverlayService.stop(this) },
-                    onPickScreenshot = { screenshotPickerLauncher.launch("image/*") }
+                    actions = MainActions(
+                        onRequestOverlayPermission = { openOverlayPermissionSettings() },
+                        onStartLive = { startLiveFlow() },
+                        onStopLive = { LiveOverlayService.stop(this) },
+                        onPickScreenshot = { screenshotPickerLauncher.launch("image/*") }
+                    )
                 )
             }
         }

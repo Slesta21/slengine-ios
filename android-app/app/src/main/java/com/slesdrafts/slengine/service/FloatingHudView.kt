@@ -138,12 +138,12 @@ class FloatingHudView(
 
     // Slesdrafts theme colors (1:1 match with slesdrafts.com & iOS)
     private val cBg = Color.parseColor("#EE0A0A0C")
-    private val cSurface = Color.parseColor("#FF151518")
+    private val cSurface = Color.parseColor("#FF0C0C0C")
     private val cHairline = Color.parseColor("#2AFFFFFF")
     private val cBlue = Color.parseColor("#FF5B9DFF")
     private val cRed = Color.parseColor("#FFFF6B81")
     private val cGreen = Color.parseColor("#FF3ECF8E")
-    private val cYellow = Color.parseColor("#FFF2C94C")
+    private val cYellow = Color.parseColor("#FFFFC94D")
     private val cWhite = Color.parseColor("#FFFAFAFA")
     private val cMuted = Color.parseColor("#99FFFFFF")
     private val cDarkPill = Color.parseColor("#E60B0B0D")
@@ -726,7 +726,7 @@ class FloatingHudView(
             textPaint.textSize = u(28f)
             canvas.drawText("BAN", hero.right - u(12f), hero.top + u(44f), textPaint)
         } else {
-            val gain = formatPoints(top!!.winChance - teamBefore)
+            val gain = formatPoints(top!!.shownChance - teamBefore)
             textPaint.color = if (gain.startsWith("\u2212")) cRedDark else cGreenDark
             fitTextSize(gain, u(100f), u(36f), u(22f))
             canvas.drawText(gain, hero.right - u(12f), hero.top + u(44f), textPaint)
@@ -776,7 +776,7 @@ class FloatingHudView(
             bans.drop(1).take(3).map { Alt(it.key, it.displayName, null, null, "+" + Math.round(it.score * 100.0), cYellow, "") }
         } else {
             picks.drop(1).take(3).map {
-                val g = formatPoints(it.winChance - teamBefore)
+                val g = formatPoints(it.shownChance - teamBefore)
                 val col = if (g.startsWith("+")) cGreen else if (g.startsWith("\u2212")) cRed else cWhite
                 Alt(it.key, it.displayName, if (snap!!.isDoublePickTurn) it.partnerKey else null, it.partnerName, g, col, it.reasons.firstOrNull() ?: "")
             }
@@ -864,17 +864,17 @@ class FloatingHudView(
         val best = picks.firstOrNull() ?: return null
         val canon = BrawlerCatalog.canonicalKey(hovered)
         val second = picks.getOrNull(1)?.winChance ?: best.winChance
-        val lead = ((best.winChance - second) * 100.0).coerceAtLeast(0.0)
+        val lead = (best.winChance - second).coerceAtLeast(0.0)
         val idx = picks.indexOfFirst { BrawlerCatalog.canonicalKey(it.key) == canon || (it.partnerKey != null && BrawlerCatalog.canonicalKey(it.partnerKey) == canon) }
         val grade: com.slesdrafts.slengine.model.PickGrade
         val delta: Double
         if (idx >= 0) {
             val rec = picks[idx]
-            grade = com.slesdrafts.slengine.model.PickGrade.classify(((best.winChance - rec.winChance) * 100.0).coerceAtLeast(0.0), lead, idx + 1)
-            delta = rec.winChance - teamBefore
+            grade = com.slesdrafts.slengine.model.PickGrade.classify((best.winChance - rec.winChance).coerceAtLeast(0.0), lead, idx + 1, !isRed && canon in state.comfortKeys)
+            delta = rec.shownChance - teamBefore
         } else if (picks.size >= 12) {
             val estLoss = max(0.06, best.winChance - picks.last().winChance + 0.02)
-            grade = com.slesdrafts.slengine.model.PickGrade.classify(estLoss * 100.0, lead, 25)
+            grade = com.slesdrafts.slengine.model.PickGrade.classify(estLoss, lead, 25, !isRed && canon in state.comfortKeys)
             delta = -estLoss
         } else return null
         val d = formatPoints(delta)
@@ -937,10 +937,7 @@ class FloatingHudView(
         val expElo = if (elo != null && eval != null) elo.expectedElo(eval.blueWinChance) else null
 
         val padX = u(14f)
-        var contentH = u(14f + 89f + 14f)
-        if (stakes != null) contentH += u(28f)
-        if (expElo != null) contentH += u(30f)
-        val box = RectF(rect.left, rect.top, rect.right, rect.top + min(rect.height(), contentH))
+        val box = RectF(rect)
         card(canvas, box, u(18f), cSurface, cHairline)
         val innerW = box.width() - padX * 2f
         val top = box.top + u(14f)
@@ -974,11 +971,11 @@ class FloatingHudView(
 
         val best = probs.indices.maxByOrNull { probs[it] } ?: 0
         val prefix = when {
-            setBlue >= 62 -> if (eng) "Clear lead · likely " else "Klar vorn · wahrsch. "
-            setBlue >= 53 -> if (eng) "Narrow lead · likely " else "Knapp vorn · wahrsch. "
-            setBlue >= 47 -> if (eng) "Even set · likely " else "Offen · wahrsch. "
-            setBlue >= 38 -> if (eng) "Narrowly behind · likely " else "Knapp hinten · wahrsch. "
-            else -> if (eng) "Clearly behind · likely " else "Klar hinten · wahrsch. "
+            setBlue >= 60 -> if (eng) "Clearly ahead · most likely " else "Klar vorn · am ehesten "
+            setBlue >= 54 -> if (eng) "Slightly ahead · most likely " else "Leicht vorn · am ehesten "
+            setBlue > 46 -> if (eng) "Even · most likely " else "Ausgeglichen · am ehesten "
+            setBlue > 40 -> if (eng) "Slightly behind · most likely " else "Leicht hinten · am ehesten "
+            else -> if (eng) "Clearly behind · most likely " else "Klar hinten · am ehesten "
         }
         textPaint.color = Color.argb(235, 250, 250, 250)
         textPaint.textSize = u(13f)
@@ -986,16 +983,32 @@ class FloatingHudView(
 
         var y = barY + u(45f)
         fun signed(v: Int) = if (v > 0) "+$v" else if (v < 0) "\u2212${-v}" else "\u00B10"
-        if (stakes != null) {
-            fillPaint.color = Color.parseColor("#1AFFFFFF")
-            canvas.drawRect(box.left + padX, y - u(7f), box.right - padX, y - u(6f), fillPaint)
-            textPaint.color = Color.argb(224, 250, 250, 250)
-            textPaint.textSize = u(13.5f)
-            val line = "Elo  " + (0..3).joinToString("  ·  ") { "${labels[it]} ${signed(stakes[it])}" }
-            fitTextSize(line, innerW, u(13.5f), u(10f))
-            canvas.drawText(line, box.centerX(), y + u(15f), textPaint)
-            y += u(28f)
+        // Four outcomes as bars like the website, Elo per outcome below.
+        val bottom = box.bottom - u(14f) - (if (expElo != null) u(26f) else 0f)
+        val labelY = bottom - (if (stakes != null) u(18f) else 0f)
+        val barBottom = labelY - u(18f)
+        val barMax = barBottom - y - u(16f)
+        if (barMax > u(14f)) {
+            val gapX = u(10f)
+            val bw = (innerW - gapX * 3f) / 4f
+            val cols = intArrayOf(cBlue, Color.parseColor("#FF3A5F96"), Color.parseColor("#FF96404E"), cRed)
+            for (i in 0..3) {
+                val x = box.left + padX + i * (bw + gapX)
+                val h = max(u(4f), barMax * probs[i] / max(1, probs.max()))
+                fillPaint.color = cols[i]
+                canvas.drawRoundRect(RectF(x, barBottom - h, x + bw, barBottom), u(6f), u(6f), fillPaint)
+                textPaint.color = cWhite
+                textPaint.textSize = u(13f)
+                canvas.drawText("${probs[i]} %", x + bw / 2f, barBottom - h - u(5f), textPaint)
+                textPaint.color = if (i == best) cWhite else cLightMuted
+                canvas.drawText(labels[i], x + bw / 2f, labelY - u(2f), textPaint)
+                if (stakes != null) {
+                    textPaint.color = if (stakes[i] >= 0) cGreen else cRed
+                    canvas.drawText(signed(stakes[i]), x + bw / 2f, bottom - u(2f), textPaint)
+                }
+            }
         }
+        y = bottom + u(4f)
         if (expElo != null) {
             textPaint.color = if (expElo >= 0) cGreen else cRed
             textPaint.textSize = u(17f)
@@ -1091,11 +1104,14 @@ class FloatingHudView(
                     strokePaint.color = entry.grade.colorHex.toInt()
                     strokePaint.strokeWidth = dp(1f)
                     canvas.drawRoundRect(pillR, dp(7f), dp(7f), strokePaint)
-                    val deltaStr = String.format(Locale.US, "%+.1f", entry.deltaPoints)
-                    textPaint.textAlign = Paint.Align.CENTER
-                    textPaint.color = entry.grade.colorHex.toInt()
+                    val deltaStr = formatPoints(entry.deltaPoints / 100.0)
+                    textPaint.textAlign = Paint.Align.LEFT
                     textPaint.textSize = dp(8f)
-                    canvas.drawText("${entry.grade.symbol} $deltaStr", pillR.centerX(), pillR.centerY() + dp(3f), textPaint)
+                    val ic = dp(9f)
+                    val x0 = pillR.centerX() - (ic + dp(2f) + textPaint.measureText(deltaStr)) / 2f
+                    drawGradeIcon(canvas, entry.grade, RectF(x0, pillR.centerY() - ic / 2f, x0 + ic, pillR.centerY() + ic / 2f))
+                    textPaint.color = cWhite
+                    canvas.drawText(deltaStr, x0 + ic + dp(2f), pillR.centerY() + dp(3f), textPaint)
                 }
             } else if (i == picks.size && !hovering.isNullOrEmpty()) {
                 val k = BrawlerCatalog.canonicalKey(hovering)
@@ -1136,6 +1152,25 @@ class FloatingHudView(
             }
         }
     }
+
+    /** Same grade icon as the website and the app (12x12 grid). */
+    private fun drawGradeIcon(canvas: Canvas, grade: com.slesdrafts.slengine.model.PickGrade, r: RectF) {
+        val p = gradePaths.getOrPut(grade) { androidx.core.graphics.PathParser.createPathFromPathData(grade.icon) }
+        val paint = if (grade.stroked) strokePaint else fillPaint
+        paint.color = grade.colorHex.toInt()
+        if (grade.stroked) {
+            strokePaint.strokeWidth = 2f
+            strokePaint.strokeCap = Paint.Cap.ROUND
+        }
+        canvas.save()
+        canvas.translate(r.left, r.top)
+        canvas.scale(r.width() / 12f, r.height() / 12f)
+        canvas.drawPath(p, paint)
+        canvas.restore()
+        strokePaint.strokeCap = Paint.Cap.BUTT
+    }
+
+    private val gradePaths = HashMap<com.slesdrafts.slengine.model.PickGrade, Path>()
 
     /** Red "no" sign (circle + slash) with a dark ring, drawn as vectors. */
     private fun drawBanBadge(canvas: Canvas, cx: Float, cy: Float, r: Float) {
