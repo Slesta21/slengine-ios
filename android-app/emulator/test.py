@@ -284,6 +284,47 @@ def _():
         raise SystemExit("Windows missing: " + ", ".join(lost))
 
 
+@part("tap through")  # taps on the window reach the game, the lock makes the window usable again
+def _():
+    def touches():
+        return adb("logcat", "-d", "-s", "TestScreen", check=False).count("touch ")
+
+    def switch():
+        app()
+        tap("Settings")
+        for _ in range(8):
+            if find("Tap through", 1):
+                break
+            sh("input swipe 460 1500 460 900 300")
+            time.sleep(1)
+        tap("Tap through", 3)
+        screen("phone-pick-gemgrab-gemfort-hover.jpg", 6)
+
+    screen("phone-pick-gemgrab-gemfort-hover.jpg", 6)
+    x0, y0, x1, y1 = overlay_rect()
+    x, y = x0 + (x1 - x0) // 4, y0 + (y1 - y0) * 2 // 3
+    n = touches()
+    sh(f"input tap {x} {y}"); time.sleep(1)
+    if touches() != n:
+        raise SystemExit("The usable window let a tap through")
+    switch()
+    shot("tap-through")
+    if windows() != 2:
+        raise SystemExit(f"Window and lock expected, {windows()} windows found")
+    n = touches()
+    sh(f"input tap {x} {y}"); time.sleep(1)
+    if touches() != n + 1:
+        raise SystemExit("The tap did not reach the game")
+    unit = (x1 - x0) / 448
+    sh(f"input tap {int(x1 - 21 * unit)} {int(y0 + 21 * unit)}"); time.sleep(2)
+    if windows() != 1:
+        raise SystemExit("The lock did not make the window usable again")
+    n = touches()
+    sh(f"input tap {x} {y}"); time.sleep(1)
+    if touches() != n:
+        raise SystemExit("The window still lets taps through")
+
+
 @part("stop live")
 def _():
     app()

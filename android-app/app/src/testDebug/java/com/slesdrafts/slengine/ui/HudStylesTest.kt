@@ -65,7 +65,7 @@ class HudStylesTest {
         PickHistoryEntry("BROCK", TeamColor.RED, 6, PickGrade.UNG, 8, -4.4, "LOU", 0.06, 0.664)
     )
     private val account = ConnectedAccount("TEST", "Testspieler", 61234, 9400, 7, mapOf("MANDY" to 11, "MAX" to 11), emptySet())
-    private val screen = "phone-wide-pick-brawlball-centerstage.jpg"
+    private var screen = "phone-wide-pick-brawlball-centerstage.jpg"
 
     @Before fun images() {
         fun dir(url: String) = System.getenv(if ("/model/" in url || "/figur-" in url) "SLES_FIGURES" else if ("/maps/" in url) "SLES_MAPS" else "SLES_PORTRAITS") ?: "/nirgends"
@@ -196,6 +196,45 @@ class HudStylesTest {
                 v.parts().map { com.slesdrafts.slengine.vision.core.NormRect(it.left / w.toDouble(), it.top / h.toDouble(), it.width() / w.toDouble(), it.height() / h.toDouble()) },
                 areas!!, com.slesdrafts.slengine.vision.DraftStateTracker.Open((0..5).toSet(), (0..5).toSet(), true))
             assertEquals(name, null, n)
+        }
+    }
+
+    /** The same on a tablet, where the draft has other proportions. */
+    @Test @Config(qualifiers = "w1000dp-h698dp-land-xhdpi")
+    fun inGameOnTablet() {
+        screen = "ipad-pick-knockout-flaringphoenix.jpg"
+        inGameLeavesThePlacesFree()
+        val dir = System.getenv("SLES_SHOTS") ?: return
+        for (i in listOf(0, 1, 2, 4)) {
+            val bmp = windows(view(OverlayStyle.SPIEL, states[i].second))
+            val pic = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
+            Canvas(pic).drawBitmap(BitmapFactory.decodeFile(File(TestAssets.screensDir, screen).path), null, Rect(0, 0, bmp.width, bmp.height), null)
+            Canvas(pic).drawBitmap(bmp, 0f, 0f, null)
+            File(dir, "tablet-${states[i].first}.png").outputStream().use { pic.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    /** Taps go through: a lock at the place of the menu button, and no window over another one (Android adds up their opacity). */
+    @Test fun tapThrough() {
+        for (style in OverlayStyle.entries) for ((name, s, before) in states) {
+            val v = view(style, s.copy(settings = s.settings.copy(tapThrough = true)), before?.let { it.copy(settings = it.settings.copy(tapThrough = true)) })
+            windows(v)
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+            // A notice has something to tap.
+            assertEquals("$style $name", name != "verdeckt", v.locked)
+            if (!v.locked) continue
+            val (w, h) = v.desiredSizePx()
+            assertTrue("$style $name ${v.lockSpot} in $w x $h", !v.lockSpot.isEmpty && Rect(0, 0, w, h).contains(v.lockSpot.centerX(), v.lockSpot.centerY()))
+            val parts = v.parts()
+            for (i in parts.indices) for (j in 0 until i) Rect(parts[i]).let { assertTrue("$style $name $it ${parts[j]}", !it.intersect(parts[j]) || it.width() <= 2 || it.height() <= 2) }
+            val dir = System.getenv("SLES_SHOTS") ?: continue
+            if (name != "solo") continue
+            val out = Bitmap.createBitmap(w + 40, h + 40, Bitmap.Config.ARGB_8888).also { it.eraseColor(0xFF5A3A6A.toInt()) }
+            val c = Canvas(out)
+            c.drawBitmap(windows(v), 20f, 20f, android.graphics.Paint().apply { alpha = 204 })
+            c.translate(20f + v.lockSpot.left, 20f + v.lockSpot.top)
+            v.drawLock(c, v.lockSpot.width().toFloat(), v.lockSpot.height().toFloat())
+            File(dir, "schloss-${style.id}.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
 

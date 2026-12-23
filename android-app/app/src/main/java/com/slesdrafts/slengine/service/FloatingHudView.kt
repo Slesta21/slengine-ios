@@ -57,16 +57,45 @@ class FloatingHudView(
     private val onNextStyle: () -> Unit = {},
     /** Another look was chosen: it has a place and size of its own. */
     private val onStyleChanged: () -> Unit = {},
+    private val onToggleTapThrough: () -> Unit = {},
+    /** Taps go through from now on or no longer, or the lock has another place. */
+    private val onTouchModeChanged: () -> Unit = {},
 ) : View(context) {
 
     // ── Selectable looks ([HudStyles]); the classic card is drawn in this class ──
 
-    internal class Actions(val p11: () -> Unit, val favorites: () -> Unit, val nextStyle: () -> Unit, val moveAside: () -> Unit)
-    internal val actions = Actions(onToggleP11, onToggleFav, onNextStyle, onMoveAside)
+    internal class Actions(val p11: () -> Unit, val favorites: () -> Unit, val nextStyle: () -> Unit, val moveAside: () -> Unit, val tapThrough: () -> Unit)
+    internal val actions = Actions(onToggleP11, onToggleFav, onNextStyle, onMoveAside, onToggleTapThrough)
     internal val prefs = context.getSharedPreferences("slengine_hud", Context.MODE_PRIVATE)
     internal val styles by lazy { HudStyles(this) }
     private val styled get() = !isMinimized && state.settings.overlayStyle != OverlayStyle.KLASSISCH
     internal fun bitmap(id: String): Bitmap? = bitmapCache.get(id)
+
+    /** Taps go into the game. Not while there is something to tap: the notice about a covered place, the menu, the edge tab. */
+    val locked: Boolean get() = state.settings.tapThrough && !isMinimized && state.notice == null && !(styled && styles.menuOpen)
+    private var wasLocked = false
+    private val touchMode = Runnable { onTouchModeChanged() }
+
+    /** Where the lock lies, in px from the upper left corner of the whole area. */
+    var lockSpot = android.graphics.Rect()
+        private set
+
+    private fun placeLock(cx: Float, cy: Float) {
+        val half = (13f * density).toInt()
+        val spot = android.graphics.Rect(cx.toInt() - half, cy.toInt() - half, cx.toInt() + half, cy.toInt() + half)
+        if (locked == wasLocked && (!locked || spot == lockSpot)) return
+        wasLocked = locked
+        lockSpot = spot
+        removeCallbacks(touchMode)
+        post(touchMode)
+    }
+
+    internal fun drawLock(canvas: Canvas, w: Float, h: Float) {
+        fillPaint.color = Color.parseColor("#2A2A2E")
+        canvas.drawCircle(w / 2, h / 2, w / 2, fillPaint)
+        drawGlyph(canvas, Glyph.Lock, w / 2, h / 2, w * .56f, cWhite)
+    }
+
     /** The windows showing the other parts of the picture. */
     internal var others: List<HudPart>? = null
     /** The look covers the screen and stays where it is. */
@@ -111,6 +140,7 @@ class FloatingHudView(
         canvas.scale(k, k)
         styles.draw(canvas, w / k, h / k)
         canvas.restore()
+        if (index == 0) (styles.menuAt ?: ((w / k - 15f) to 15f)).let { placeLock(it.first * k, it.second * k) }
     }
 
     internal fun touchPart(event: MotionEvent, index: Int): Boolean {
@@ -224,6 +254,7 @@ class FloatingHudView(
     private val btnCompactRect = RectF()
     private val btnMinRect = RectF()
     private val btnCloseRect = RectF()
+    private val btnLockRect = RectF()
     private val btnMoveRect = RectF()
     /** Closing ends Live (the screen recording has to be allowed again), so it takes a second tap. */
     internal var closeArmed = false
@@ -539,6 +570,7 @@ class FloatingHudView(
             close -> { -> armClose() }
             hit(btnMinRect) -> { -> toggleMinimize() }
             hit(btnCompactRect) -> onToggleCompact
+            hit(btnLockRect) -> onToggleTapThrough
             hit(btnP11Rect) -> onToggleP11
             hit(btnFavRect) -> onToggleFav
             btnMoveRect.contains(x, y) -> onMoveAside
@@ -759,15 +791,25 @@ class FloatingHudView(
             rx -= dp(4f)
         }
 
-        placeBtn(28f, btnCloseRect, Glyph.Close, "", closeArmed)
-        placeBtn(28f, btnMinRect, Glyph.Minus, "", false)
-        placeBtn(28f, btnCompactRect, if (state.settings.compactOverlay) Glyph.Grow else Glyph.Shrink, "", false)
-        if (state.settings.favoriteBrawlerKeys.isNotEmpty()) {
+        val locked = locked
+        if (locked) {
+            // Only the lock works now, so nothing else looks like a button.
+            rx -= dp(32f)
+            listOf(btnCloseRect, btnMinRect, btnCompactRect, btnLockRect).forEach { it.setEmpty() }
+            placeLock(w - pad - dp(13f), btnY + btnH / 2)
+        } else {
+            placeBtn(28f, btnCloseRect, Glyph.Close, "", closeArmed)
+            placeBtn(28f, btnMinRect, Glyph.Minus, "", false)
+            placeBtn(28f, btnCompactRect, if (state.settings.compactOverlay) Glyph.Grow else Glyph.Shrink, "", false)
+            placeBtn(28f, btnLockRect, Glyph.Lock, "", false)
+            placeLock(0f, 0f)
+        }
+        if (!locked && state.settings.favoriteBrawlerKeys.isNotEmpty()) {
             placeBtn(28f, btnFavRect, Glyph.Star, "", state.settings.onlyFavorites)
         } else {
             btnFavRect.setEmpty()
         }
-        if (state.account?.ownedP11Keys?.isNotEmpty() == true) {
+        if (!locked && state.account?.ownedP11Keys?.isNotEmpty() == true) {
             placeBtn(32f, btnP11Rect, null, "P11", state.settings.onlyPower11)
         } else {
             btnP11Rect.setEmpty()

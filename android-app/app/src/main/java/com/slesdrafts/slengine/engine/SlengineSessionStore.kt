@@ -585,6 +585,7 @@ object SlengineSessionStore {
             put("compactOverlay", s.compactOverlay)
             put("overlayFigures", s.overlayFigures)
             put("pickMessage", s.pickMessage)
+            put("tapThrough", s.tapThrough)
             put("overlayStyle", s.overlayStyle.id)
         }
         prefs.edit().putString("json", obj.toString()).apply()
@@ -613,6 +614,7 @@ object SlengineSessionStore {
                 compactOverlay = o.optBoolean("compactOverlay", false),
                 overlayFigures = o.optBoolean("overlayFigures", false),
                 pickMessage = o.optBoolean("pickMessage", true),
+                tapThrough = o.optBoolean("tapThrough", false),
                 overlayStyle = com.slesdrafts.slengine.model.OverlayStyle.of(o.optString("overlayStyle", ""))
             )
         } catch (_: Exception) {

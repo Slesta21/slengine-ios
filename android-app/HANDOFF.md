@@ -213,3 +213,6 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   nur auf Stellen, die die Erkennung nicht braucht. Bilder je Stil und Zustand: `HudStylesTest` mit `SLES_SHOTS` (Hintergrund `SLES_BACKDROP`). iOS hat die Stile noch nicht.
 - **Fenster über dem roten Feld (Android 10 mit Knopfleiste):** Tablet- und Handy-Messpunkte werden getrennt gezählt, verdeckte Messpunkte verwerfen das gemerkte
   Spielfeld nicht mehr (`stillThereUnderHud`). Wird Live erst gestartet, wenn das Fenster schon fast das ganze rote Feld verdeckt, findet die Suche den Draft weiterhin nicht.
+- **Durchtippen (24.12., Nutzerwunsch):** `SlengineSettings.tapThrough`. Alle Fenster bekommen `FLAG_NOT_TOUCHABLE` und werden leicht durchsichtig, weil Android 12+ Tipper
+  sonst nicht durchlässt (`maximumObscuringOpacityForTouch`, Fenster einer App zählen zusammen → Teile dürfen sich nicht überlappen). Nur `HudLock` (Schloss an der Stelle
+  des Menüknopfs) bleibt bedienbar. Bei Verdeckt-Hinweis, offenem Menü und Randlasche ist das Fenster immer bedienbar (`FloatingHudView.locked`).

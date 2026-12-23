@@ -611,6 +611,10 @@ class LiveOverlayService : Service() {
         }
         val parts = v.parts()
         val views = ArrayList<View>().apply { add(v); v.others?.let(::addAll) }
+        // Android 12+ only lets taps through a window that is translucent enough.
+        val through = v.locked
+        val flags = (p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()) or (if (through) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
+        val alpha = if (through) throughAlpha else 1f
         while (views.size > parts.size) {
             val old = views.removeAt(views.size - 1)
             partParams.removeAt(views.size)
@@ -619,11 +623,13 @@ class LiveOverlayService : Service() {
         parts.forEachIndexed { i, r ->
             val lp = partParams.getOrNull(i) ?: WindowManager.LayoutParams().also { it.copyFrom(p); partParams.add(it) }
             val fresh = i >= views.size
-            val same = !fresh && lp.x == p.x + r.left && lp.y == p.y + r.top && lp.width == r.width() && lp.height == r.height()
+            val same = !fresh && lp.x == p.x + r.left && lp.y == p.y + r.top && lp.width == r.width() && lp.height == r.height() && lp.flags == flags && lp.alpha == alpha
             lp.x = p.x + r.left
             lp.y = p.y + r.top
             lp.width = r.width()
             lp.height = r.height()
+            lp.flags = flags
+            lp.alpha = alpha
             if (fresh) {
                 val part = HudPart(v, i)
                 part.visibility = v.visibility
@@ -632,7 +638,48 @@ class LiveOverlayService : Service() {
             } else if (!same) runCatching { wm.updateViewLayout(views[i], lp) }
         }
         v.others = views.drop(1).map { it as HudPart }
+        placeLock(through)
         v.invalidate()
+    }
+
+    private val throughAlpha by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            getSystemService(android.hardware.input.InputManager::class.java)?.maximumObscuringOpacityForTouch?.coerceIn(0.3f, 0.9f) ?: 0.8f
+        else 0.9f
+    }
+
+    private var lock: HudLock? = null
+    private var lockParams: WindowManager.LayoutParams? = null
+
+    /** The small lock: a window of its own above the others, only while taps go through. */
+    private fun placeLock(show: Boolean) {
+        val wm = windowManager ?: return
+        val v = hudView
+        val p = hudParams
+        val spot = v?.lockSpot
+        if (!show || v == null || p == null || spot == null || spot.isEmpty) {
+            lock?.let { runCatching { wm.removeView(it) } }
+            lock = null
+            lockParams = null
+            return
+        }
+        val s = screenSize()
+        val lp = lockParams ?: WindowManager.LayoutParams().also { it.copyFrom(p); lockParams = it }
+        val x = (p.x + spot.left).coerceIn(0, max(0, s.x - spot.width()))
+        val y = (p.y + spot.top).coerceIn(0, max(0, s.y - spot.height()))
+        val same = lp.x == x && lp.y == y && lp.width == spot.width()
+        lp.x = x
+        lp.y = y
+        lp.width = spot.width()
+        lp.height = spot.height()
+        val old = lock
+        if (old == null) {
+            val view = HudLock(v)
+            view.contentDescription = tx("Fenster bedienen", "Use the window")
+            view.visibility = v.visibility
+            lock = view
+            runCatching { wm.addView(view, lp) }
+        } else if (!same) runCatching { wm.updateViewLayout(old, lp) }
     }
 
     // The window comes back where the player left it, separately for upright and sideways.
@@ -702,7 +749,9 @@ class LiveOverlayService : Service() {
             },
             onMoveAside = { moveAside() },
             onNextStyle = { SlengineSessionStore.updateSettings { it.copy(overlayStyle = it.overlayStyle.next) } },
-            onStyleChanged = { changeLook() }
+            onStyleChanged = { changeLook() },
+            onToggleTapThrough = { SlengineSessionStore.updateSettings { it.copy(tapThrough = !it.tapThrough) } },
+            onTouchModeChanged = { applyWindows() }
         )
         view.updateState(SlengineSessionStore.state.value)
         val (w, h) = view.desiredSizePx()
@@ -743,6 +792,7 @@ class LiveOverlayService : Service() {
                 appInFront.collect {
                     hudView?.visibility = if (it) View.GONE else View.VISIBLE
                     hudView?.others?.forEach { part -> part.visibility = if (it) View.GONE else View.VISIBLE }
+                    lock?.visibility = if (it) View.GONE else View.VISIBLE
                     publishHudRect()
                 }
             }
@@ -904,6 +954,7 @@ class LiveOverlayService : Service() {
             } catch (_: Exception) {
             }
         }
+        placeLock(false)
         hudView = null
         hudNormRects = emptyList()
         partParams.clear()

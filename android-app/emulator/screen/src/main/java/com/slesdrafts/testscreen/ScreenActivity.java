@@ -26,6 +26,10 @@ public class ScreenActivity extends Activity {
         WindowManager.LayoutParams p = getWindow().getAttributes();
         p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         getWindow().setAttributes(p);
+        view.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) android.util.Log.i("TestScreen", "touch " + (int) e.getRawX() + " " + (int) e.getRawY());
+            return true;
+        });
         setContentView(view);
         show(getIntent());
         tick.run();

@@ -41,6 +41,20 @@ internal class HudPart(private val hud: FloatingHudView, val index: Int) : View(
     override fun onTouchEvent(event: MotionEvent): Boolean = hud.touchPart(event, index)
 }
 
+/** The one place that still reacts while taps go through the window: makes it usable again. */
+internal class HudLock(private val hud: FloatingHudView) : View(hud.context) {
+    override fun onDraw(canvas: Canvas) = hud.drawLock(canvas, width.toFloat(), height.toFloat())
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_UP) {
+            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            hud.actions.tapThrough()
+        }
+        return true
+    }
+}
+
 /** A suggestion as the styles show it. */
 internal class HudMove(
     val key: String, val name: String, val partner: String?, val partnerName: String?,
@@ -233,6 +247,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
     fun draw(canvas: Canvas, w: Float, h: Float) {
         c = canvas
         hits.clear()
+        menuAt = null
         when (style) {
             OverlayStyle.SOCKEL, OverlayStyle.INSEL -> block()
             OverlayStyle.FUGE -> rail()
@@ -337,7 +352,13 @@ internal class HudStyles(private val hud: FloatingHudView) {
     private fun gradeText(h: PickGrade) = h.label(hud.state.settings.english)
 
     /** Three dots: a tap opens the buttons. Yellow while a pick cannot be read. */
+    /** Middle of the menu button in the last picture; the lock takes its place. */
+    var menuAt: Pair<Float, Float>? = null
+        private set
+
     private fun dots(cx: Float, cy: Float, vertical: Boolean = false) {
+        menuAt = cx to cy
+        if (hud.locked) return
         fill.color = if (hud.state.notice != null) yellow else muted
         for (i in -1..1) c.drawCircle(cx + if (vertical) 0f else i * 6f, cy + if (vertical) i * 6f else 0f, 1.7f, fill)
     }
@@ -369,6 +390,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         if (s.settings.favoriteBrawlerKeys.isNotEmpty()) list.add(Button(Glyph.Star, s.settings.onlyFavorites, keepMenu(hud.actions.favorites)))
         list.add(Button(Glyph.Grow, false, keepMenu { sizing = true; hud.invalidate() }))
         list.add(Button(Glyph.Swap, false) { setMenu(false); hud.actions.nextStyle() })
+        list.add(Button(Glyph.Lock, false) { setMenu(false); hud.actions.tapThrough() })
         list.add(Button(Glyph.Minus, false) { setMenu(false); hud.setMinimized(true) })
         list.add(Button(Glyph.Close, hud.closeArmed, keepMenu { hud.pressClose() }))
         if (hud.closeArmed) {
@@ -1193,6 +1215,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         val bx = min(gx(790f), w - 48f).coerceAtLeast(4f)
         val by = min(gy(930f), h - 44f)
         val button = RectF(bx, by, bx + 40f, by + 40f)
+        menuAt = button.centerX() to button.centerY()
         part(button) { r -> box(r, 20f, bg, if (hud.state.notice != null) yellow else line); glyph(if (hud.state.notice != null) Glyph.EyeOff else Glyph.Scan, r.centerX(), r.centerY(), 20f, if (hud.state.notice != null) yellow else white) }
         if (menuOpen) {
             val mw = 240f

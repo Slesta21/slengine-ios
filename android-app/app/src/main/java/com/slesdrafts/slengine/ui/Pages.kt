@@ -233,6 +233,9 @@ fun SettingsPage(state: OverlayHudState, onUpdate: ((SlengineSettings) -> Slengi
                     Segmented(listOf(t("Flache Icons", "Flat icons"), t("3D-Figuren", "3D figures")), if (settings.overlayFigures) 1 else 0, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(overlayFigures = i == 1) } }
                 }
                 ToggleRow(t("Meldung nach jedem Pick", "Message after each pick"), settings.pickMessage) { v -> onUpdate { it.copy(pickMessage = v) } }
+                ToggleRow(t("Durchtippen", "Tap through"), settings.tapThrough) { v -> onUpdate { it.copy(tapThrough = v) } }
+                Text(t("Tipper gehen durch das Fenster ins Spiel. Zum Bedienen auf das Schloss am Fenster tippen.", "Taps go through the window into the game. To use the window, tap its lock."),
+                    color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 4.dp))
                 if (settings.overlayStyle == OverlayStyle.KLASSISCH) ToggleRow(t("Kompakt anzeigen", "Show compact"), settings.compactOverlay) { v -> onUpdate { it.copy(compactOverlay = v) } }
                 Text(
                     if (settings.overlayStyle == OverlayStyle.SPIEL) t("Kleine Schilder direkt an den Picks. Der runde Knopf öffnet das Menü.", "Small labels right at the picks. The round button opens the menu.")
