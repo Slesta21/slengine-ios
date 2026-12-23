@@ -107,14 +107,23 @@ jobs:
         env:
           IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
         run: |
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME" shots
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager --install emulator "$IMAGE" >/dev/null
           echo no | avdmanager create avd -n test -k "$IMAGE" -d pixel_5 --force
-          emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > emulator.log 2>&1 &
-          timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > shots/emulator.log 2>&1 &
+          EMU=$!
+          for i in $(seq 1 150); do
+            kill -0 $EMU 2>/dev/null || { echo "emulator ended"; tail -40 shots/emulator.log; exit 1; }
+            [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+            [ "$i" = 150 ] && { echo "emulator does not boot"; tail -40 shots/emulator.log; exit 1; }
+            sleep 3
+          done
+          curl -fsSL -o old.apk "https://github.com/${{ github.repository }}/releases/download/android-latest/Slengine.apk" || rm -f old.apk
           sleep 15
-          python3 android-app/emulator/test.py Slengine.apk screen-debug.apk shots
+          python3 -u android-app/emulator/test.py Slengine.apk screen-debug.apk shots
       - name: Save log
         if: always()
         run: |

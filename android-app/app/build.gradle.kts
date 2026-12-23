@@ -62,6 +62,8 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
     packaging {
+        // Direct download instead of the Play Store: compressed libraries halve the APK.
+        jniLibs.useLegacyPackaging = true
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
