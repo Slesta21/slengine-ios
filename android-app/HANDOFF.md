@@ -200,4 +200,8 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   `service/OverlayPlacement` (reines Kotlin): Hinweis `HudNotice` nur für noch nicht gelesene Plätze, nächste freie Stelle für „Verschieben“.
   Ohne eigene Position (Prefs `slengine_hud`, je Quer-/Hochformat) weicht das Fenster von selbst aus. X beendet Live erst beim zweiten Tippen. Ist die eigene App offen (nicht im geteilten Bildschirm), ist das Fenster ausgeblendet.
   Tests: `CoveredPlacesTest`, Bilder `hud-verdeckt*`/`hud-unlesbar`, Emulator-Abschnitt „covered pick“. iOS hat das noch nicht.
+- **Fenster-Inhalt (24.12.):** Vorschlag mit flachen Icons (Wunsch von Slesta), darunter „Gegner danach“ (`PickRecommendation.replies`) und der stärkste freie
+  Konter (`SlengineEvaluation.openCounter`, nur wenn der Gegner noch pickt). Schwacher Pick: Bild des besten Picks in der Ecke. 3D-Figur nur in der
+  kurzen Meldung nach einem Pick (`drawPickMessage`). Beides wählbar: Einstellungen → Schwebendes Fenster (`overlayFigures`, `pickMessage`). Wahl vor dem Bestätigen: gestrichelter Rahmen mit Note. iOS hat das noch nicht.
+- **Drehen:** altes Bildziel erst nach 1 s schließen; kommt danach kein Bild, wird es neu verbunden (`checkCapture`, Android 10).
 - **Gemeinsamer Bildersatz:** `src/test/resources/screens/soll.json` enthält die Soll-Werte je Screenshot, iOS prüft damit in `ios-screenshots.yml`. Neue Bilder dort mit eintragen.

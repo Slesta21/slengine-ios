@@ -196,6 +196,8 @@ data class PickRecommendation(
     val lastPickDanger: DangerWarning? = null
 ) {
     val shownChance: Double get() = chanceAfter ?: winChance
+    /** Website `gegDanach`: what the other team most likely picks right after this. */
+    val replies: List<String> get() = nextPicks.takeWhile { !it.second }.map { it.first }.take(2)
     val winPercent: Int get() = Math.round(shownChance * 100.0).toInt().coerceIn(0, 100)
 }
 
@@ -236,6 +238,16 @@ data class SlengineEvaluation(
     val p11LostWinPoints: Double? = null,
     val p11SkippedBestName: String? = null
 ) {
+    /**
+     * The strongest counter the other team can still take after [p]: against this very pick (last pick), else
+     * against a pick already made. null when the other team has no pick left.
+     */
+    fun openCounter(p: PickRecommendation, snap: DraftSnapshot): DangerWarning? {
+        val later = snap.pickOrder.drop(snap.totalPicks + if (snap.isDoublePickTurn) 2 else 1)
+        if (later.none { it != activeTeam }) return null
+        return p.lastPickDanger?.copy(ownKey = p.key) ?: dangerWarning
+    }
+
     val bluePercent: Int get() = Math.round(blueWinChance * 100.0).toInt().coerceIn(1, 99)
     val redPercent: Int get() = 100 - bluePercent
 
@@ -294,7 +306,11 @@ data class SlengineSettings(
     val onlyPower11: Boolean = false,
     val onlyFavorites: Boolean = false,
     val favoriteBrawlerKeys: List<String> = emptyList(),
-    val compactOverlay: Boolean = false
+    val compactOverlay: Boolean = false,
+    /** Floating window: full-body figures instead of the flat icons at the suggestion. */
+    val overlayFigures: Boolean = false,
+    /** Floating window: short message with the rating after every pick. */
+    val pickMessage: Boolean = true
 ) {
     val language: String get() = if (!english) "de" else if (lang != "de" && SlesLang.all.any { it.first == lang }) lang else "en"
 

@@ -225,6 +225,9 @@ fun SettingsPage(state: OverlayHudState, onUpdate: ((SlengineSettings) -> Slengi
         item("overlay") {
             Card(padding = 14.dp, gap = 4.dp) {
                 GroupTitle(t("Schwebendes Fenster", "Floating window"))
+                Text(t("Bilder beim Vorschlag", "Pictures at the suggestion"), fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
+                Segmented(listOf(t("Flache Icons", "Flat icons"), t("3D-Figuren", "3D figures")), if (settings.overlayFigures) 1 else 0, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(overlayFigures = i == 1) } }
+                ToggleRow(t("Meldung nach jedem Pick", "Message after each pick"), settings.pickMessage) { v -> onUpdate { it.copy(pickMessage = v) } }
                 ToggleRow(t("Kompakt anzeigen", "Show compact"), settings.compactOverlay) { v -> onUpdate { it.copy(compactOverlay = v) } }
                 Text(t("Größe ändern: Fenster mit zwei Fingern ziehen. Weglegen: an den rechten Rand wischen.", "Resize it with two fingers. Put it aside by swiping it to the right edge."), color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
             }

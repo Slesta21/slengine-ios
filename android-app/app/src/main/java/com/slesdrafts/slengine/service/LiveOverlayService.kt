@@ -260,6 +260,7 @@ class LiveOverlayService : Service() {
             } ?: return@setOnImageAvailableListener
 
             val now = SystemClock.elapsedRealtime()
+            lastImageMs = now
             // PC Wi-Fi mirror: its own pace (≤ 30 / 20 FPS), independent of the analysis below.
             if (MirrorRelay.wantsFrames && now - lastRelayMs >= MirrorRelay.quality.intervalMs) {
                 lastRelayMs = now
@@ -335,9 +336,30 @@ class LiveOverlayService : Service() {
             android.util.Log.w("SlengineLive", "virtual display setup failed", e)
         }
         oldReader?.setOnImageAvailableListener(null, null)
-        oldReader?.close()
+        // Android may still be drawing into the old surface. Closing it at once can stop the capture for good
+        // ("BufferQueue has been abandoned", seen on Android 10 after turning the phone).
+        if (oldReader != null) mainHandler.postDelayed({ oldReader.close() }, 1_000L)
+        if (vd != null) checkCapture(reader, SystemClock.elapsedRealtime(), 3)
         // New frame size: drop the cached game rect.
         visionHandler?.post { analyzer.resetCache() }
+    }
+
+    @Volatile private var lastImageMs = 0L
+
+    /** After a rotation: if no picture arrives, connect the surface once more. */
+    private fun checkCapture(reader: ImageReader, since: Long, tries: Int) {
+        mainHandler.postDelayed({
+            if (imageReader !== reader || lastImageMs >= since || tries <= 0) return@postDelayed
+            android.util.Log.w("SlengineLive", "no picture after the rotation, connecting the surface again")
+            try {
+                virtualDisplay?.surface = null
+                virtualDisplay?.surface = reader.surface
+            } catch (e: RuntimeException) {
+                android.util.Log.w("SlengineLive", "surface setup failed", e)
+            }
+            hudView?.invalidate()
+            checkCapture(reader, since, tries - 1)
+        }, 1_200L)
     }
 
     /** Copies the captured image into a bitmap and hands it to the relay thread (latest frame wins). */

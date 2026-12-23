@@ -159,6 +159,7 @@ private fun StageTeam(snap: DraftSnapshot, team: TeamColor, percent: Int?, histo
         for (i in 0..2) {
             val key = picks.getOrNull(i)
             val mine = blue && snap.myBlueSlot == i
+            val h = key?.let { k -> history.firstOrNull { it.team == team && it.brawlerKey == BrawlerCatalog.canonicalKey(k) } }
             Column(Modifier.weight(1f).fillMaxHeight().then(if (onSlot != null) Modifier.clickable { onSlot(team, i, false) } else Modifier), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.BottomCenter) {
                     if (key != null) BrawlerFigure(key, Modifier.fillMaxSize(), if (narrow) 0.135f else 0.165f, 132.dp)
@@ -173,6 +174,11 @@ private fun StageTeam(snap: DraftSnapshot, team: TeamColor, percent: Int?, histo
                             if (active) Text(t("jetzt", "now"), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
+                    // A weak pick: the brawler that would have been best.
+                    h?.betterKey?.let { better ->
+                        val label = t("Besser: ", "Better: ") + BrawlerCatalog.displayName(better)
+                        BrawlerPortrait(better, Modifier.align(Alignment.BottomEnd).padding(end = 2.dp, bottom = 2.dp).semantics { contentDescription = label }, size = 26.dp, corner = 13.dp, borderColor = SlesColors.Green, borderWidth = 1.5.dp)
+                    }
                     if (mine) Text(
                         t("DU", "YOU"), color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1,
                         modifier = Modifier.align(Alignment.TopStart).padding(start = 5.dp, top = 6.dp).clip(RoundedCornerShape(6.dp)).background(SlesColors.TextPrimary).padding(horizontal = 6.dp, vertical = 2.dp)
@@ -183,7 +189,6 @@ private fun StageTeam(snap: DraftSnapshot, team: TeamColor, percent: Int?, histo
                 }
                 Box(Modifier.fillMaxWidth().height(2.dp).background(accent.copy(alpha = if (key != null) 1f else 0.4f)))
                 if (graded) Box(Modifier.fillMaxWidth().height(26.dp), contentAlignment = Alignment.BottomCenter) {
-                    val h = key?.let { k -> history.firstOrNull { it.team == team && it.brawlerKey == BrawlerCatalog.canonicalKey(k) } }
                     if (h != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         GradeIcon(h.grade, 16.dp)
                         Text(formatPoints(h.deltaPoints / 100, LocalEnglish.current), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)

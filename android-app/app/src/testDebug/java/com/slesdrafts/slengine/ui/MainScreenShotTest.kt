@@ -147,11 +147,11 @@ class MainScreenShotTest {
         shot("fertig", OverlayHudState(snapshot = d, evaluation = eval("ende", d), pickHistory = history, account = account, eloEstimate = EloEstimate(listOf(48, 31, -22, -41), true, "")), "Draft-Zeugnis")
     }
 
-    private fun hud(name: String, state: OverlayHudState) {
+    private fun hud(name: String, state: OverlayHudState, before: OverlayHudState = state) {
         rule.setContent { }
         val v = com.slesdrafts.slengine.service.FloatingHudView(rule.activity, { _, _ -> }, { _, _ -> }, {}, {}, {}, {})
-        rule.runOnUiThread { v.updateState(state) }
-        repeat(10) { Thread.sleep(80); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
+        rule.runOnUiThread { v.updateState(before); v.updateState(state) }
+        repeat(10) { Thread.sleep(80); org.robolectric.shadows.ShadowLooper.idleMainLooper(100, java.util.concurrent.TimeUnit.MILLISECONDS) }
         rule.runOnUiThread {
             val (w, h) = v.desiredSizePx()
             v.layout(0, 0, w, h)
@@ -164,6 +164,17 @@ class MainScreenShotTest {
     @Test fun hudPick() = draft(2, 2).let { hud("hud-pick", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4))) }
     @Test fun hudCompact() = draft(2, 2).let { hud("hud-kompakt", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("pick", it), account = account, settings = SlengineSettings(compactOverlay = true, favoriteBrawlerKeys = listOf("MAX")))) }
     @Test fun hudDouble() = draft(1, 2).let { hud("hud-duo", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("duo", it), account = account, pickHistory = history.take(3), settings = SlengineSettings(onlyPower11 = true, favoriteBrawlerKeys = listOf("MAX")))) }
+    @Test fun hudHover() = draft(2, 2).copy(hoveringBlue = "EDGAR").let { hud("hud-auswahl", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4))) }
+    @Test fun hudFigures() = draft(1, 2).let { hud("hud-figuren", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("duo", it), pickHistory = history.take(3), settings = SlengineSettings(overlayFigures = true))) }
+    /** Right after an enemy pick: message with its rating for a few seconds. */
+    @Test fun hudFresh() = draft(1, 1).let {
+        val s = OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("duo", it), pickHistory = history.take(2))
+        hud("hud-frisch", s, s.copy(pickHistory = history.take(1)))
+    }
+    @Test fun hudBan() = draft(0, 0, 3).let { d ->
+        val b = listOf("THUNDERFROGS", "VINCE", "EDGAR", "BROCK").map { BanRecommendation(it, BrawlerCatalog.displayName(it), "stark auf dieser Map", 0.2) }
+        hud("hud-ban", OverlayHudState(isLiveActive = true, snapshot = d, evaluation = eval("ban", d).copy(picks = emptyList(), bans = b)))
+    }
     @Test fun hudFinished() = draft(3, 3).let { hud("hud-fertig", OverlayHudState(eloEstimate = EloEstimate(listOf(48, 31, -22, -41), true, ""), isLiveActive = true, snapshot = it, evaluation = eval("ende", it), pickHistory = history)) }
 
     private fun covered(name: String, n: com.slesdrafts.slengine.service.HudNotice, compact: Boolean = false) = draft(2, 2).let {

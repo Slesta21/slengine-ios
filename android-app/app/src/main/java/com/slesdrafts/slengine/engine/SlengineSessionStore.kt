@@ -583,6 +583,8 @@ object SlengineSessionStore {
             put("onlyFavorites", s.onlyFavorites)
             put("favorites", JSONArray(s.favoriteBrawlerKeys))
             put("compactOverlay", s.compactOverlay)
+            put("overlayFigures", s.overlayFigures)
+            put("pickMessage", s.pickMessage)
         }
         prefs.edit().putString("json", obj.toString()).apply()
     }
@@ -607,7 +609,9 @@ object SlengineSessionStore {
                 onlyPower11 = o.optBoolean("onlyPower11", false),
                 onlyFavorites = o.optBoolean("onlyFavorites", false),
                 favoriteBrawlerKeys = favs,
-                compactOverlay = o.optBoolean("compactOverlay", false)
+                compactOverlay = o.optBoolean("compactOverlay", false),
+                overlayFigures = o.optBoolean("overlayFigures", false),
+                pickMessage = o.optBoolean("pickMessage", true)
             )
         } catch (_: Exception) {
             SlengineSettings()

@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -541,22 +544,7 @@ private fun Suggestions(state: OverlayHudState, snap: DraftSnapshot, eval: Sleng
             return@Column
         }
         val before = teamChance(eval)
-        BestMove(best, before, eval, tap(best))
-        eval.dangerWarning?.let { danger ->
-            Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlyphIcon(Glyph.Warn, 14.dp, SlesColors.Yellow)
-                Text(
-                    buildAnnotatedString {
-                        val own = danger.ownKey?.let(BrawlerCatalog::displayName)
-                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                            append(if (own != null) (if (en) L("${danger.counterName} counters $own") else "${danger.counterName} kontert $own") else (if (en) L("Open counter: ") else "Offener Konter: ") + danger.counterName)
-                        }
-                        withStyle(SpanStyle(color = SlesColors.TextSecondary)) { append("  " + formatPoints(-kotlin.math.abs(danger.costPoints) / 100, en)) }
-                    }, fontSize = 13.5.sp, modifier = Modifier.weight(1f)
-                )
-                BrawlerPortrait(danger.counterKey, size = 30.dp, corner = 9.dp)
-            }
-        }
+        BestMove(best, before, eval, snap, tap(best))
         val more = eval.picks.drop(1).take(5)
         if (more.isNotEmpty()) Card(padding = 14.dp, gap = 0.dp) {
             Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -591,8 +579,9 @@ private fun Portraits(p: PickRecommendation, size: Int, corner: Int) {
 
 private fun title(p: PickRecommendation) = if (p.partnerName != null) "${p.displayName} + ${p.partnerName}" else p.displayName
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BestMove(p: PickRecommendation, before: Double, eval: SlengineEvaluation, onClick: (() -> Unit)?) {
+private fun BestMove(p: PickRecommendation, before: Double, eval: SlengineEvaluation, snap: DraftSnapshot, onClick: (() -> Unit)?) {
     val en = LocalEnglish.current
     val gain = p.shownChance - before
     val shape = RoundedCornerShape(20.dp)
@@ -617,19 +606,41 @@ private fun BestMove(p: PickRecommendation, before: Double, eval: SlengineEvalua
             }
         }
         val notes = buildList {
-            p.lastPickDanger?.let { add((if (en) L("Last-pick risk: ") else "Last-Pick-Risiko: ") + it.counterName + " " + formatPoints(-it.costPoints / 100, en)) }
             if (eval.p11LostWinPoints != null && eval.p11SkippedBestName != null) add((if (en) L("Without Power 11 filter: ") else "Ohne Power-11-Filter: ") + eval.p11SkippedBestName + " " + formatPoints(eval.p11LostWinPoints / 100, en))
         }
-        if (notes.isNotEmpty() || p.nextPicks.isNotEmpty()) {
+        // What the other team most likely takes next, and the strongest counter that is still free.
+        val counter = eval.openCounter(p, snap)
+        if (p.replies.isNotEmpty() || counter != null) {
             Hairline()
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(notes.joinToString("\n"), color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
-                if (p.nextPicks.isNotEmpty()) Text(t("Danach", "Then"), color = SlesColors.TextSecondary, fontSize = 13.sp)
-                Next(p, eval, 28)
+            val red = eval.activeTeam == TeamColor.RED
+            val other = if (red) SlesColors.Blue else SlesColors.Red
+            FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (p.replies.isNotEmpty()) FooterPart {
+                    Text(if (red) t("Ihr danach", "You next") else t("Gegner danach", "Enemy next"), color = SlesColors.TextSecondary, fontSize = 13.sp, maxLines = 1)
+                    p.replies.forEach { BrawlerPortrait(it, size = 28.dp, corner = 14.dp, borderColor = other, borderWidth = 1.5.dp) }
+                    if (p.replies.size == 1) Text(BrawlerCatalog.displayName(p.replies[0]), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                if (counter != null) FooterPart {
+                    BrawlerPortrait(counter.counterKey, size = 28.dp, corner = 14.dp, borderColor = other, borderWidth = 1.5.dp)
+                    Text(t("kontert", "counters"), color = SlesColors.TextSecondary, fontSize = 13.sp, maxLines = 1)
+                    counter.ownKey?.let { BrawlerPortrait(it, size = 28.dp, corner = 14.dp, borderColor = if (red) SlesColors.Red else SlesColors.Blue, borderWidth = 1.5.dp) }
+                    Text(formatPoints(-kotlin.math.abs(counter.costPoints) / 100, en), color = SlesColors.Red, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
             }
+        }
+        if (notes.isNotEmpty()) {
+            Hairline()
+            Text(notes.joinToString("\n"), color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
         }
     }
 }
+
+@Composable
+private fun FooterPart(content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.height(28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp), content = content)
 
 @Composable
 private fun PickRow(n: Int, p: PickRecommendation, before: Double, eval: SlengineEvaluation, onClick: (() -> Unit)?) {
