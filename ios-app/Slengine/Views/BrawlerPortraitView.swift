@@ -67,9 +67,7 @@ struct MapThumbnailView: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                Image(systemName: "map.fill")
-                    .font(.sles(width * 0.42, .semibold))
-                    .foregroundStyle(accent.opacity(0.75))
+                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(accent.opacity(0.5)).frame(width: width * 0.3, height: width * 0.3)
             }
         }
         .frame(width: width, height: height)

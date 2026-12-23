@@ -1,7 +1,44 @@
 import SwiftUI
 import UIKit
 
-// MARK: - 7) Engine Settings Sheet (Profiles, Model, Factors, Ranks, DE/EN)
+/// Frame of every sheet: title on the left, white "Done" on the right.
+struct SlesSheet<Content: View>: View {
+    let title: String
+    var done: String
+    var onDone: (() -> Void)? = nil
+    @ViewBuilder let content: () -> Content
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text(title).font(.sles(24, .heavy)).tracking(-0.7).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 0)
+                Button {
+                    onDone?()
+                    dismiss()
+                } label: {
+                    Text(done)
+                        .font(.sles(14, .bold))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 16)
+                        .frame(height: 40)
+                        .background(Capsule().fill(SlesdraftsTheme.textPrimary))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+            content()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(SlesdraftsTheme.background.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+}
+
+// MARK: - Settings
 
 struct EngineSettingsSheet: View {
     @Binding var settings: SlengineSettings
@@ -9,233 +46,131 @@ struct EngineSettingsSheet: View {
     var ownedP11Keys: Set<String> = []
     var onRefreshCatalogs: (() -> Void)? = nil
     let onApply: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var showingFavoritesPicker: Bool = false
+    @State private var showingFavoritesPicker = false
 
-    private let rankNamesDE = ["Egal", "Bronze", "Silber", "Gold", "Diamant", "Mythisch", "Legendär", "Pro"]
-    private let rankNamesEN = ["Any", "Bronze", "Silver", "Gold", "Diamond", "Mythic", "Legendary", "Pro"]
+    private var en: Bool { settings.english }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                SlesdraftsTheme.background.ignoresSafeArea()
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        // Language Toggle
-                        sectionCard(title: settings.english ? "LANGUAGE" : "SPRACHE") {
-                            HStack(spacing: 8) {
-                                optionPill(title: "Deutsch", selected: !settings.english) {
-                                    settings.english = false
-                                }
-                                optionPill(title: "English", selected: settings.english) {
-                                    settings.english = true
-                                }
+        SlesSheet(title: en ? "Settings" : "Einstellungen", done: en ? "Done" : "Fertig", onDone: onApply) {
+            ScrollView {
+                VStack(spacing: 12) {
+                    section(en ? "Language" : "Sprache") {
+                        SlesSegmented(options: ["Deutsch", "English"], selected: en ? 1 : 0, height: 44) { settings.english = $0 == 1 }
+                    }
+                    section(en ? "Model" : "Modell") {
+                        SlesSegmented(
+                            options: SlengineModelKind.allCases.map { $0.title(english: en) },
+                            selected: SlengineModelKind.allCases.firstIndex(of: settings.model) ?? 0,
+                            height: 44
+                        ) { settings.model = SlengineModelKind.allCases[$0] }
+                    }
+                    section(en ? "Style" : "Stil") {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                            ForEach(SlengineStyle.allCases) { style in
+                                choice(style.title(english: en), settings.style == style) { settings.style = style }
                             }
                         }
-
-                        // Model Toggle (Mix vs Pro) + Only Power 11 filter
-                        sectionCard(title: settings.english ? "ENGINE MODEL & FILTER" : "SLENGINE-MODELL & FILTER") {
-                            VStack(spacing: 10) {
-                                HStack(spacing: 8) {
-                                    ForEach(SlengineModelKind.allCases) { kind in
-                                        optionPill(
-                                            title: kind.title(english: settings.english),
-                                            selected: settings.model == kind
-                                        ) {
-                                            settings.model = kind
-                                        }
-                                    }
-                                }
-                                factorToggle(
-                                    settings.english ? "Only Power 11 (connected account)" : "Nur Power 11 (verbundener Account)",
-                                    isOn: $settings.onlyPower11
-                                )
-                                factorToggle(
-                                    settings.english ? "Only Favorite Brawlers (on your pick)" : "Nur Favoriten-Brawler (bei deinem Pick)",
-                                    isOn: $settings.onlyFavorites
-                                )
-                                Button {
-                                    showingFavoritesPicker = true
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        Image(systemName: "star.fill")
-                                            .font(.sles(13, .bold))
-                                            .foregroundStyle(SlesdraftsTheme.yellow)
-                                        Text(
-                                            settings.english
-                                                ? "Choose Favorite Brawlers (\(settings.favoriteBrawlerKeys.count))"
-                                                : "Favoriten-Brawler wählen (\(settings.favoriteBrawlerKeys.count))"
-                                        )
-                                        .font(.sles(13, .bold))
-                                        .foregroundStyle(SlesdraftsTheme.textPrimary)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.sles(11, .semibold))
-                                            .foregroundStyle(SlesdraftsTheme.textMuted)
-                                    }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 10)
-                                    .background(SlesdraftsTheme.surface)
-                                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                            .stroke(SlesdraftsTheme.hairline, lineWidth: 1)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                factorToggle(
-                                    settings.english ? "Voice Callouts (Live pick audio)" : "Sprach-Ansage (Live-Tipps vorlesen)",
-                                    isOn: $settings.voiceCallouts
-                                )
+                    }
+                    section(en ? "Suggestions" : "Vorschläge") {
+                        toggle(en ? "Only power 11" : "Nur Power 11", $settings.onlyPower11)
+                        Hairline()
+                        toggle(en ? "Only favourites on my pick" : "Nur Favoriten bei meinem Pick", $settings.onlyFavorites)
+                        Hairline()
+                        Button { showingFavoritesPicker = true } label: {
+                            HStack(spacing: 10) {
+                                Text(en ? "Choose favourites" : "Favoriten wählen").font(.sles(15, .semibold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+                                Spacer(minLength: 0)
+                                Text("\(settings.favoriteBrawlerKeys.count)").font(.sles(14, .bold)).foregroundStyle(SlesdraftsTheme.textMuted)
+                                GlyphIcon(glyph: .right, size: 16, color: SlesdraftsTheme.textMuted)
                             }
+                            .frame(minHeight: 30)
+                            .contentShape(Rectangle())
                         }
-
-                        // 6 Slengine Profiles (`S.stil`)
-                        sectionCard(title: settings.english ? "PLAYSTYLE PROFILE" : "SLENGINE-STIL") {
-                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                                ForEach(SlengineStyle.allCases) { style in
-                                    optionPill(
-                                        title: style.title(english: settings.english),
-                                        selected: settings.style == style
-                                    ) {
-                                        settings.style = style
-                                    }
-                                }
-                            }
-                        }
-
-                        // 6 Model Factors (`S.fak`)
-                        sectionCard(title: settings.english ? "ACTIVE FACTORS" : "AKTIVE FAKTOREN") {
-                            VStack(spacing: 8) {
-                                factorToggle(settings.english ? "Map strength" : "Map-Stärke", isOn: $settings.factors.map)
-                                factorToggle(settings.english ? "Counters" : "Konter", isOn: $settings.factors.con)
-                                factorToggle(settings.english ? "Synergies" : "Synergien", isOn: $settings.factors.syn)
-                                factorToggle(settings.english ? "Pick order" : "Pick-Reihenfolge", isOn: $settings.factors.pick)
-                                factorToggle(settings.english ? "Bans" : "Bans", isOn: $settings.factors.ban)
-                                factorToggle(settings.english ? "Last-Pick risk" : "Last-Pick-Risiko", isOn: $settings.factors.risk)
-                            }
-                        }
-
-                        // Team Ranks (`ra` / `rb`)
-                        sectionCard(title: settings.english ? "TEAM RANKS (OPTIONAL)" : "TEAM-RÄNGE (OPTIONAL)") {
-                            VStack(spacing: 10) {
-                                rankPickerRow(
-                                    label: settings.english ? "Blue Rank" : "Rang Blau",
-                                    accent: SlesdraftsTheme.blue,
-                                    selection: $settings.rankBlue
-                                )
-                                rankPickerRow(
-                                    label: settings.english ? "Red Rank" : "Rang Rot",
-                                    accent: SlesdraftsTheme.red,
-                                    selection: $settings.rankRed
-                                )
-                            }
-                        }
-
-                        if let onRefresh = onRefreshCatalogs {
-                            sectionCard(title: settings.english ? "VISION PATTERNS" : "BILDERKENNUNGS-MUSTER") {
-                                HStack {
-                                    Text(settings.english
-                                         ? "\(referenceCount) patterns loaded (sle-ref + bans)"
-                                         : "\(referenceCount) Muster geladen (sle-ref + Bans)")
-                                        .font(.sles(12.5, .medium))
-                                        .foregroundStyle(SlesdraftsTheme.textSecondary)
-                                    Spacer()
-                                    Button(action: onRefresh) {
-                                        Text(settings.english ? "Refresh" : "Neu laden")
-                                            .font(.sles(12, .bold))
-                                            .foregroundStyle(Color.black)
-                                            .padding(.horizontal, 11)
-                                            .padding(.vertical, 6)
-                                            .background(SlesdraftsTheme.textPrimary)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    }
+                        .buttonStyle(.plain)
+                        Hairline()
+                        toggle(en ? "Read tips aloud when live" : "Tipps live vorlesen", $settings.voiceCallouts)
+                    }
+                    section(en ? "What counts" : "Was zählt") {
+                        toggle(en ? "Map strength" : "Map-Stärke", $settings.factors.map)
+                        toggle(en ? "Counters" : "Konter", $settings.factors.con)
+                        toggle(en ? "Synergies" : "Synergien", $settings.factors.syn)
+                        toggle(en ? "Pick order" : "Pick-Reihenfolge", $settings.factors.pick)
+                        toggle("Bans", $settings.factors.ban)
+                        toggle(en ? "Last-pick risk" : "Last-Pick-Risiko", $settings.factors.risk)
+                    }
+                    section(en ? "Team ranks" : "Ränge der Teams") {
+                        rankRow(en ? "Blue" : "Blau", SlesdraftsTheme.blue, $settings.rankBlue)
+                        Hairline()
+                        rankRow(en ? "Red" : "Rot", SlesdraftsTheme.red, $settings.rankRed)
+                    }
+                    if let onRefreshCatalogs {
+                        section(en ? "Image recognition" : "Bilderkennung") {
+                            HStack {
+                                Text(en ? "\(referenceCount) images loaded" : "\(referenceCount) Bilder geladen")
+                                    .font(.sles(15, .semibold))
+                                    .foregroundStyle(SlesdraftsTheme.textPrimary)
+                                Spacer(minLength: 0)
+                                Button(action: onRefreshCatalogs) { SquareLabel(glyph: .reload) }
                                     .buttonStyle(.plain)
-                                }
+                                    .accessibilityLabel(en ? "Reload" : "Neu laden")
                             }
                         }
                     }
-                    .padding(16)
                 }
-            }
-            .navigationTitle(settings.english ? "Slengine Settings" : "Slengine-Einstellungen")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(settings.english ? "Apply" : "Fertig") {
-                        onApply()
-                        dismiss()
-                    }
-                    .fontWeight(.bold)
-                }
-            }
-            .sheet(isPresented: $showingFavoritesPicker) {
-                FavoriteBrawlersSheet(
-                    selectedKeys: $settings.favoriteBrawlerKeys,
-                    ownedP11Keys: ownedP11Keys,
-                    english: settings.english
-                )
+                .padding(.horizontal, 12)
+                .padding(.bottom, 24)
             }
         }
-        .preferredColorScheme(.dark)
+        .sheet(isPresented: $showingFavoritesPicker) {
+            FavoriteBrawlersSheet(selectedKeys: $settings.favoriteBrawlerKeys, ownedP11Keys: ownedP11Keys, english: en)
+        }
     }
 
-    private func sectionCard<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.sles(10.5, .bold))
-                .tracking(0.9)
-                .foregroundStyle(SlesdraftsTheme.textMuted)
+    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Caps(text: title)
             content()
         }
-        .slesCard(cornerRadius: 14, padding: 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .slesCard(cornerRadius: 22, padding: 14)
     }
 
-    private func optionPill(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func toggle(_ title: String, _ isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            Text(title).font(.sles(15, .semibold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+        }
+        .toggleStyle(SlesToggleStyle())
+    }
+
+    private func choice(_ title: String, _ selected: Bool, _ action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        return Button(action: action) {
             Text(title)
-                .font(.sles(12.5, .bold))
+                .font(.sles(13, .bold))
                 .foregroundStyle(selected ? Color.black : SlesdraftsTheme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity)
-                .frame(height: 36)
-                .background(selected ? SlesdraftsTheme.textPrimary : SlesdraftsTheme.surfaceElevated)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(selected ? Color.clear : SlesdraftsTheme.hairline, lineWidth: 1)
-                )
+                .frame(height: 42)
+                .background(shape.fill(selected ? SlesdraftsTheme.textPrimary : SlesdraftsTheme.surfaceElevated))
+                .overlay(shape.strokeBorder(selected ? Color.clear : SlesdraftsTheme.hairline, lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
 
-    private func factorToggle(_ title: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            Text(title)
-                .font(.sles(13.5, .semibold))
-                .foregroundStyle(SlesdraftsTheme.textPrimary)
-        }
-        .tint(SlesdraftsTheme.green)
-    }
-
-    private func rankPickerRow(label: String, accent: Color, selection: Binding<Int>) -> some View {
-        let names = settings.english ? rankNamesEN : rankNamesDE
+    private func rankRow(_ label: String, _ color: Color, _ selection: Binding<Int>) -> some View {
+        let names = en
+            ? ["Any", "Bronze", "Silver", "Gold", "Diamond", "Mythic", "Legendary", "Pro"]
+            : ["Egal", "Bronze", "Silber", "Gold", "Diamant", "Mythisch", "Legendär", "Pro"]
         return HStack(spacing: 8) {
-            Text(label)
-                .font(.sles(13.5, .bold))
-                .foregroundStyle(accent)
-            Spacer()
-            if let rankImg = OfficialAssetLoader.shared.rankIcon(for: selection.wrappedValue) {
-                Image(uiImage: rankImg)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-                    .frame(width: 22, height: 22)
+            Text(label).font(.sles(15, .bold)).foregroundStyle(color)
+            Spacer(minLength: 0)
+            if let icon = OfficialAssetLoader.shared.rankIcon(for: selection.wrappedValue) {
+                Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: 22, height: 22)
             }
             Picker(label, selection: selection) {
-                ForEach(0..<names.count, id: \.self) { idx in
-                    Text(names[idx]).tag(idx)
-                }
+                ForEach(names.indices, id: \.self) { Text(names[$0]).tag($0) }
             }
             .pickerStyle(.menu)
             .tint(SlesdraftsTheme.textPrimary)
@@ -243,13 +178,13 @@ struct EngineSettingsSheet: View {
     }
 }
 
-/// Multi-select Favorite Brawlers picker sheet used when "Nur Favoriten-Brawler" is enabled on your own pick turn!
+// MARK: - Favourites
+
 struct FavoriteBrawlersSheet: View {
     @Binding var selectedKeys: [String]
     var ownedP11Keys: Set<String> = []
     var english: Bool = false
 
-    @Environment(\.dismiss) private var dismiss
     @State private var query: String = ""
 
     private var selectedSet: Set<String> {
@@ -270,132 +205,54 @@ struct FavoriteBrawlersSheet: View {
         }
     }
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 10),
-        GridItem(.flexible(), spacing: 10),
-        GridItem(.flexible(), spacing: 10)
-    ]
-
     var body: some View {
-        NavigationStack {
-            ZStack {
-                SlesdraftsTheme.background.ignoresSafeArea()
-
-                VStack(spacing: 10) {
-                    // Quick action bar (Select all P11 / Clear)
-                    HStack(spacing: 8) {
-                        if !ownedP11Keys.isEmpty {
-                            Button {
-                                selectedKeys = Array(ownedP11Keys).sorted()
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            } label: {
-                                Label(
-                                    english ? "Use all P11 (\(ownedP11Keys.count))" : "Alle P11 nehmen (\(ownedP11Keys.count))",
-                                    systemImage: "bolt.fill"
-                                )
-                                .font(.sles(12, .bold))
-                                .foregroundStyle(Color.black)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 7)
-                                .background(SlesdraftsTheme.green)
-                                .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
+        SlesSheet(title: english ? "Favourites" : "Favoriten", done: english ? "Done" : "Fertig") {
+            VStack(spacing: 10) {
+                SlesSearchField(text: $query, prompt: english ? "Search brawler" : "Brawler suchen")
+                HStack(spacing: 8) {
+                    if !ownedP11Keys.isEmpty {
+                        SlesPill(text: english ? "All power 11 (\(ownedP11Keys.count))" : "Alle Power 11 (\(ownedP11Keys.count))", selected: false) {
+                            selectedKeys = Array(ownedP11Keys).sorted()
                         }
-
-                        if !selectedKeys.isEmpty {
-                            Button {
-                                selectedKeys = []
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            } label: {
-                                Text(english ? "Clear all" : "Alle entfernen")
-                                    .font(.sles(12, .bold))
-                                    .foregroundStyle(SlesdraftsTheme.red)
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 7)
-                                    .background(SlesdraftsTheme.red.opacity(0.14))
-                                    .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        Spacer()
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
+                    if !selectedKeys.isEmpty {
+                        SlesPill(text: english ? "Remove all (\(selectedKeys.count))" : "Alle entfernen (\(selectedKeys.count))", selected: false) { selectedKeys = [] }
+                    }
+                    Spacer(minLength: 0)
+                }
 
-                    ScrollView {
-                        LazyVGrid(columns: columns, spacing: 10) {
-                            ForEach(filteredBrawlers) { info in
-                                let isSelected = selectedSet.contains(info.key)
-                                let isP11 = ownedP11Keys.contains(info.key)
-                                Button {
-                                    toggle(info.key)
-                                } label: {
-                                    VStack(spacing: 6) {
-                                        ZStack(alignment: .topTrailing) {
-                                            BrawlerPortraitView(
-                                                brawlerKey: info.key,
-                                                size: 66,
-                                                cornerRadius: 14,
-                                                borderColor: isSelected ? SlesdraftsTheme.yellow : SlesdraftsTheme.hairline
-                                            )
-                                            if isSelected {
-                                                Image(systemName: "star.fill")
-                                                    .font(.sles(12, .black))
-                                                    .foregroundStyle(Color.black)
-                                                    .padding(4)
-                                                    .background(SlesdraftsTheme.yellow)
-                                                    .clipShape(Circle())
-                                                    .offset(x: 4, y: -4)
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 74), spacing: 8)], spacing: 12) {
+                        ForEach(filteredBrawlers) { info in
+                            let on = selectedSet.contains(info.key)
+                            Button { toggle(info.key) } label: {
+                                VStack(spacing: 5) {
+                                    BrawlerTile(key: info.key, corner: 14, border: on ? SlesdraftsTheme.textPrimary : SlesdraftsTheme.hairline, borderWidth: on ? 2 : 1)
+                                        .overlay(alignment: .topTrailing) {
+                                            if on {
+                                                GlyphIcon(glyph: .check, size: 12, color: .black)
+                                                    .frame(width: 20, height: 20)
+                                                    .background(Circle().fill(SlesdraftsTheme.textPrimary))
+                                                    .padding(5)
                                             }
                                         }
-                                        HStack(spacing: 3) {
-                                            Text(info.displayName)
-                                                .font(.sles(12, .bold))
-                                                .foregroundStyle(isSelected ? SlesdraftsTheme.yellow : SlesdraftsTheme.textPrimary)
-                                                .lineLimit(1)
-                                            if isP11 {
-                                                Text("P11")
-                                                    .font(.sles(8.5, .black))
-                                                    .foregroundStyle(Color.black)
-                                                    .padding(.horizontal, 3.5)
-                                                    .padding(.vertical, 1)
-                                                    .background(SlesdraftsTheme.green)
-                                                    .clipShape(RoundedRectangle(cornerRadius: 3))
-                                            }
-                                        }
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 9)
-                                    .padding(.horizontal, 6)
-                                    .background(isSelected ? SlesdraftsTheme.yellow.opacity(0.12) : SlesdraftsTheme.surfaceElevated)
-                                    .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                            .stroke(isSelected ? SlesdraftsTheme.yellow.opacity(0.65) : SlesdraftsTheme.hairline, lineWidth: 1)
-                                    )
+                                    Text(info.displayName)
+                                        .font(.sles(11.5, .semibold))
+                                        .foregroundStyle(on ? SlesdraftsTheme.textPrimary : SlesdraftsTheme.textSecondary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.7)
                                 }
-                                .buttonStyle(.plain)
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(info.displayName)
+                            .accessibilityAddTraits(on ? .isSelected : [])
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 20)
                     }
+                    .padding(.bottom, 20)
                 }
             }
-            .searchable(text: $query, prompt: english ? "Search brawler…" : "Brawler suchen…")
-            .navigationTitle(english ? "Favorite Brawlers (\(selectedKeys.count))" : "Favoriten (\(selectedKeys.count))")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(english ? "Done" : "Fertig") {
-                        dismiss()
-                    }
-                    .fontWeight(.bold)
-                }
-            }
+            .padding(.horizontal, 12)
         }
-        .preferredColorScheme(.dark)
     }
 
     private func toggle(_ key: String) {
@@ -411,7 +268,7 @@ struct FavoriteBrawlersSheet: View {
     }
 }
 
-// MARK: - 8) Brawl Stars Account Connection & Ranked ELO Sheet (`bs-player` + `bs-draft`)
+// MARK: - Account and Elo
 
 struct AccountConnectSheet: View {
     @ObservedObject var accountService: AccountEloService
@@ -419,254 +276,144 @@ struct AccountConnectSheet: View {
     var english: Bool = false
     let onEloUpdated: () -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @State private var tagInput: String = ""
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                SlesdraftsTheme.background.ignoresSafeArea()
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        // Active Account Summary
-                        if let acc = accountService.activeAccount {
-                            VStack(alignment: .leading, spacing: 12) {
-                                HStack(spacing: 12) {
-                                    if let rankImg = OfficialAssetLoader.shared.rankIcon(for: acc.rankIconIndex) {
-                                        Image(uiImage: rankImg)
-                                            .resizable()
-                                            .interpolation(.high)
-                                            .scaledToFit()
-                                            .frame(width: 42, height: 42)
-                                    }
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(acc.name)
-                                            .font(.sles(19, .black))
-                                            .foregroundStyle(SlesdraftsTheme.textPrimary)
-                                        Text("\(acc.displayTag) · \(acc.trophies) Trophäen")
-                                            .font(.sles(12, .semibold))
-                                            .monospacedDigit()
-                                            .foregroundStyle(SlesdraftsTheme.textSecondary)
-                                    }
-                                    Spacer()
-                                    if let elo = acc.rankedElo {
-                                        VStack(alignment: .trailing, spacing: 1) {
-                                            Text("\(elo)")
-                                                .font(.sles(22, .black))
-                                                .monospacedDigit()
-                                                .foregroundStyle(SlesdraftsTheme.green)
-                                            Text("ELO")
-                                                .font(.sles(10, .bold))
-                                                .foregroundStyle(SlesdraftsTheme.textMuted)
-                                        }
-                                    }
-                                }
-
-                                if let elo = accountService.lobbyEloEstimate {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text(elo.isFromLobby
-                                             ? (english ? "CURRENT LOBBY ELO STAKES" : "AKTUELLE LOBBY-ELO-SCHÄTZUNG")
-                                             : (english ? "ESTIMATED ELO (EXACT AFTER GAME 1)" : "ELO-SCHÄTZUNG (GENAU NACH SPIEL 1)"))
-                                            .font(.sles(10, .bold))
-                                            .tracking(0.8)
-                                            .foregroundStyle(elo.isFromLobby ? SlesdraftsTheme.green : SlesdraftsTheme.textMuted)
-
-                                        HStack(spacing: 8) {
-                                            ForEach(0..<4, id: \.self) { i in
-                                                let d = elo.values[i]
-                                                VStack(spacing: 2) {
-                                                    Text(Bo3SetDistribution.labels[i])
-                                                        .font(.sles(11, .bold))
-                                                        .foregroundStyle(SlesdraftsTheme.textSecondary)
-                                                    Text(RankedEloEstimate.formatDelta(d))
-                                                        .font(.sles(16, .black))
-                                                        .monospacedDigit()
-                                                        .foregroundStyle(d >= 0 ? SlesdraftsTheme.green : SlesdraftsTheme.red)
-                                                }
-                                                .frame(maxWidth: .infinity)
-                                                .padding(.vertical, 8)
-                                                .background(SlesdraftsTheme.surfaceElevated)
-                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if let status = accountService.matchStatusText {
-                                    Text(status)
-                                        .font(.sles(12, .medium))
-                                        .foregroundStyle(SlesdraftsTheme.textSecondary)
-                                }
-
-                                HStack(spacing: 8) {
-                                    Button {
-                                        accountService.checkMatchNow(draft: currentDraft, onUpdate: onEloUpdated)
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            if accountService.isPollingMatch {
-                                                ProgressView().scaleEffect(0.75).tint(Color.black)
-                                            } else {
-                                                Image(systemName: "arrow.clockwise")
-                                                    .font(.sles(12, .bold))
-                                            }
-                                            Text(english ? "Check After Game" : "Nach Spiel Elo prüfen")
-                                                .font(.sles(13, .bold))
-                                        }
-                                        .foregroundStyle(Color.black)
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 40)
-                                        .background(SlesdraftsTheme.textPrimary)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    }
-                                    .buttonStyle(.plain)
-
-                                    Button {
-                                        accountService.disconnectActiveAccount()
-                                        onEloUpdated()
-                                    } label: {
-                                        Text(english ? "Disconnect" : "Trennen")
-                                            .font(.sles(13, .bold))
-                                            .foregroundStyle(SlesdraftsTheme.red)
-                                            .frame(height: 40)
-                                            .padding(.horizontal, 14)
-                                            .background(SlesdraftsTheme.surfaceElevated)
-                                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                    .stroke(SlesdraftsTheme.hairline, lineWidth: 1)
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .slesCard(cornerRadius: 16, padding: 14)
-                        }
-
-                        // Connect New Account Input
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(english ? "CONNECT BRAWL STARS TAG" : "BRAWL-STARS-TAG VERBINDEN")
-                                .font(.sles(10.5, .bold))
-                                .tracking(0.9)
-                                .foregroundStyle(SlesdraftsTheme.textMuted)
-
-                            HStack(spacing: 8) {
-                                TextField("#2PP8Y9QR", text: $tagInput)
-                                    .textInputAutocapitalization(.characters)
-                                    .autocorrectionDisabled(true)
-                                    .font(.system(size: 15, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(SlesdraftsTheme.textPrimary)
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 42)
-                                    .background(SlesdraftsTheme.surfaceElevated)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .stroke(SlesdraftsTheme.hairlineStrong, lineWidth: 1)
-                                    )
-
-                                Button {
-                                    let tag = tagInput
-                                    Task {
-                                        await accountService.connect(rawTag: tag)
-                                        onEloUpdated()
-                                        if accountService.connectionError == nil {
-                                            tagInput = ""
-                                        }
-                                    }
-                                } label: {
-                                    Group {
-                                        if accountService.isConnecting {
-                                            ProgressView().tint(Color.black)
-                                        } else {
-                                            Text(english ? "Connect" : "Verbinden")
-                                                .font(.sles(13.5, .bold))
-                                        }
-                                    }
-                                    .foregroundStyle(Color.black)
-                                    .frame(width: 104, height: 42)
-                                    .background(SlesdraftsTheme.textPrimary)
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(accountService.isConnecting)
-                            }
-
-                            if let err = accountService.connectionError {
-                                Text(err)
-                                    .font(.sles(12, .semibold))
-                                    .foregroundStyle(SlesdraftsTheme.red)
-                            }
-
-                            Text(english
-                                 ? "Uses the official Slesdrafts Ranked formula (calibrated on 1,351+ sets) to estimate exact 2:0, 2:1, 1:2, and 0:2 ELO after Game 1."
-                                 : "Nutzt die offizielle Slesdrafts-Ranked-Formel (geeicht auf 1.351+ Sätze) für die genaue 2:0 / 2:1 / 1:2 / 0:2 Elo-Schätzung nach Spiel 1.")
-                                .font(.sles(11.5))
-                                .foregroundStyle(SlesdraftsTheme.textMuted)
-                        }
-                        .slesCard(cornerRadius: 16, padding: 14)
-
-                        // Saved Accounts 1-Tap Switcher
-                        if accountService.savedAccounts.count > 1 {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(english ? "SAVED ACCOUNTS" : "GESPEICHERTE ACCOUNTS")
-                                    .font(.sles(10.5, .bold))
-                                    .tracking(0.9)
-                                    .foregroundStyle(SlesdraftsTheme.textMuted)
-
-                                ForEach(accountService.savedAccounts) { saved in
-                                    Button {
-                                        accountService.switchAccount(to: saved)
-                                        onEloUpdated()
-                                    } label: {
-                                        HStack {
-                                            Text(saved.name)
-                                                .font(.sles(14, .bold))
-                                                .foregroundStyle(SlesdraftsTheme.textPrimary)
-                                            Text(saved.displayTag)
-                                                .font(.system(size: 12, design: .monospaced))
-                                                .foregroundStyle(SlesdraftsTheme.textMuted)
-                                            Spacer()
-                                            if let elo = saved.rankedElo {
-                                                Text("\(elo) Elo")
-                                                    .font(.sles(12, .bold))
-                                                    .monospacedDigit()
-                                                    .foregroundStyle(SlesdraftsTheme.green)
-                                            }
-                                            if saved.tag == accountService.activeAccount?.tag {
-                                                Image(systemName: "checkmark.circle.fill")
-                                                    .foregroundStyle(SlesdraftsTheme.green)
-                                            }
-                                        }
-                                        .padding(11)
-                                        .background(SlesdraftsTheme.surfaceElevated)
-                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .slesCard(cornerRadius: 16, padding: 14)
-                        }
-                    }
-                    .padding(16)
+        SlesSheet(title: "Account", done: english ? "Done" : "Fertig") {
+            ScrollView {
+                VStack(spacing: 12) {
+                    if let acc = accountService.activeAccount { active(acc) }
+                    connect
+                    if accountService.savedAccounts.count > 1 { saved }
                 }
-            }
-            .navigationTitle(english ? "Brawl Stars Account" : "Account & Elo-Schätzung")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(english ? "Done" : "Fertig") {
-                        dismiss()
-                    }
-                    .fontWeight(.bold)
-                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 24)
             }
         }
-        .preferredColorScheme(.dark)
+    }
+
+    private func active(_ acc: ConnectedAccount) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                if let icon = OfficialAssetLoader.shared.rankIcon(for: acc.rankIconIndex) {
+                    Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: 46, height: 46)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(acc.name).font(.sles(19, .heavy)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1)
+                    Text("\(acc.displayTag) · \(acc.trophies.formatted()) \(english ? "trophies" : "Trophäen")")
+                        .font(.sles(12.5))
+                        .foregroundStyle(SlesdraftsTheme.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if let elo = acc.rankedElo {
+                    VStack(alignment: .trailing, spacing: 1) {
+                        Text(elo.formatted()).font(.sles(22, .heavy)).monospacedDigit().foregroundStyle(SlesdraftsTheme.textPrimary)
+                        Text("Elo").font(.sles(12)).foregroundStyle(SlesdraftsTheme.textMuted)
+                    }
+                }
+            }
+            if let elo = accountService.lobbyEloEstimate {
+                Hairline()
+                Caps(text: elo.isFromLobby ? (english ? "Elo in this lobby" : "Elo in dieser Lobby") : (english ? "Elo, exact after game 1" : "Elo, genau nach Spiel 1"))
+                HStack(spacing: 8) {
+                    ForEach(0..<4, id: \.self) { i in
+                        let d = elo.values[i]
+                        VStack(spacing: 3) {
+                            Text(Bo3SetDistribution.labels[i]).font(.sles(12)).foregroundStyle(SlesdraftsTheme.textMuted)
+                            Text(RankedEloEstimate.formatDelta(d)).font(.sles(18, .heavy)).monospacedDigit().foregroundStyle(d >= 0 ? SlesdraftsTheme.green : SlesdraftsTheme.red)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            if let status = accountService.matchStatusText {
+                Text(status).font(.sles(13)).foregroundStyle(SlesdraftsTheme.textSecondary)
+            }
+            HStack(spacing: 10) {
+                Button {
+                    accountService.checkMatchNow(draft: currentDraft, onUpdate: onEloUpdated)
+                } label: {
+                    ActionLabel(
+                        text: accountService.isPollingMatch ? (english ? "Checking …" : "Prüfe …") : (english ? "Check result" : "Ergebnis prüfen"),
+                        glyph: .reload
+                    )
+                }
+                .buttonStyle(.plain)
+                Button {
+                    accountService.disconnectActiveAccount()
+                    onEloUpdated()
+                } label: { ActionLabel(text: english ? "Disconnect" : "Trennen") }
+                    .buttonStyle(.plain)
+            }
+        }
+        .slesCard(cornerRadius: 22, padding: 14)
+    }
+
+    private var connect: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Caps(text: accountService.activeAccount == nil ? (english ? "Your player tag" : "Dein Spieler-Tag") : (english ? "Another account" : "Weiterer Account"))
+            TextField("#2PP8Y9QR", text: $tagInput)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled(true)
+                .font(.sles(17, .bold))
+                .foregroundStyle(SlesdraftsTheme.textPrimary)
+                .padding(.horizontal, 14)
+                .frame(height: 50)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(SlesdraftsTheme.surfaceElevated))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(SlesdraftsTheme.hairlineStrong, lineWidth: 1))
+            Button {
+                let tag = tagInput
+                Task {
+                    await accountService.connect(rawTag: tag)
+                    onEloUpdated()
+                    if accountService.connectionError == nil { tagInput = "" }
+                }
+            } label: {
+                ActionLabel(text: accountService.isConnecting ? (english ? "Connecting …" : "Verbinde …") : (english ? "Connect" : "Verbinden"), primary: true)
+            }
+            .buttonStyle(.plain)
+            .disabled(accountService.isConnecting)
+            if let err = accountService.connectionError {
+                HStack(spacing: 8) {
+                    GlyphIcon(glyph: .warn, size: 14, color: SlesdraftsTheme.yellow)
+                    Text(err).font(.sles(13)).foregroundStyle(SlesdraftsTheme.textSecondary)
+                }
+            }
+            Text(english ? "Shows your Elo per result and marks your power 11 brawlers." : "Zeigt dein Elo je Ergebnis und markiert deine Power-11-Brawler.")
+                .font(.sles(12.5))
+                .foregroundStyle(SlesdraftsTheme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .slesCard(cornerRadius: 22, padding: 14)
+    }
+
+    private var saved: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Caps(text: english ? "Saved accounts" : "Gespeicherte Accounts").padding(.bottom, 6)
+            ForEach(accountService.savedAccounts) { acc in
+                Button {
+                    accountService.switchAccount(to: acc)
+                    onEloUpdated()
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(acc.name).font(.sles(15, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1)
+                        Text(acc.displayTag).font(.sles(12.5)).foregroundStyle(SlesdraftsTheme.textMuted).lineLimit(1)
+                        Spacer(minLength: 0)
+                        if let elo = acc.rankedElo { Text(elo.formatted()).font(.sles(13, .bold)).monospacedDigit().foregroundStyle(SlesdraftsTheme.textSecondary) }
+                        if acc.tag == accountService.activeAccount?.tag { GlyphIcon(glyph: .check, size: 16) }
+                    }
+                    .frame(minHeight: 46)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .slesCard(cornerRadius: 22, padding: 14)
     }
 }
 
-// MARK: - 9) Completed Draft History Archive Sheet (`Verlauf`, last 30 drafts)
+// MARK: - Recent drafts
 
 struct DraftHistorySheet: View {
     @ObservedObject var archiveStore: DraftArchiveStore
@@ -674,243 +421,134 @@ struct DraftHistorySheet: View {
     var english: Bool = false
     let onLoadDraft: (SavedDraftRecord) -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @State private var copiedDraftID: String?
-
-    private static let dateFormatter: DateFormatter = {
-        let df = DateFormatter()
-        df.dateStyle = .short
-        df.timeStyle = .short
-        return df
-    }()
+    @State private var asksToClear = false
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                SlesdraftsTheme.background.ignoresSafeArea()
-
-                if archiveStore.savedDrafts.isEmpty {
-                    VStack(spacing: 10) {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .font(.sles(32, .semibold))
-                            .foregroundStyle(SlesdraftsTheme.textMuted)
-                        Text(english ? "No completed drafts yet" : "Noch keine fertigen Drafts")
-                            .font(.sles(16, .bold))
-                            .foregroundStyle(SlesdraftsTheme.textPrimary)
-                        Text(english
-                             ? "Finished 6-pick drafts are saved automatically so you can review or reload them anytime."
-                             : "Fertige 6-Pick-Drafts werden automatisch gespeichert, damit du sie jederzeit prüfen oder laden kannst.")
-                            .font(.sles(13))
-                            .foregroundStyle(SlesdraftsTheme.textSecondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 28)
-                    }
-                } else {
-                    ScrollView {
-                        VStack(spacing: 12) {
-                            // Official Personal Bilanz Summary (`lvBilanz`) + Ranked Session ELO
-                            bilanzSummaryCard
-                            if let acc = accountService.activeAccount, let currentElo = acc.rankedElo {
-                                sessionEloCard(accountName: acc.name, currentElo: currentElo)
-                            }
-
-                            ForEach(archiveStore.savedDrafts) { record in
-                                VStack(alignment: .leading, spacing: 10) {
-                                    HStack(spacing: 10) {
-                                        MapThumbnailView(
-                                            mapKey: record.mapKey,
-                                            modeHex: GameMode(rawValue: record.modeKey)?.accentHex ?? 0x3ECF8E,
-                                            width: 30,
-                                            height: 40
-                                        )
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            HStack(spacing: 5) {
-                                                OfficialModeIconView(modeKey: record.modeKey, size: 13)
-                                                Text(record.mapName)
-                                                    .font(.sles(14.5, .bold))
-                                                    .foregroundStyle(SlesdraftsTheme.textPrimary)
-                                            }
-                                            Text(Self.dateFormatter.string(from: Date(timeIntervalSince1970: record.timestamp)))
-                                                .font(.sles(11))
-                                                .foregroundStyle(SlesdraftsTheme.textMuted)
-                                        }
-                                        Spacer()
-                                        Text("\(record.blueWinPercent)%")
-                                            .font(.sles(18, .black))
-                                            .monospacedDigit()
-                                            .foregroundStyle(record.blueWinPercent >= 50 ? SlesdraftsTheme.blue : SlesdraftsTheme.red)
-
-                                        Button {
-                                            archiveStore.deleteDraft(id: record.id)
-                                        } label: {
-                                            Image(systemName: "trash")
-                                                .font(.sles(12, .semibold))
-                                                .foregroundStyle(SlesdraftsTheme.textMuted)
-                                                .padding(6)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-
-                                    HStack(spacing: 8) {
-                                        HStack(spacing: 4) {
-                                            ForEach(record.bluePicks.prefix(3), id: \.self) { k in
-                                                BrawlerPortraitView(brawlerKey: k, size: 32, cornerRadius: 8, borderColor: SlesdraftsTheme.blue.opacity(0.65))
-                                            }
-                                        }
-                                        Text("vs")
-                                            .font(.sles(11, .bold))
-                                            .foregroundStyle(SlesdraftsTheme.textMuted)
-                                        HStack(spacing: 4) {
-                                            ForEach(record.redPicks.prefix(3), id: \.self) { k in
-                                                BrawlerPortraitView(brawlerKey: k, size: 32, cornerRadius: 8, borderColor: SlesdraftsTheme.red.opacity(0.65))
-                                            }
-                                        }
-                                        Spacer()
-                                        Button {
-                                            copyDiscordSummary(for: record)
-                                        } label: {
-                                            Image(systemName: copiedDraftID == record.id ? "checkmark" : "doc.on.doc")
-                                                .font(.sles(11.5, .bold))
-                                                .foregroundStyle(copiedDraftID == record.id ? SlesdraftsTheme.green : SlesdraftsTheme.textSecondary)
-                                                .frame(width: 30, height: 28)
-                                                .background(SlesdraftsTheme.surfaceElevated)
-                                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                        }
-                                        .buttonStyle(.plain)
-
-                                        Button {
-                                            onLoadDraft(record)
-                                        } label: {
-                                            Text(english ? "Load" : "Laden")
-                                                .font(.sles(12, .bold))
-                                                .foregroundStyle(Color.black)
-                                                .padding(.horizontal, 11)
-                                                .padding(.vertical, 6)
-                                                .background(SlesdraftsTheme.textPrimary)
-                                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-
-                                    if record.blueAccuracy != nil || record.redAccuracy != nil || record.matchStand != nil || record.matchEloDelta != nil {
-                                        HStack(spacing: 8) {
-                                            if let stand = record.matchStand {
-                                                let won = stand.hasPrefix("2:")
-                                                Text(stand)
-                                                    .font(.sles(11, .black))
-                                                    .monospacedDigit()
-                                                    .foregroundStyle(Color.black)
-                                                    .padding(.horizontal, 6)
-                                                    .padding(.vertical, 2)
-                                                    .background(won ? SlesdraftsTheme.green : SlesdraftsTheme.red)
-                                                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                                            }
-                                            if let dElo = record.matchEloDelta {
-                                                Text("\(dElo >= 0 ? "+" : "")\(dElo) ELO")
-                                                    .font(.sles(11, .black))
-                                                    .monospacedDigit()
-                                                    .foregroundStyle(dElo >= 0 ? SlesdraftsTheme.green : SlesdraftsTheme.red)
-                                            }
-                                            if let bAcc = record.blueAccuracy {
-                                                Text("\(english ? "Blue" : "Blau"): \(bAcc)%")
-                                                    .font(.sles(11, .semibold))
-                                                    .foregroundStyle(SlesdraftsTheme.blue)
-                                            }
-                                            if let rAcc = record.redAccuracy {
-                                                Text("\(english ? "Red" : "Rot"): \(rAcc)%")
-                                                    .font(.sles(11, .semibold))
-                                                    .foregroundStyle(SlesdraftsTheme.red)
-                                            }
-                                            Spacer()
-                                        }
-                                    }
-                                }
-                                .slesCard(cornerRadius: 14, padding: 12)
-                            }
-                        }
-                        .padding(16)
-                    }
+        SlesSheet(title: english ? "Recent drafts" : "Letzte Drafts", done: english ? "Done" : "Fertig") {
+            if archiveStore.savedDrafts.isEmpty {
+                VStack(spacing: 10) {
+                    GlyphIcon(glyph: .history, size: 34, color: SlesdraftsTheme.textMuted)
+                    Text(english ? "No drafts yet" : "Noch keine Drafts").font(.sles(18, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+                    Text(english ? "Every finished draft is saved here." : "Jeder fertige Draft landet hier.").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary)
                 }
-            }
-            .navigationTitle(english ? "Draft History" : "Draft-Verlauf")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if !archiveStore.savedDrafts.isEmpty {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(english ? "Clear" : "Leeren") {
-                            archiveStore.clearHistory()
-                        }
-                        .foregroundStyle(SlesdraftsTheme.red)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 12) {
+                        summary
+                        if let acc = accountService.activeAccount, let elo = acc.rankedElo { session(acc.name, elo) }
+                        ForEach(archiveStore.savedDrafts) { card($0) }
+                        Button { asksToClear = true } label: { ActionLabel(text: english ? "Delete all" : "Alle löschen") }
+                            .buttonStyle(.plain)
                     }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(english ? "Done" : "Fertig") {
-                        dismiss()
-                    }
-                    .fontWeight(.bold)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 24)
                 }
             }
         }
-        .preferredColorScheme(.dark)
-    }
-
-    private var bilanzSummaryCard: some View {
-        let total = archiveStore.savedDrafts.count
-        let wonDrafts = archiveStore.savedDrafts.filter { $0.blueWinPercent >= 50 }.count
-        let winRate = total > 0 ? Int((Double(wonDrafts) / Double(total) * 100.0).rounded()) : 0
-        let accs = archiveStore.savedDrafts.compactMap(\.blueAccuracy)
-        let avgAcc = accs.isEmpty ? nil : Int((Double(accs.reduce(0, +)) / Double(accs.count)).rounded())
-
-        return HStack(spacing: 10) {
-            statTile(title: english ? "DRAFTS" : "DRAFTS", value: "\(total)", color: SlesdraftsTheme.textPrimary)
-            statTile(title: english ? "DRAFT EDGE" : "VORTEIL", value: "\(winRate)%", color: winRate >= 50 ? SlesdraftsTheme.green : SlesdraftsTheme.red)
-            statTile(title: english ? "AVG ACC" : "Ø GENAU", value: avgAcc.map { "\($0)%" } ?? "–", color: SlesdraftsTheme.blue)
+        .confirmationDialog(english ? "Delete all saved drafts?" : "Alle gespeicherten Drafts löschen?", isPresented: $asksToClear, titleVisibility: .visible) {
+            Button(english ? "Delete all" : "Alle löschen", role: .destructive) { archiveStore.clearHistory() }
         }
-        .slesCard(cornerRadius: 14, padding: 12)
     }
 
-    private func sessionEloCard(accountName: String, currentElo: Int) -> some View {
+    private var summary: some View {
+        let drafts = archiveStore.savedDrafts
+        let ahead = drafts.filter { $0.blueWinPercent >= 50 }.count
+        let acc = drafts.compactMap(\.blueAccuracy)
+        return HStack(spacing: 8) {
+            stat("Drafts", "\(drafts.count)")
+            stat(english ? "Ahead" : "Im Vorteil", "\(Int((Double(ahead) / Double(max(1, drafts.count)) * 100).rounded())) %")
+            stat(english ? "Accuracy" : "Genauigkeit", acc.isEmpty ? "–" : "\(Int((Double(acc.reduce(0, +)) / Double(acc.count)).rounded())) %")
+        }
+        .slesCard(cornerRadius: 22, padding: 14)
+    }
+
+    private func stat(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(value).font(.sles(24, .heavy)).tracking(-0.7).monospacedDigit().foregroundStyle(SlesdraftsTheme.textPrimary)
+            Text(title).font(.sles(12.5)).foregroundStyle(SlesdraftsTheme.textMuted).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func session(_ name: String, _ elo: Int) -> some View {
         let delta = accountService.sessionEloDelta ?? 0
-        let deltaStr = "\(delta >= 0 ? "+" : "")\(delta)"
-        let wl = "\(accountService.sessionWins)W-\(accountService.sessionLosses)L"
-
+        let games = accountService.sessionWins + accountService.sessionLosses
         return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(english ? "RANKED SESSION · \(accountName.uppercased())" : "RANKED-SESSION · \(accountName.uppercased())")
-                    .font(.sles(9.5, .bold))
-                    .tracking(0.8)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text("\(elo.formatted()) Elo").font(.sles(17, .heavy)).monospacedDigit().foregroundStyle(SlesdraftsTheme.textPrimary)
+                    if delta != 0 {
+                        Text(RankedEloEstimate.formatDelta(delta)).font(.sles(15, .bold)).monospacedDigit().foregroundStyle(delta > 0 ? SlesdraftsTheme.green : SlesdraftsTheme.red)
+                    }
+                }
+                Text(games > 0
+                     ? (english ? "\(name) · today \(accountService.sessionWins) won, \(accountService.sessionLosses) lost" : "\(name) · heute \(accountService.sessionWins) gewonnen, \(accountService.sessionLosses) verloren")
+                     : name)
+                    .font(.sles(12.5))
                     .foregroundStyle(SlesdraftsTheme.textMuted)
                     .lineLimit(1)
-                HStack(spacing: 8) {
-                    Text("\(currentElo) ELO")
-                        .font(.sles(16, .black))
-                        .monospacedDigit()
-                        .foregroundStyle(SlesdraftsTheme.textPrimary)
-                    Text(deltaStr)
-                        .font(.sles(13, .black))
-                        .monospacedDigit()
-                        .foregroundStyle(delta > 0 ? SlesdraftsTheme.green : (delta < 0 ? SlesdraftsTheme.red : SlesdraftsTheme.textSecondary))
-                    if accountService.sessionWins + accountService.sessionLosses > 0 {
-                        Text(wl)
-                            .font(.sles(12, .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(SlesdraftsTheme.blue)
-                    }
-                }
+                    .minimumScaleFactor(0.8)
             }
-            Spacer()
-            Button(english ? "Reset" : "Reset") {
-                accountService.resetSessionStats()
-            }
-            .font(.sles(11, .bold))
-            .foregroundStyle(SlesdraftsTheme.textSecondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .background(SlesdraftsTheme.surfaceElevated)
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .buttonStyle(.plain)
+            Spacer(minLength: 0)
+            Button { accountService.resetSessionStats() } label: { SquareLabel(glyph: .reload) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(english ? "Reset session" : "Runde zurücksetzen")
         }
-        .slesCard(cornerRadius: 14, padding: 12)
+        .slesCard(cornerRadius: 22, padding: 14)
+    }
+
+    private func card(_ record: SavedDraftRecord) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                MapThumbnailView(mapKey: record.mapKey, modeHex: GameMode(rawValue: record.modeKey)?.accentHex ?? 0x3ECF8E, width: 34, height: 46)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        OfficialModeIconView(modeKey: record.modeKey, size: 14)
+                        Text(record.mapName).font(.sles(15.5, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1)
+                    }
+                    Text(Date(timeIntervalSince1970: record.timestamp).formatted(.dateTime.day().month(.abbreviated).hour().minute().locale(Locale(identifier: english ? "en" : "de"))))
+                        .font(.sles(12.5))
+                        .foregroundStyle(SlesdraftsTheme.textMuted)
+                }
+                Spacer(minLength: 0)
+                Text("\(record.blueWinPercent) %")
+                    .font(.sles(22, .heavy))
+                    .tracking(-0.6)
+                    .monospacedDigit()
+                    .foregroundStyle(record.blueWinPercent >= 50 ? SlesdraftsTheme.blue : SlesdraftsTheme.red)
+            }
+            HStack(spacing: 5) {
+                ForEach(record.bluePicks.prefix(3), id: \.self) { BrawlerTile(key: $0, corner: 10, border: SlesdraftsTheme.blue.opacity(0.7)) }
+                Color.clear.frame(width: 6, height: 1)
+                ForEach(record.redPicks.prefix(3), id: \.self) { BrawlerTile(key: $0, corner: 10, border: SlesdraftsTheme.red.opacity(0.7)) }
+            }
+            .frame(maxWidth: 380)
+            if let line = resultLine(record) {
+                Text(line).font(.sles(13)).foregroundStyle(SlesdraftsTheme.textSecondary)
+            }
+            HStack(spacing: 8) {
+                Button { onLoadDraft(record) } label: { ActionLabel(text: english ? "Open" : "Öffnen", height: 42) }.buttonStyle(.plain)
+                Button { copyDiscordSummary(for: record) } label: {
+                    ActionLabel(text: copiedDraftID == record.id ? (english ? "Copied" : "Kopiert") : (english ? "Copy" : "Kopieren"), glyph: copiedDraftID == record.id ? .check : nil, height: 42)
+                }
+                .buttonStyle(.plain)
+                Button { archiveStore.deleteDraft(id: record.id) } label: { SquareLabel(glyph: .close, size: 42) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(english ? "Delete draft" : "Draft löschen")
+            }
+        }
+        .slesCard(cornerRadius: 22, padding: 14)
+    }
+
+    private func resultLine(_ r: SavedDraftRecord) -> String? {
+        var parts: [String] = []
+        if let stand = r.matchStand { parts.append((english ? "Result " : "Ergebnis ") + stand) }
+        if let elo = r.matchEloDelta { parts.append("\(RankedEloEstimate.formatDelta(elo)) Elo") }
+        if let a = r.blueAccuracy { parts.append((english ? "Blue " : "Blau ") + "\(a) %") }
+        if let a = r.redAccuracy { parts.append((english ? "Red " : "Rot ") + "\(a) %") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func copyDiscordSummary(for record: SavedDraftRecord) {
@@ -919,16 +557,16 @@ struct DraftHistorySheet: View {
         let banNames = record.bans.map { BrawlerCatalog.displayName(for: $0) }.joined(separator: ", ")
         var lines: [String] = [
             "**Slesdrafts Slengine · \(record.mapName)**",
-            "Blau (\(record.blueWinPercent)%): \(blueNames)",
-            "Rot (\(100 - record.blueWinPercent)%): \(redNames)"
+            "\(english ? "Blue" : "Blau") (\(record.blueWinPercent)%): \(blueNames)",
+            "\(english ? "Red" : "Rot") (\(100 - record.blueWinPercent)%): \(redNames)"
         ]
         if !banNames.isEmpty { lines.append("Bans: \(banNames)") }
         if let stand = record.matchStand {
             let eloTxt = record.matchEloDelta.map { " (\($0 >= 0 ? "+" : "")\($0) ELO)" } ?? ""
-            lines.append("Ergebnis: \(stand)\(eloTxt)")
+            lines.append("\(english ? "Result" : "Ergebnis"): \(stand)\(eloTxt)")
         }
         if let bAcc = record.blueAccuracy, let rAcc = record.redAccuracy {
-            lines.append("Genauigkeit: Blau \(bAcc)% · Rot \(rAcc)%")
+            lines.append(english ? "Accuracy: Blue \(bAcc)% · Red \(rAcc)%" : "Genauigkeit: Blau \(bAcc)% · Rot \(rAcc)%")
         }
         UIPasteboard.general.string = lines.joined(separator: "\n")
         copiedDraftID = record.id
@@ -938,51 +576,19 @@ struct DraftHistorySheet: View {
             }
         }
     }
-
-    private func statTile(title: String, value: String, color: Color) -> some View {
-        VStack(spacing: 2) {
-            Text(title)
-                .font(.sles(9.5, .bold))
-                .tracking(0.8)
-                .foregroundStyle(SlesdraftsTheme.textMuted)
-            Text(value)
-                .font(.sles(20, .black))
-                .monospacedDigit()
-                .foregroundStyle(color)
-        }
-        .frame(maxWidth: .infinity)
-    }
 }
 
-// MARK: - 10) Visual Vision Frame-Diagnose Sheet
+// MARK: - Recognition check
 
 struct VisionDebugSheet: View {
     let image: UIImage
     var english: Bool = false
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Color.black.ignoresSafeArea()
-                ScrollView([.horizontal, .vertical]) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .padding(12)
-                }
-            }
-            .navigationTitle(english ? "Vision Diagnose" : "Erkennungs-Diagnose")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(english ? "Done" : "Fertig") {
-                        dismiss()
-                    }
-                    .fontWeight(.bold)
-                }
+        SlesSheet(title: english ? "What was read" : "Was gelesen wurde", done: english ? "Done" : "Fertig") {
+            ScrollView([.horizontal, .vertical]) {
+                Image(uiImage: image).resizable().scaledToFit().padding(12)
             }
         }
-        .preferredColorScheme(.dark)
     }
 }

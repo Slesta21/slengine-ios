@@ -21,7 +21,10 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen
+      - name: Install XcodeGen
+        run: |
+          curl -sSfL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.42.0/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp && echo "/tmp/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Generate project
         working-directory: ios-app
         run: xcodegen generate
@@ -39,10 +42,11 @@ jobs:
           xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
           mkdir -p "$GITHUB_WORKSPACE/shots"
           xcrun simctl install "$UDID" ios-app/build/sim/Build/Products/Debug-iphonesimulator/Slengine.app
-          SIMCTL_CHILD_SLES_DEMO="$GITHUB_WORKSPACE/android-app/app/src/test/resources/ui" SIMCTL_CHILD_SLES_SHOTS="$GITHUB_WORKSPACE/shots" \
+          SIMCTL_CHILD_SLES_DEMO="$GITHUB_WORKSPACE/android-app/app/src/test/resources/ui" SIMCTL_CHILD_SLES_SCREENS="$GITHUB_WORKSPACE/android-app/app/src/test/resources/screens" SIMCTL_CHILD_SLES_SHOTS="$GITHUB_WORKSPACE/shots" \
             xcrun simctl launch "$UDID" com.slesdrafts.slengine
           for i in $(seq 1 60); do [ -f shots/fertig.txt ] && break; sleep 3; done
-          ls -la shots
+          ls -la shots; cat shots/erkennung.txt || true
+          if grep -q "^FALSCH" shots/erkennung.txt; then exit 1; fi
           if [ ! -f shots/fertig.txt ]; then
             xcrun simctl spawn "$UDID" log show --last 4m --predicate 'process == "Slengine"' --style compact | grep -iE "fatal|crash|error" | tail -30
             exit 1

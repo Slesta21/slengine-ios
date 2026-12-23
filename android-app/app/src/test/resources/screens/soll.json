@@ -1,0 +1,15 @@
+{
+"ipad-ban-empty-gemgrab-hardrockmine.jpg": {"map": "HARDROCKMINE", "mode": "GEMGRAB", "phase": "ban", "picks": [null, null, null, null, null, null], "bans": [null, null, null, null, null, null], "first": null},
+"ipad-pick-knockout-flaringphoenix.jpg": {"map": "FLARINGPHOENIX", "mode": "KNOCKOUT", "phase": "pick", "picks": ["MANDY", "MAX", "BARLEY", "NAJIA", "BERRY", null], "bans": ["BROCK", "MRP", "AMBER", "COLETTE", "BROCK", "GUS"], "first": "blue"},
+"ipad-pick-brawlball-centerstage-shellyban.jpg": {"map": "CENTERSTAGE", "mode": "BRAWLBALL", "phase": "pick", "picks": [null, null, null, null, null, null], "bans": ["SHELLY", null, null, null, null, null], "first": null},
+"phone-pick-gemgrab-empty.jpg": {"map": null, "mode": "GEMGRAB", "phase": "pick", "picks": [null, null, null, null, null, null], "bans": ["BULL", null, null, null, null, null], "first": "blue"},
+"phone-pick-gemgrab-hover-bea.jpg": {"map": null, "mode": "GEMGRAB", "phase": "pick", "picks": [null, null, null, null, null, null], "bans": ["BULL", null, null, null, null, null], "first": "blue"},
+"phone-pick-gemgrab-hover-frank.jpg": {"map": null, "mode": "GEMGRAB", "phase": "pick", "picks": [null, null, null, null, null, null], "bans": ["BULL", null, null, null, null, null], "first": "blue"},
+"phone-pick-gemgrab-hover-leon.jpg": {"map": null, "mode": "GEMGRAB", "phase": "pick", "picks": [null, null, null, null, null, null], "bans": ["BULL", null, null, null, null, null], "first": "blue"},
+"phone-pick-gemgrab-gemfort-hover.jpg": {"map": "GEMFORT", "mode": "GEMGRAB", "phase": "pick", "picks": [null, null, null, null, null, null], "bans": ["BULL", null, null, null, null, null], "first": "blue"},
+"phone-pick4-hotzone-parallelplays-hud.jpg": {"map": "PARALLELPLAYS", "mode": "HOTZONE", "phase": "pick", "picks": ["BIBI", null, null, "CLANCY", "JUJU", null], "bans": ["?", "EDGAR", "LOU", "LUMI", "EDGAR", "?"], "first": "blue"},
+"phone-pick4-knockout-bellesrock-hud.jpg": {"map": "BELLESROCK", "mode": "KNOCKOUT", "phase": "pick", "picks": ["MANDY", "NAJIA", "MELODIE", "MRP", "GROM", null], "bans": ["GENE", "?", "?", "?", "MORTIS", "EDGAR"], "first": "blue"},
+"phone-pick6-brawlball-pinballdreams-hud.jpg": {"map": "PINBALLDREAMS", "mode": "BRAWLBALL", "phase": "pick", "picks": ["SURGE", "SAM", "LOU", "BO", "GRIFF", null], "bans": ["GALE", "POCO", "RICO", "MRP", "?", "RICO"], "first": "blue"},
+"phone-portrait-ban-bounty-hideout.jpg": {"map": "HIDEOUT", "mode": "BOUNTY", "phase": "ban", "picks": [null, null, null, null, null, null], "bans": [null, null, null, null, null, null], "first": null},
+"phone-wide-pick-brawlball-centerstage.jpg": {"map": "CENTERSTAGE", "mode": "BRAWLBALL", "phase": "pick", "picks": [null, null, null, null, null, null], "bans": ["VINCE", "LILY", "RICO", "BO", "SURGE", "AMBER"], "first": null}
+}

@@ -96,7 +96,46 @@ enum DemoShots {
         await shot("blatt-einstellungen", EngineSettingsSheet(settings: .constant(SlengineSettings()), referenceCount: 800, ownedP11Keys: [], onRefreshCatalogs: {}) {}, sheet)
         await shot("blatt-map", MapPickerSheet(maps: vm.availableMaps, selectedMapKey: "BELLESROCK") { _ in }, sheet)
         await shot("blatt-brawler", BrawlerPickerSheet(target: .bluePick(1), currentKey: nil, usedKeys: ["MANDY"], archiveStore: vm.archiveStore, brawlerPowers: [:], onToggleComfort: { _ in }) { _ in }, sheet)
+        await recognition()
         FileManager.default.createFile(atPath: "\(env["SLES_SHOTS"] ?? "/tmp")/fertig.txt", contents: Data("ok".utf8))
+    }
+
+    /// The same real screenshots Android and the website are tested with (`screens/soll.json`).
+    /// A wrong name is an error, an unread slot only counts as missing ("?" = not checked).
+    private static func recognition() async {
+        guard let dir = env["SLES_SCREENS"],
+              let data = FileManager.default.contents(atPath: "\(dir)/soll.json"),
+              let all = try? JSONSerialization.jsonObject(with: data) as? [String: [String: Any]] else { return }
+        var out: [String] = []
+        for (file, want) in all.sorted(by: { $0.key < $1.key }) {
+            guard let cg = UIImage(contentsOfFile: "\(dir)/\(file)")?.cgImage else { out.append("FEHLT \(file)"); continue }
+            let extractor = PixelBufferExtractor()
+            guard let ex = extractor.extractRGBA(from: cg) else { out.append("FALSCH \(file) kein Bild"); continue }
+            let r = DraftFrameAnalyzer(matcher: .shared).analyze(frame: ex.buffer, forceRescanRect: true)
+            var map = r.namedMapResult?.map.key
+            if map == nil, let rect = r.mapHeaderNormalizedRect, let crop = extractor.cropMapHeader(from: ex.fullImage, normalizedTopLeftRect: rect) {
+                map = MapOCRRecognizer().recognizeMap(in: crop, modeColorHint: r.modeColorHint)?.map.key
+            }
+            var wrong: [String] = []
+            var missing: [String] = []
+            func check(_ name: String, _ got: String?, _ target: Any?) {
+                let t = target as? String
+                if t == "?" || got == t { return }
+                if got == nil { missing.append(name) } else { wrong.append("\(name)=\(got ?? "") statt \(t ?? "leer")") }
+            }
+            check("Phase", r.isDraftScreen ? (r.isBanPhase ? "ban" : (r.isPickPhase ? "pick" : nil)) : nil, want["phase"])
+            check("Modus", r.modeColorHint, want["mode"])
+            if want["map"] is String { check("Map", map, want["map"]) }
+            if want["first"] is String { check("First", r.detectedFirstPick.map { $0 == .blue ? "blue" : "red" }, want["first"]) }
+            let picks = want["picks"] as? [Any] ?? []
+            let bans = want["bans"] as? [Any] ?? []
+            for i in 0..<6 {
+                check("Pick\(i + 1)", i < r.picks.count && r.picks[i].isLocked ? r.picks[i].matchedKey : nil, i < picks.count ? picks[i] : nil)
+                check("Ban\(i + 1)", i < r.bans.count ? r.bans[i].matchedKey : nil, i < bans.count ? bans[i] : nil)
+            }
+            out.append("\(wrong.isEmpty ? (missing.isEmpty ? "OK" : "LÜCKE") : "FALSCH") \(file) falsch=\(wrong) offen=\(missing) \(r.diagnosticSummary)")
+        }
+        try? out.joined(separator: "\n").write(toFile: "\(env["SLES_SHOTS"] ?? "/tmp")/erkennung.txt", atomically: true, encoding: .utf8)
     }
 
     private static func screen(_ name: String, _ vm: SlengineViewModel, _ size: CGSize) async {

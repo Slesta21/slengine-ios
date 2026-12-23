@@ -5,7 +5,6 @@ struct MapPickerSheet: View {
     let selectedMapKey: String
     let onSelect: (DraftMapInfo) -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.slesEnglish) private var en
     @State private var searchText: String = ""
 
@@ -31,58 +30,71 @@ struct MapPickerSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
-                ForEach(groupedByMode, id: \.modeName) { group in
-                    Section {
-                        ForEach(group.items) { map in
-                            Button {
-                                onSelect(map)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    MapThumbnailView(
-                                        mapKey: map.key,
-                                        modeHex: group.modeHex,
-                                        width: 30,
-                                        height: 40
-                                    )
-                                    Text(map.name)
-                                        .font(.sles(15, map.key == selectedMapKey ? .bold : .medium))
-                                        .foregroundStyle(SlesdraftsTheme.textPrimary)
-                                    Spacer()
-                                    if map.key == selectedMapKey {
-                                        Image(systemName: "checkmark")
-                                            .font(.sles(13, .bold))
-                                            .foregroundStyle(SlesdraftsTheme.green)
-                                    }
+        SlesSheet(title: en ? "Choose map" : "Map wählen", done: en ? "Close" : "Schließen") {
+            VStack(spacing: 10) {
+                SlesSearchField(text: $searchText, prompt: en ? "Search map or mode" : "Map oder Modus suchen").padding(.horizontal, 12)
+                ScrollView {
+                    LazyVStack(spacing: 12) {
+                        ForEach(groupedByMode, id: \.modeKey) { group in
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(spacing: 7) {
+                                    OfficialModeIconView(modeKey: group.modeKey, size: 18)
+                                    Text(group.modeName).font(.sles(15, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+                                }
+                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)], spacing: 8) {
+                                    ForEach(group.items) { map in cell(map, hex: group.modeHex) }
                                 }
                             }
-                            .listRowBackground(SlesdraftsTheme.surface)
-                        }
-                    } header: {
-                        HStack(spacing: 6) {
-                            OfficialModeIconView(modeKey: group.modeKey, size: 15)
-                            Text(group.modeName)
-                                .font(.sles(12, .bold))
-                                .foregroundStyle(SlesdraftsTheme.textSecondary)
+                            .slesCard(cornerRadius: 22, padding: 14)
                         }
                     }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(SlesdraftsTheme.background.ignoresSafeArea())
-            .navigationTitle(en ? "Choose map" : "Map wählen")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: en ? "Search map or mode" : "Map oder Modus suchen")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(en ? "Close" : "Schließen") {
-                        dismiss()
-                    }
-                    .foregroundStyle(SlesdraftsTheme.textSecondary)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 24)
                 }
             }
         }
-        .preferredColorScheme(.dark)
+    }
+
+    private func cell(_ map: DraftMapInfo, hex: UInt32) -> some View {
+        let on = map.key == selectedMapKey
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        return Button { onSelect(map) } label: {
+            HStack(spacing: 10) {
+                MapThumbnailView(mapKey: map.key, modeHex: hex, width: 32, height: 44)
+                Text(map.name)
+                    .font(.sles(13.5, .bold))
+                    .foregroundStyle(SlesdraftsTheme.textPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .padding(7)
+            .background(shape.fill(SlesdraftsTheme.surfaceElevated))
+            .overlay(shape.strokeBorder(on ? SlesdraftsTheme.textPrimary : SlesdraftsTheme.hairline, lineWidth: on ? 2 : 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+struct SlesSearchField: View {
+    @Binding var text: String
+    let prompt: String
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        HStack(spacing: 10) {
+            GlyphIcon(glyph: .search, size: 17, color: SlesdraftsTheme.textMuted)
+            TextField("", text: $text, prompt: Text(prompt).foregroundStyle(SlesdraftsTheme.textMuted))
+                .font(.sles(15))
+                .foregroundStyle(SlesdraftsTheme.textPrimary)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 46)
+        .background(shape.fill(SlesdraftsTheme.surface))
+        .overlay(shape.strokeBorder(SlesdraftsTheme.hairlineStrong, lineWidth: 1))
     }
 }
