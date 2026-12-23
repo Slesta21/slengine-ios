@@ -57,7 +57,7 @@ struct RankedRank: Equatable {
     var assetName: String { Self.tierKeys[tier] }
 
     func name(english: Bool) -> String {
-        let base = english ? Self.tierEN[tier] : Self.tierDE[tier]
+        let base = english ? Self.tierEN[tier].map(L) : Self.tierDE[tier]
         guard let sub else { return base }
         return "\(base) \(Self.subLabels[sub])"
     }

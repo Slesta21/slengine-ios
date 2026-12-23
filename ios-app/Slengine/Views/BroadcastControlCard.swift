@@ -83,9 +83,9 @@ struct BroadcastControlCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text(en ? "Floating window" : "Schwebefenster").font(.sles(16, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1).minimumScaleFactor(0.7)
+                Text(en ? L("Floating window") : "Schwebefenster").font(.sles(16, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 8)
-                SlesSegmented(options: [en ? "Full" : "Voll", en ? "Compact" : "Kompakt"], selected: pipController.isCompactMode ? 1 : 0, height: 36) {
+                SlesSegmented(options: [en ? L("Full") : "Voll", en ? L("Compact") : "Kompakt"], selected: pipController.isCompactMode ? 1 : 0, height: 36) {
                     pipController.isCompactMode = $0 == 1
                 }
                 .frame(width: 168)
@@ -99,21 +99,21 @@ struct BroadcastControlCard: View {
                 .animation(.easeOut(duration: 0.2), value: pipController.isCompactMode)
             Button { pipController.togglePiP() } label: {
                 ActionLabel(
-                    text: pipController.isPiPActive ? (en ? "Close window" : "Fenster schließen") : (en ? "Open over the game" : "Über dem Spiel öffnen"),
+                    text: pipController.isPiPActive ? (en ? L("Close window") : "Fenster schließen") : (en ? L("Open over the game") : "Über dem Spiel öffnen"),
                     glyph: pipController.isPiPActive ? .close : .window
                 )
             }
             .buttonStyle(.plain)
 
             Hairline()
-            Caps(text: en ? "Streaming on Discord" : "Mit Discord streamen")
+            Caps(text: en ? L("Streaming on Discord") : "Mit Discord streamen")
             discordRow
             Hairline()
             relayRow
 
             if viewModel.notificationStatus == .denied {
                 Hairline()
-                settingsLine(en ? "Notifications are off." : "Mitteilungen sind aus.")
+                settingsLine(en ? L("Notifications are off.") : "Mitteilungen sind aus.")
             }
         }
         .slesCard(cornerRadius: 22, padding: 14)
@@ -134,7 +134,7 @@ struct BroadcastControlCard: View {
             GlyphIcon(glyph: .warn, size: 14, color: SlesdraftsTheme.yellow)
             Text(text).font(.sles(13)).foregroundStyle(SlesdraftsTheme.textSecondary)
             Spacer(minLength: 0)
-            Button(en ? "Settings" : "Einstellungen") {
+            Button(en ? L("Settings") : "Einstellungen") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
             }
             .font(.sles(13, .bold))
@@ -146,20 +146,20 @@ struct BroadcastControlCard: View {
     // Discord owns the screen broadcast, Slengine reads screenshots.
     @ViewBuilder private var discordRow: some View {
         toggle(
-            en ? "Discord mode" : "Discord-Modus",
-            en ? "Discord streams, Slengine reads your screenshots: one per pick." : "Discord streamt, die Slengine liest deine Screenshots: einer pro Zug.",
+            en ? L("Discord mode") : "Discord-Modus",
+            en ? L("Discord streams, Slengine reads your screenshots: one per pick.") : "Discord streamt, die Slengine liest deine Screenshots: einer pro Zug.",
             Binding(get: { viewModel.isDiscordModeEnabled }, set: { viewModel.setDiscordMode($0) })
         )
         if viewModel.isDiscordModeEnabled && (screenshotWatcher.authStatus == .denied || screenshotWatcher.authStatus == .restricted) {
-            settingsLine(en ? "Photo access is missing." : "Der Foto-Zugriff fehlt.")
+            settingsLine(en ? L("Photo access is missing.") : "Der Foto-Zugriff fehlt.")
         }
     }
 
     // Slengine keeps the broadcast and sends the picture to a browser on the PC.
     @ViewBuilder private var relayRow: some View {
         toggle(
-            en ? "Send to PC" : "Bild an den PC",
-            en ? "Stays live and shows your screen in the PC browser, for Discord or OBS." : "Bleibt live und zeigt dein Bild im PC-Browser, für Discord oder OBS.",
+            en ? L("Mirror to PC") : "Auf den PC spiegeln",
+            en ? L("Stays live and shows your screen in the PC browser, for Discord or OBS.") : "Bleibt live und zeigt dein Bild im PC-Browser, für Discord oder OBS.",
             Binding(get: { viewModel.isWiFiRelayEnabled }, set: { viewModel.setWiFiRelay($0) })
         )
         if viewModel.isWiFiRelayEnabled {
@@ -173,11 +173,11 @@ struct BroadcastControlCard: View {
                 }
                 Spacer(minLength: 0)
                 if wifiRelay.streamURLString != nil {
-                    small(revealRelayIP ? (en ? "Hide" : "Verbergen") : (en ? "Show" : "Zeigen")) { revealRelayIP.toggle() }
+                    small(revealRelayIP ? (en ? L("Hide") : "Verbergen") : (en ? L("Show") : "Zeigen")) { revealRelayIP.toggle() }
                 }
             }
             HStack(spacing: 8) {
-                if let url = wifiRelay.streamURLString { copyButton(en ? "Copy link" : "Link kopieren", url) }
+                if let url = wifiRelay.streamURLString { copyButton(en ? L("Copy link") : "Link kopieren", url) }
                 if let url = wifiRelay.obsURLString { copyButton("OBS-Link", url) }
             }
             SlesSegmented(
@@ -190,7 +190,7 @@ struct BroadcastControlCard: View {
                     GlyphIcon(glyph: .warn, size: 14, color: SlesdraftsTheme.yellow)
                     Text(err).font(.sles(12.5)).foregroundStyle(SlesdraftsTheme.textSecondary).lineLimit(2)
                     Spacer(minLength: 0)
-                    small(en ? "Restart" : "Neu starten") { wifiRelay.restart() }
+                    small(en ? L("Restart") : "Neu starten") { wifiRelay.restart() }
                 }
             }
         }
@@ -206,24 +206,24 @@ struct BroadcastControlCard: View {
             copied = url
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { if copied == url { copied = "" } }
         } label: {
-            ActionLabel(text: copied == url ? (en ? "Copied" : "Kopiert") : title, glyph: copied == url ? .check : nil, height: 40)
+            ActionLabel(text: copied == url ? (en ? L("Copied") : "Kopiert") : title, glyph: copied == url ? .check : nil, height: 40)
         }
         .buttonStyle(.plain)
     }
 
     private var displayedRelayAddress: String {
-        guard let raw = wifiRelay.streamURLString else { return en ? "Connect to Wi-Fi …" : "Mit WLAN verbinden …" }
+        guard let raw = wifiRelay.streamURLString else { return en ? L("Connect to Wi-Fi") : "Mit WLAN verbinden" }
         return revealRelayIP ? raw : "http://•••.•••.•••.•••:\(LiveBridgeConfig.relayPort)"
     }
 
     private var relayStatusLine: String {
-        if !wifiRelay.isRunning { return en ? "Starting …" : "Startet …" }
+        if !wifiRelay.isRunning { return en ? L("Starting …") : "Startet …" }
         let fps = wifiRelay.currentFPS > 0 ? " · \(wifiRelay.currentFPS) FPS" : ""
         if wifiRelay.viewerCount > 0 && wifiRelay.isReceivingFrames {
-            return en ? "Sending to \(wifiRelay.viewerCount) PC\(fps)" : "Sendet an \(wifiRelay.viewerCount) PC\(fps)"
+            return en ? L("Sending to \(wifiRelay.viewerCount) PC\(fps)") : "Sendet an \(wifiRelay.viewerCount) PC\(fps)"
         }
-        if wifiRelay.isReceivingFrames { return (en ? "Ready, open the link on the PC" : "Bereit, Link am PC öffnen") + fps }
-        if wifiRelay.viewerCount > 0 { return en ? "PC connected, now start live" : "PC verbunden, jetzt live starten" }
-        return en ? "Ready, same Wi-Fi needed" : "Bereit, gleiches WLAN nötig"
+        if wifiRelay.isReceivingFrames { return (en ? L("Ready, open the link on the PC") : "Bereit, Link am PC öffnen") + fps }
+        if wifiRelay.viewerCount > 0 { return en ? L("PC connected · now start live") : "PC verbunden · jetzt „Live starten“" }
+        return en ? L("Ready · same Wi-Fi needed") : "Bereit · gleiches WLAN nötig"
     }
 }

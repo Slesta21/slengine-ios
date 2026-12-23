@@ -18,9 +18,9 @@ enum SlotPickerTarget: Identifiable {
 
     func title(english: Bool) -> String {
         switch self {
-        case .bluePick(let i): return "\(english ? "Blue" : "Blau") · Pick \(i + 1)"
-        case .redPick(let i): return "\(english ? "Red" : "Rot") · Pick \(i + 1)"
-        case .ban(let i): return "\(i < 3 ? (english ? "Blue" : "Blau") : (english ? "Red" : "Rot")) · Ban \(i % 3 + 1)"
+        case .bluePick(let i): return "\(english ? L("Blue") : "Blau") · Pick \(i + 1)"
+        case .redPick(let i): return "\(english ? L("Red") : "Rot") · Pick \(i + 1)"
+        case .ban(let i): return "\(i < 3 ? (english ? L("Blue") : "Blau") : (english ? L("Red") : "Rot")) · Ban \(i % 3 + 1)"
         }
     }
 }
@@ -45,7 +45,9 @@ final class SlengineViewModel: ObservableObject {
     @Published var banSlots: [String?] = [nil, nil, nil, nil, nil, nil]
 
     // Slengine settings, history & undo
-    @Published var settings: SlengineSettings = SlengineViewModel.loadSavedSettings()
+    @Published var settings: SlengineSettings = SlengineViewModel.loadSavedSettings() {
+        willSet { SlesLang.current = newValue.language }
+    }
     @Published var pickHistory: [PickHistoryEntry] = []
     @Published private(set) var canUndo: Bool = false
 
@@ -116,6 +118,7 @@ final class SlengineViewModel: ObservableObject {
     private static let settingsDefaultsKey = "slengine.user.settings.v1"
 
     init() {
+        SlesLang.current = settings.language
         captureObserver = NotificationCenter.default.addObserver(
             forName: UIScreen.capturedDidChangeNotification,
             object: nil,
@@ -548,8 +551,8 @@ final class SlengineViewModel: ObservableObject {
         }
     }
 
-    func toggleLanguage() {
-        settings.english.toggle()
+    func setLanguage(_ code: String) {
+        settings.setLanguage(code)
         saveSettings()
         refreshPiPOverlayMetadata()
         syncConfigToBroadcast()
@@ -963,7 +966,7 @@ final class SlengineViewModel: ObservableObject {
         if enabled {
             pipController.setupIfNeeded()
             liveBridgeStatus = settings.english
-                ? "iPad Discord Mode active · Take 1 screenshot per pick in Brawl Stars"
+                ? L("iPad Discord Mode active · Take 1 screenshot per pick in Brawl Stars")
                 : "iPad Discord-Modus aktiv · Mach im Draft 1 Screenshot pro Zug"
             screenshotWatcher.start { [weak self] cgImage in
                 self?.handleAutoDetectedScreenshot(cgImage)
@@ -1020,7 +1023,7 @@ final class SlengineViewModel: ObservableObject {
             let (_, analysis, mapRes) = outcome
             guard analysis.isDraftScreen else {
                 liveBridgeStatus = settings.english
-                    ? "Discord Mode: Screenshot was not a Brawl Stars draft"
+                    ? L("Discord Mode: Screenshot was not a Brawl Stars draft")
                     : "Discord-Modus: Screenshot war kein Brawl-Stars-Draft"
                 return
             }
@@ -1082,7 +1085,7 @@ final class SlengineViewModel: ObservableObject {
     func analyzeSelectedScreenshot(_ item: PhotosPickerItem?) {
         guard let item else { return }
         isAnalyzingScreenshot = true
-        screenshotStatus = settings.english ? "Analyzing screenshot …" : "Analysiere Screenshot …"
+        screenshotStatus = settings.english ? L("Analyzing screenshot …") : "Analysiere Screenshot …"
 
         Task {
             defer {
@@ -1093,7 +1096,7 @@ final class SlengineViewModel: ObservableObject {
                 guard let data = try await item.loadTransferable(type: Data.self),
                       let uiImage = UIImage(data: data),
                       let cgImage = normalizeOrientationCGImage(uiImage) else {
-                    screenshotStatus = settings.english ? "The picture could not be loaded." : "Bild konnte nicht geladen werden."
+                    screenshotStatus = settings.english ? L("The picture could not be loaded.") : "Bild konnte nicht geladen werden."
                     return
                 }
 
@@ -1131,7 +1134,7 @@ final class SlengineViewModel: ObservableObject {
                 visionDebugImage = VisionDebugRenderer.render(source: cgImage, analysis: analysis, mapResult: mapRes)
 
                 guard analysis.isDraftScreen else {
-                    screenshotStatus = settings.english ? "No Brawl Stars draft found in the screenshot." : "Kein Brawl-Stars-Draft im Screenshot erkannt."
+                    screenshotStatus = settings.english ? L("No Brawl Stars draft found in the screenshot.") : "Kein Brawl-Stars-Draft im Screenshot erkannt."
                     return
                 }
 
@@ -1174,7 +1177,7 @@ final class SlengineViewModel: ObservableObject {
 
                 let picksFound = blueSlots.compactMap({ $0 }).count + redSlots.compactMap({ $0 }).count
                 let bansFound = banSlots.compactMap({ $0 }).count
-                let mapLabel = mapRes?.map.name ?? (settings.english ? "Map not found, please choose" : "Map nicht erkannt, bitte wählen")
+                let mapLabel = mapRes?.map.name ?? (settings.english ? L("Map not found, please choose") : "Map nicht erkannt, bitte wählen")
                 screenshotStatus = "\(mapLabel) · \(picksFound) Picks · \(bansFound) Bans"
 
                 triggerEvaluation()

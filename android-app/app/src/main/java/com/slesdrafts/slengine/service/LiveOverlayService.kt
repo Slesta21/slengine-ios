@@ -1,5 +1,6 @@
 package com.slesdrafts.slengine.service
 
+import com.slesdrafts.slengine.model.L
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -668,14 +669,14 @@ class LiveOverlayService : Service() {
         val eng = s.settings.english
         val text = when {
             snap.phase == com.slesdrafts.slengine.model.DraftPhase.BAN -> eval.bans.firstOrNull()?.let {
-                (if (eng) "Top ban: " else "Top-Ban: ") + it.displayName
+                (if (eng) L("Top ban: ") else "Top-Ban: ") + it.displayName
             }
             snap.phase == com.slesdrafts.slengine.model.DraftPhase.FINISHED ->
-                (if (eng) "Draft done · Blue " else "Draft fertig · Blau ") + "${eval.bluePercent}%"
+                (if (eng) L("Draft done · Blue ") else "Draft fertig · Blau ") + "${eval.bluePercent}%"
             eval.activeTeam != snap.currentTurnTeam -> null
             else -> eval.picks.firstOrNull()?.let { top ->
                 val name = if (snap.isDoublePickTurn && top.partnerName != null) "${top.displayName} + ${top.partnerName}" else top.displayName
-                val who = if (eval.activeTeam == com.slesdrafts.slengine.model.TeamColor.RED) (if (eng) "Enemy: " else "Gegner: ") else "#1 Pick: "
+                val who = if (eval.activeTeam == com.slesdrafts.slengine.model.TeamColor.RED) (if (eng) L("Enemy: ") else "Gegner: ") else "#1 Pick: "
                 "$who$name · ${top.winPercent}%"
             }
         } ?: return

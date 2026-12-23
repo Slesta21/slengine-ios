@@ -76,6 +76,12 @@ enum DemoShots {
         await screen("live", live, phone)
         await screen("pick-schmal", model(2, 2, file: "pick"), CGSize(width: 320, height: 2300))
         await screen("gegner-en", model(3, 2, file: "p6", english: true), phone)
+        for code in ["es", "pl", "ja", "ar"] {
+            let vm = model(3, 2, file: "p6", english: true)
+            vm.settings.setLanguage(code)
+            await screen("sprache-\(code)", vm, phone)
+        }
+        SlesLang.current = "de"
 
         let end = model(3, 3, file: "ende")
         let elo = RankedEloEstimate(e20: 48, e21: 31, e12: -22, e02: -41, ourAvgElo: 9400, enemyAvgElo: 9300, isFromLobby: true, setScore: nil, actualDelta: nil)

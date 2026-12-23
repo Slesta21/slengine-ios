@@ -1,5 +1,6 @@
 package com.slesdrafts.slengine.service
 
+import com.slesdrafts.slengine.model.L
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
@@ -478,13 +479,13 @@ class FloatingHudView(
                 append((MapCatalog.mapForKey(snap.mapKey)?.modeDisplayName ?: snap.modeKey).uppercase())
                 append(" · ")
                 append(when (snap.phase) {
-                    DraftPhase.BAN -> if (eng) "Ban Phase" else "Ban-Phase"
-                    DraftPhase.FINISHED -> if (eng) "Draft done" else "Draft fertig"
+                    DraftPhase.BAN -> if (eng) L("Ban Phase") else "Ban-Phase"
+                    DraftPhase.FINISHED -> if (eng) L("Draft done") else "Draft fertig"
                     else -> "Pick ${minOf(6, snap.totalPicks + 1)}/6"
                 })
                 if (com.slesdrafts.slengine.engine.SlesdraftsApp.isPaused) append(" · PAUSE")
                 append(" · ")
-                append(if (snap.firstPick == TeamColor.BLUE) (if (eng) "Blue FP" else "Blau FP") else (if (eng) "Red FP" else "Rot FP"))
+                append(if (snap.firstPick == TeamColor.BLUE) (if (eng) L("Blue FP") else "Blau FP") else (if (eng) L("Red FP") else "Rot FP"))
             }
             canvas.drawText(sub, lx, pad + dp(23f), textPaint)
         } else {
@@ -633,19 +634,19 @@ class FloatingHudView(
         val picks = if (!isBanPhase && sameTurn) eval!!.picks else emptyList()
 
         if (bans.isEmpty() && picks.isEmpty()) {
-            drawEyebrow(canvas, area.left, area.top, area.width(), if (eng) "SLENGINE PICKS" else "SLENGINE VORSCHLÄGE", cSubtle)
+            drawEyebrow(canvas, area.left, area.top, area.width(), if (eng) L("SLENGINE PICKS") else "SLENGINE VORSCHLÄGE", cSubtle)
             card(canvas, hero, u(16f), cSurface, Color.parseColor("#33FFFFFF"))
             val mapName = snap?.let { MapCatalog.displayName(it.mapKey, it.mapName) }?.takeIf { it.isNotEmpty() }
             val filteredEmpty = sameTurn && !isBanPhase && (state.settings.onlyPower11 || state.settings.onlyFavorites)
             val calculating = snap != null && mapName != null && state.evaluationError == null && !filteredEmpty
             val paused = com.slesdrafts.slengine.engine.SlesdraftsApp.isPaused
             val title = when {
-                paused -> if (eng) "Slengine paused" else "Slengine pausiert"
+                paused -> if (eng) L("Slengine paused") else "Slengine pausiert"
                 state.evaluationError != null && mapName != null -> mapName
-                filteredEmpty -> if (eng) "No P11/favourite fits" else "Kein P11/Favorit passt"
-                calculating -> if (eng) "$mapName · Calculating …" else "$mapName · Rechne …"
-                snap != null -> if (eng) "Draft detected · Reading map …" else "Draft erkannt · Lese Map …"
-                else -> if (eng) "Waiting for Brawl Stars …" else "Warte auf Brawl Stars …"
+                filteredEmpty -> if (eng) L("No P11/favourite fits") else "Kein P11/Favorit passt"
+                calculating -> if (eng) L("$mapName · Calculating …") else "$mapName · Rechne …"
+                snap != null -> if (eng) L("Draft detected · Reading map …") else "Draft erkannt · Lese Map …"
+                else -> if (eng) L("Waiting for Brawl Stars …") else "Warte auf Brawl Stars …"
             }
             var tx = hero.left + u(16f)
             if (calculating) {
@@ -656,7 +657,7 @@ class FloatingHudView(
             textPaint.color = if (calculating) cGreen else cWhite
             textPaint.textSize = u(21f)
             canvas.drawText(ellipsize(title, hero.right - tx - u(16f)), tx, hero.top + u(57f), textPaint)
-            val sub = if (paused) (if (eng) "Retrying in 5 min." else "Neuer Versuch in 5 Min.") else state.evaluationError ?: state.statusText
+            val sub = if (paused) (if (eng) L("Retrying in 5 min.") else "Neuer Versuch in 5 Min.") else state.evaluationError ?: state.statusText
             textPaint.color = if (state.evaluationError != null) cRed else cLightMuted
             textPaint.textSize = u(14f)
             canvas.drawText(ellipsize(sub, hero.width() - u(32f)), hero.left + u(16f), hero.top + u(92f), textPaint)
@@ -671,9 +672,9 @@ class FloatingHudView(
 
         // Eyebrow (iOS texts)
         val (eyebrow, eyeColor) = when {
-            isBanPhase -> (if (eng) "#1 BEST BAN" else "#1 BESTER BAN") to cYellow
-            activeTeam == TeamColor.RED -> (if (hasPartner) (if (eng) "ENEMY DOUBLE PICK" else "GEGNER DOPPEL-PICK")
-                else (if (eng) "ENEMY TURN" else "GEGNER AM ZUG")) to cRed
+            isBanPhase -> (if (eng) L("#1 BEST BAN") else "#1 BESTER BAN") to cYellow
+            activeTeam == TeamColor.RED -> (if (hasPartner) (if (eng) L("ENEMY DOUBLE PICK") else "GEGNER DOPPEL-PICK")
+                else (if (eng) L("ENEMY TURN") else "GEGNER AM ZUG")) to cRed
             else -> {
                 val tags = mutableListOf<String>()
                 val personal = snap!!.myBlueSlot == null || snap.isMyOwnPickTurn
@@ -681,11 +682,11 @@ class FloatingHudView(
                 if (personal && state.settings.onlyFavorites) tags.add("FAV")
                 val suffix = if (tags.isEmpty()) "" else " · " + tags.joinToString("+")
                 if (snap.myBlueSlot != null && !snap.isMyOwnPickTurn) {
-                    (if (hasPartner) (if (eng) "MATE DOUBLE PICK" else "MATE DOPPEL-PICK")
-                    else (if (eng) "MATE TURN · #1 PICK" else "MATE AM ZUG · #1 PICK")) to cBlue
+                    (if (hasPartner) (if (eng) L("MATE DOUBLE PICK") else "MATE DOPPEL-PICK")
+                    else (if (eng) L("MATE TURN · #1 PICK") else "MATE AM ZUG · #1 PICK")) to cBlue
                 } else {
-                    (if (hasPartner) (if (eng) "YOUR DOUBLE PICK$suffix" else "DEIN DOPPEL-PICK$suffix")
-                    else (if (eng) "YOUR TURN · #1 PICK$suffix" else "DU BIST DRAN · #1 PICK$suffix")) to cGreen
+                    (if (hasPartner) (if (eng) L("YOUR DOUBLE PICK$suffix") else "DEIN DOPPEL-PICK$suffix")
+                    else (if (eng) L("YOUR TURN · #1 PICK$suffix") else "DU BIST DRAN · #1 PICK$suffix")) to cGreen
                 }
             }
         }
@@ -752,7 +753,7 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.color = ink
             val cost = formatPoints(-danger.costPoints / 100.0)
-            canvas.drawText(ellipsize((if (eng) "Counter risk: " else "Konter: ") + "${danger.counterName} $cost", strip.width() - u(40f)),
+            canvas.drawText(ellipsize((if (eng) L("Counter risk: ") else "Konter: ") + "${danger.counterName} $cost", strip.width() - u(40f)),
                 strip.left + u(30f), strip.top + u(19f), textPaint)
         } else if (!isBanPhase) {
             // iOS 753a305: rating of the brawler the acting team hovers ("Deine Wahl: Edgar −0,3 · Fehler").
@@ -879,8 +880,8 @@ class FloatingHudView(
         } else return null
         val d = formatPoints(delta)
         val ink = if (d.startsWith("\u2212")) cRedDark else cGreenDark
-        val text = (if (eng) "Your choice: " else "Deine Wahl: ") + BrawlerCatalog.displayName(canon) + " " + d +
-            " · " + (if (eng) grade.labelEn else grade.labelDe)
+        val text = (if (eng) L("Your choice: ") else "Deine Wahl: ") + BrawlerCatalog.displayName(canon) + " " + d +
+            " · " + (if (eng) L(grade.labelEn) else grade.labelDe)
         return Triple(text, grade.colorHex.toInt(), ink)
     }
 
@@ -945,10 +946,10 @@ class FloatingHudView(
         textPaint.textSize = u(11f)
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.color = cBlue
-        canvas.drawText(if (eng) "BLUE" else "BLAU", box.left + padX, top + u(11f), textPaint)
+        canvas.drawText(if (eng) L("BLUE") else "BLAU", box.left + padX, top + u(11f), textPaint)
         textPaint.textAlign = Paint.Align.RIGHT
         textPaint.color = cRed
-        canvas.drawText(if (eng) "RED" else "ROT", box.right - padX, top + u(11f), textPaint)
+        canvas.drawText(if (eng) L("RED") else "ROT", box.right - padX, top + u(11f), textPaint)
 
         textPaint.textSize = u(32f)
         textPaint.textAlign = Paint.Align.LEFT
@@ -960,7 +961,7 @@ class FloatingHudView(
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.color = cMuted
         textPaint.textSize = u(11f)
-        canvas.drawText(if (eng) "SET CHANCE" else "SATZ-CHANCE", box.centerX(), top + u(40f), textPaint)
+        canvas.drawText(if (eng) L("SET CHANCE") else "SATZ-CHANCE", box.centerX(), top + u(40f), textPaint)
 
         val barY = top + u(58f)
         val splitW = max(u(10f), innerW * setBlue / 100f)
@@ -971,11 +972,11 @@ class FloatingHudView(
 
         val best = probs.indices.maxByOrNull { probs[it] } ?: 0
         val prefix = when {
-            setBlue >= 60 -> if (eng) "Clearly ahead · most likely " else "Klar vorn · am ehesten "
-            setBlue >= 54 -> if (eng) "Slightly ahead · most likely " else "Leicht vorn · am ehesten "
-            setBlue > 46 -> if (eng) "Even · most likely " else "Ausgeglichen · am ehesten "
-            setBlue > 40 -> if (eng) "Slightly behind · most likely " else "Leicht hinten · am ehesten "
-            else -> if (eng) "Clearly behind · most likely " else "Klar hinten · am ehesten "
+            setBlue >= 60 -> if (eng) L("Clearly ahead · most likely ") else "Klar vorn · am ehesten "
+            setBlue >= 54 -> if (eng) L("Slightly ahead · most likely ") else "Leicht vorn · am ehesten "
+            setBlue > 46 -> if (eng) L("Even · most likely ") else "Ausgeglichen · am ehesten "
+            setBlue > 40 -> if (eng) L("Slightly behind · most likely ") else "Leicht hinten · am ehesten "
+            else -> if (eng) L("Clearly behind · most likely ") else "Klar hinten · am ehesten "
         }
         textPaint.color = Color.argb(235, 250, 250, 250)
         textPaint.textSize = u(13f)
@@ -1012,7 +1013,7 @@ class FloatingHudView(
         if (expElo != null) {
             textPaint.color = if (expElo >= 0) cGreen else cRed
             textPaint.textSize = u(17f)
-            canvas.drawText((if (eng) "Expected " else "Erwartet ") + signed(expElo), box.centerX(), y + u(17f), textPaint)
+            canvas.drawText((if (eng) L("Expected ") else "Erwartet ") + signed(expElo), box.centerX(), y + u(17f), textPaint)
         }
     }
 
@@ -1041,7 +1042,10 @@ class FloatingHudView(
         textPaint.color = accent
         textPaint.textSize = dp(7.5f)
         val labelX = rect.left + dp(14f)
-        canvas.drawText(if (accent == cBlue) (if (eng) "BLUE" else "BLAU") else (if (eng) "RED" else "ROT"),
+        val teamLabel = if (accent == cBlue) (if (eng) L("BLUE") else "BLAU") else (if (eng) L("RED") else "ROT")
+        // Longer words in other languages get smaller instead of touching the edge or the first pick.
+        textPaint.textSize *= minOf(1f, dp(23f) / textPaint.measureText(teamLabel))
+        canvas.drawText(teamLabel,
             labelX, rect.centerY() - dp(1f), textPaint)
         if (isFirstPick) {
             textPaint.color = cMuted
@@ -1091,7 +1095,7 @@ class FloatingHudView(
                     strokePaint.color = cGreen
                     strokePaint.strokeWidth = dp(1.8f)
                     canvas.drawRoundRect(sRect, dp(10f), dp(10f), strokePaint)
-                    drawTinyBadge(canvas, sRect.left + dp(2f), sRect.top + dp(2f), "DU", cGreen, Color.BLACK)
+                    drawTinyBadge(canvas, sRect.left + dp(2f), sRect.top + dp(2f), if (eng) L("YOU") else "DU", cGreen, Color.BLACK)
                 }
                 // Chess-grade pill straddling bottom edge!
                 val entry = historyByKey[k]
@@ -1126,7 +1130,7 @@ class FloatingHudView(
                 strokePaint.strokeWidth = dp(1f)
                 canvas.drawRoundRect(sRect, dp(10f), dp(10f), strokePaint)
                 if (isMy) {
-                    drawTinyBadge(canvas, sRect.left + dp(2f), sRect.top + dp(2f), "DU", cGreen, Color.BLACK)
+                    drawTinyBadge(canvas, sRect.left + dp(2f), sRect.top + dp(2f), if (eng) L("YOU") else "DU", cGreen, Color.BLACK)
                 }
                 textPaint.textAlign = Paint.Align.CENTER
                 textPaint.color = cMuted

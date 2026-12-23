@@ -16,7 +16,7 @@ enum SlesdraftsApp {
     static let pauseRetryInterval: TimeInterval = 300
 
     static func pausedText(english: Bool) -> String {
-        english ? "Slengine is paused right now" : "Slengine gerade pausiert"
+        english ? L("Slengine paused · retrying in 5 min.") : "Slengine pausiert · neuer Versuch in 5 Min."
     }
 
     /// Adds the app header to requests for slesdrafts.com (no other hosts).

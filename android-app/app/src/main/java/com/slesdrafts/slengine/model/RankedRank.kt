@@ -5,7 +5,7 @@ data class RankedRank(val tier: Int, val sub: Int?) {
     val asset: String get() = ASSETS[tier]
 
     fun name(english: Boolean): String {
-        val base = (if (english) EN else DE)[tier]
+        val base = if (english) L(EN[tier]) else DE[tier]
         return if (sub == null) base else "$base ${"I".repeat(sub + 1)}"
     }
 

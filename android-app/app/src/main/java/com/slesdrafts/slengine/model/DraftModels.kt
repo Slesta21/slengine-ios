@@ -130,7 +130,7 @@ enum class PickGrade(
     FEHL("Fehler", "Mistake", 0xFFFB923C, "M3.2 3.2L8.8 8.8M8.8 3.2L3.2 8.8", true),
     PATZ("Patzer", "Blunder", 0xFFFF4D6A, "M6 2.4L6 6.6M6 9.3L6 9.4", true);
 
-    fun label(english: Boolean) = if (english) labelEn else labelDe
+    fun label(english: Boolean) = if (english) L(labelEn) else labelDe
 
     companion object {
         /** Exact `lvKlasse` (live-ui.js Build 612). [loss] and [gap] are win chances (0.01 = 1 point). */
@@ -284,12 +284,18 @@ data class SlengineSettings(
     val model: String = "kombi",
     val rankBlue: Int = 0, // 0 = Any, 1..7 = Bronze..Pro
     val rankRed: Int = 0,
+    /** Everything except German uses the English texts; [lang] then says into which language they are translated. */
     val english: Boolean = false,
+    val lang: String = "",
     val onlyPower11: Boolean = false,
     val onlyFavorites: Boolean = false,
     val favoriteBrawlerKeys: List<String> = emptyList(),
     val compactOverlay: Boolean = false
-)
+) {
+    val language: String get() = if (!english) "de" else if (lang != "de" && SlesLang.all.any { it.first == lang }) lang else "en"
+
+    fun withLanguage(code: String) = copy(english = code != "de", lang = code)
+}
 
 data class ConnectedAccount(
     val tag: String,

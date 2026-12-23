@@ -22,6 +22,7 @@ import com.slesdrafts.slengine.model.PickGrade
 import com.slesdrafts.slengine.model.PickHistoryEntry
 import com.slesdrafts.slengine.model.SlengineEvaluation
 import com.slesdrafts.slengine.model.SlengineSettings
+import com.slesdrafts.slengine.model.SlesLang
 import com.slesdrafts.slengine.model.TeamColor
 import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
@@ -81,7 +82,7 @@ class MainScreenShotTest {
     private val account = ConnectedAccount("TEST", "Testspieler", 61234, 9400, 7, mapOf("MANDY" to 11, "MAX" to 11), emptySet())
 
     private fun shot(name: String, state: OverlayHudState, expect: String, panel: Panel = Panel.None, manual: Boolean = false) {
-        rule.setContent { SlengineTheme(state.settings.english) { MainContent(state, true, null, MainActions(), panel, manual) } }
+        rule.setContent { SlengineTheme(state.settings.english, state.settings.language) { MainContent(state, true, null, MainActions(), panel, manual) } }
         rule.waitForIdle()
         assertTrue("„$expect“ fehlt", rule.onAllNodesWithText(expect, substring = true).fetchSemanticsNodes().isNotEmpty())
         val out = System.getenv("SLES_SHOTS") ?: return
@@ -106,6 +107,28 @@ class MainScreenShotTest {
     @Test fun enemyEnglish() {
         val d = draft(3, 2)
         shot("gegner", OverlayHudState(snapshot = d, evaluation = eval("p6", d, true), pickHistory = history.take(5), settings = SlengineSettings(english = true)), "Enemy turn")
+    }
+
+    private fun language(code: String, body: () -> Unit) {
+        SlesLang.load(File("src/main/assets/sprachen.json").readText()); SlesLang.set(code)
+        try { body() } finally { SlesLang.set("de") }
+    }
+
+    private fun live(code: String, expect: String) = language(code) {
+        val d = draft(2, 2)
+        val s = SlengineSettings().withLanguage(code)
+        shot("live-$code", OverlayHudState(isLiveActive = true, statusText = "", snapshot = d, evaluation = eval("pick", d, true), pickHistory = history.take(4), account = account, settings = s), expect)
+    }
+
+    @Test fun polish() = live("pl", "%")
+    @Test fun japanese() = live("ja", "%")
+    @Test fun arabic() = live("ar", "%")
+    @Test fun spanishStart() = language("es") { shot("start-es", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("es")), "Manual") }
+    @Test fun ukrainianSettings() = language("uk") { shot("einst-uk", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("uk")), "Українська", Panel.Settings) }
+
+    @Test fun hudTurkish() = language("tr") {
+        val d = draft(2, 2)
+        hud("hud-tr", OverlayHudState(isLiveActive = true, snapshot = d, evaluation = eval("pick", d, true), pickHistory = history.take(4), settings = SlengineSettings().withLanguage("tr")))
     }
 
     @Test fun ban() {

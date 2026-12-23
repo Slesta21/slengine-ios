@@ -39,6 +39,8 @@ targets:
         buildPhase: resources
       - path: Resources/map-names.json
         buildPhase: resources
+      - path: Resources/sprachen.json
+        buildPhase: resources
       - path: Resources/OfficialAssets
         type: group
         buildPhase: resources
@@ -84,6 +86,8 @@ targets:
       - path: Resources/live-standard.json
         buildPhase: resources
       - path: Resources/map-names.json
+        buildPhase: resources
+      - path: Resources/sprachen.json
         buildPhase: resources
       - path: Resources/OfficialAssets
         type: group

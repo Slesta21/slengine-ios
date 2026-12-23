@@ -1,5 +1,6 @@
 package com.slesdrafts.slengine.ui
 
+import com.slesdrafts.slengine.model.L
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -61,13 +62,16 @@ private val Base = TextStyle(
 
 val LocalEnglish = staticCompositionLocalOf { false }
 
+/** Changing it rebuilds every text on the screen. */
+val LocalLang = staticCompositionLocalOf { "de" }
+
 /** German / English text. */
 @Composable
-fun t(de: String, en: String): String = if (LocalEnglish.current) en else de
+fun t(de: String, en: String): String { LocalLang.current; return if (LocalEnglish.current) L(en) else de }
 
 @Composable
-fun SlengineTheme(english: Boolean = false, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalEnglish provides english, LocalContentColor provides SlesColors.TextPrimary) {
+fun SlengineTheme(english: Boolean = false, lang: String = if (english) "en" else "de", content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalEnglish provides english, LocalLang provides lang, LocalContentColor provides SlesColors.TextPrimary) {
         MaterialTheme(colorScheme = DarkScheme, typography = Typography(bodyLarge = Base, bodyMedium = Base, labelLarge = Base), content = content)
     }
 }

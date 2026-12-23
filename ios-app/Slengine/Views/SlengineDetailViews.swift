@@ -51,34 +51,38 @@ struct EngineSettingsSheet: View {
     private var en: Bool { settings.english }
 
     var body: some View {
-        SlesSheet(title: en ? "Settings" : "Einstellungen", done: en ? "Done" : "Fertig", onDone: onApply) {
+        SlesSheet(title: en ? L("Settings") : "Einstellungen", done: en ? L("Done") : "Fertig", onDone: onApply) {
             ScrollView {
                 VStack(spacing: 12) {
-                    section(en ? "Language" : "Sprache") {
-                        SlesSegmented(options: ["Deutsch", "English"], selected: en ? 1 : 0, height: 44) { settings.english = $0 == 1 }
+                    section(en ? L("Language") : "Sprache") {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                            ForEach(SlesLang.all, id: \.code) { l in
+                                choice(l.name, settings.language == l.code) { settings.setLanguage(l.code) }
+                            }
+                        }
                     }
-                    section(en ? "Model" : "Modell") {
+                    section(en ? L("Model") : "Modell") {
                         SlesSegmented(
                             options: SlengineModelKind.allCases.map { $0.title(english: en) },
                             selected: SlengineModelKind.allCases.firstIndex(of: settings.model) ?? 0,
                             height: 44
                         ) { settings.model = SlengineModelKind.allCases[$0] }
                     }
-                    section(en ? "Style" : "Stil") {
+                    section(en ? L("Style") : "Stil") {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                             ForEach(SlengineStyle.allCases) { style in
                                 choice(style.title(english: en), settings.style == style) { settings.style = style }
                             }
                         }
                     }
-                    section(en ? "Suggestions" : "Vorschläge") {
-                        toggle(en ? "Only power 11" : "Nur Power 11", $settings.onlyPower11)
+                    section(en ? L("Suggestions") : "Vorschläge") {
+                        toggle(en ? L("Only Power 11") : "Nur Power 11", $settings.onlyPower11)
                         Hairline()
-                        toggle(en ? "Only favourites on my pick" : "Nur Favoriten bei meinem Pick", $settings.onlyFavorites)
+                        toggle(en ? L("Only favorites on my pick") : "Nur Favoriten bei meinem Pick", $settings.onlyFavorites)
                         Hairline()
                         Button { showingFavoritesPicker = true } label: {
                             HStack(spacing: 10) {
-                                Text(en ? "Choose favourites" : "Favoriten wählen").font(.sles(15, .semibold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+                                Text(en ? L("Choose favourites") : "Favoriten wählen").font(.sles(15, .semibold)).foregroundStyle(SlesdraftsTheme.textPrimary)
                                 Spacer(minLength: 0)
                                 Text("\(settings.favoriteBrawlerKeys.count)").font(.sles(14, .bold)).foregroundStyle(SlesdraftsTheme.textMuted)
                                 GlyphIcon(glyph: .right, size: 16, color: SlesdraftsTheme.textMuted)
@@ -88,31 +92,31 @@ struct EngineSettingsSheet: View {
                         }
                         .buttonStyle(.plain)
                         Hairline()
-                        toggle(en ? "Read tips aloud when live" : "Tipps live vorlesen", $settings.voiceCallouts)
+                        toggle(en ? L("Read tips aloud when live") : "Tipps live vorlesen", $settings.voiceCallouts)
                     }
-                    section(en ? "What counts" : "Was zählt") {
-                        toggle(en ? "Map strength" : "Map-Stärke", $settings.factors.map)
-                        toggle(en ? "Counters" : "Konter", $settings.factors.con)
-                        toggle(en ? "Synergies" : "Synergien", $settings.factors.syn)
-                        toggle(en ? "Pick order" : "Pick-Reihenfolge", $settings.factors.pick)
+                    section(en ? L("What counts") : "Was zählt") {
+                        toggle(en ? L("Map strength") : "Map-Stärke", $settings.factors.map)
+                        toggle(en ? L("Counters") : "Konter", $settings.factors.con)
+                        toggle(en ? L("Synergies") : "Synergien", $settings.factors.syn)
+                        toggle(en ? L("Pick order") : "Pick-Reihenfolge", $settings.factors.pick)
                         toggle("Bans", $settings.factors.ban)
-                        toggle(en ? "Last-pick risk" : "Last-Pick-Risiko", $settings.factors.risk)
+                        toggle(en ? L("Last-pick risk") : "Last-Pick-Risiko", $settings.factors.risk)
                     }
-                    section(en ? "Team ranks" : "Ränge der Teams") {
-                        rankRow(en ? "Blue" : "Blau", SlesdraftsTheme.blue, $settings.rankBlue)
+                    section(en ? L("Team ranks") : "Team-Ränge") {
+                        rankRow(en ? L("Blue") : "Blau", SlesdraftsTheme.blue, $settings.rankBlue)
                         Hairline()
-                        rankRow(en ? "Red" : "Rot", SlesdraftsTheme.red, $settings.rankRed)
+                        rankRow(en ? L("Red") : "Rot", SlesdraftsTheme.red, $settings.rankRed)
                     }
                     if let onRefreshCatalogs {
-                        section(en ? "Image recognition" : "Bilderkennung") {
+                        section(en ? L("Image recognition") : "Bilderkennung") {
                             HStack {
-                                Text(en ? "\(referenceCount) images loaded" : "\(referenceCount) Bilder geladen")
+                                Text(en ? L("\(referenceCount) images loaded") : "\(referenceCount) Bilder geladen")
                                     .font(.sles(15, .semibold))
                                     .foregroundStyle(SlesdraftsTheme.textPrimary)
                                 Spacer(minLength: 0)
                                 Button(action: onRefreshCatalogs) { SquareLabel(glyph: .reload) }
                                     .buttonStyle(.plain)
-                                    .accessibilityLabel(en ? "Reload" : "Neu laden")
+                                    .accessibilityLabel(en ? L("Reload") : "Neu laden")
                             }
                         }
                     }
@@ -161,7 +165,7 @@ struct EngineSettingsSheet: View {
 
     private func rankRow(_ label: String, _ color: Color, _ selection: Binding<Int>) -> some View {
         let names = en
-            ? ["Any", "Bronze", "Silver", "Gold", "Diamond", "Mythic", "Legendary", "Pro"]
+            ? ["Any", "Bronze", "Silver", "Gold", "Diamond", "Mythic", "Legendary", "Pro"].map { L($0) }
             : ["Egal", "Bronze", "Silber", "Gold", "Diamant", "Mythisch", "Legendär", "Pro"]
         return HStack(spacing: 8) {
             Text(label).font(.sles(15, .bold)).foregroundStyle(color)
@@ -206,17 +210,17 @@ struct FavoriteBrawlersSheet: View {
     }
 
     var body: some View {
-        SlesSheet(title: english ? "Favourites" : "Favoriten", done: english ? "Done" : "Fertig") {
+        SlesSheet(title: english ? L("Favorites") : "Favoriten", done: english ? L("Done") : "Fertig") {
             VStack(spacing: 10) {
-                SlesSearchField(text: $query, prompt: english ? "Search brawler" : "Brawler suchen")
+                SlesSearchField(text: $query, prompt: english ? L("Search brawler") : "Brawler suchen")
                 HStack(spacing: 8) {
                     if !ownedP11Keys.isEmpty {
-                        SlesPill(text: english ? "All power 11 (\(ownedP11Keys.count))" : "Alle Power 11 (\(ownedP11Keys.count))", selected: false) {
+                        SlesPill(text: english ? L("All Power 11 (\(ownedP11Keys.count))") : "Alle Power 11 (\(ownedP11Keys.count))", selected: false) {
                             selectedKeys = Array(ownedP11Keys).sorted()
                         }
                     }
                     if !selectedKeys.isEmpty {
-                        SlesPill(text: english ? "Remove all (\(selectedKeys.count))" : "Alle entfernen (\(selectedKeys.count))", selected: false) { selectedKeys = [] }
+                        SlesPill(text: english ? L("Remove all (\(selectedKeys.count))") : "Alle entfernen (\(selectedKeys.count))", selected: false) { selectedKeys = [] }
                     }
                     Spacer(minLength: 0)
                 }
@@ -279,7 +283,7 @@ struct AccountConnectSheet: View {
     @State private var tagInput: String = ""
 
     var body: some View {
-        SlesSheet(title: "Account", done: english ? "Done" : "Fertig") {
+        SlesSheet(title: "Account", done: english ? L("Done") : "Fertig") {
             ScrollView {
                 VStack(spacing: 12) {
                     if let acc = accountService.activeAccount { active(acc) }
@@ -300,7 +304,7 @@ struct AccountConnectSheet: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(acc.name).font(.sles(19, .heavy)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1)
-                    Text("\(acc.displayTag) · \(acc.trophies.grouped(english)) \(english ? "trophies" : "Trophäen")")
+                    Text("\(acc.displayTag) · \(acc.trophies.grouped(english)) \(english ? L("trophies") : "Trophäen")")
                         .font(.sles(12.5))
                         .foregroundStyle(SlesdraftsTheme.textSecondary)
                         .lineLimit(1)
@@ -315,7 +319,7 @@ struct AccountConnectSheet: View {
             }
             if let elo = accountService.lobbyEloEstimate {
                 Hairline()
-                Caps(text: elo.isFromLobby ? (english ? "Elo in this lobby" : "Elo in dieser Lobby") : (english ? "Elo, exact after game 1" : "Elo, genau nach Spiel 1"))
+                Caps(text: elo.isFromLobby ? (english ? L("Elo in this lobby") : "Elo in dieser Lobby") : (english ? L("Elo, exact after game 1") : "Elo, genau nach Spiel 1"))
                 HStack(spacing: 8) {
                     ForEach(0..<4, id: \.self) { i in
                         let d = elo.values[i]
@@ -335,7 +339,7 @@ struct AccountConnectSheet: View {
                     accountService.checkMatchNow(draft: currentDraft, onUpdate: onEloUpdated)
                 } label: {
                     ActionLabel(
-                        text: accountService.isPollingMatch ? (english ? "Checking …" : "Prüfe …") : (english ? "Check result" : "Ergebnis prüfen"),
+                        text: accountService.isPollingMatch ? (english ? L("Checking …") : "Prüfe …") : (english ? L("Check result") : "Ergebnis prüfen"),
                         glyph: .reload
                     )
                 }
@@ -343,7 +347,7 @@ struct AccountConnectSheet: View {
                 Button {
                     accountService.disconnectActiveAccount()
                     onEloUpdated()
-                } label: { ActionLabel(text: english ? "Disconnect" : "Trennen") }
+                } label: { ActionLabel(text: english ? L("Disconnect") : "Trennen") }
                     .buttonStyle(.plain)
             }
         }
@@ -352,7 +356,7 @@ struct AccountConnectSheet: View {
 
     private var connect: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Caps(text: accountService.activeAccount == nil ? (english ? "Your player tag" : "Dein Spieler-Tag") : (english ? "Another account" : "Weiterer Account"))
+            Caps(text: accountService.activeAccount == nil ? (english ? L("Your player tag") : "Dein Spieler-Tag") : (english ? L("Another account") : "Weiterer Account"))
             TextField("#2PP8Y9QR", text: $tagInput)
                 .textInputAutocapitalization(.characters)
                 .autocorrectionDisabled(true)
@@ -370,7 +374,7 @@ struct AccountConnectSheet: View {
                     if accountService.connectionError == nil { tagInput = "" }
                 }
             } label: {
-                ActionLabel(text: accountService.isConnecting ? (english ? "Connecting …" : "Verbinde …") : (english ? "Connect" : "Verbinden"), primary: true)
+                ActionLabel(text: accountService.isConnecting ? (english ? L("Connecting …") : "Verbinde …") : (english ? L("Connect") : "Verbinden"), primary: true)
             }
             .buttonStyle(.plain)
             .disabled(accountService.isConnecting)
@@ -380,7 +384,7 @@ struct AccountConnectSheet: View {
                     Text(err).font(.sles(13)).foregroundStyle(SlesdraftsTheme.textSecondary)
                 }
             }
-            Text(english ? "Shows your Elo per result and marks your power 11 brawlers." : "Zeigt dein Elo je Ergebnis und markiert deine Power-11-Brawler.")
+            Text(english ? L("Shows your Elo per result and marks your power 11 brawlers.") : "Zeigt dein Elo je Ergebnis und markiert deine Power-11-Brawler.")
                 .font(.sles(12.5))
                 .foregroundStyle(SlesdraftsTheme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -390,7 +394,7 @@ struct AccountConnectSheet: View {
 
     private var saved: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Caps(text: english ? "Saved accounts" : "Gespeicherte Accounts").padding(.bottom, 6)
+            Caps(text: english ? L("Saved accounts") : "Gespeicherte Accounts").padding(.bottom, 6)
             ForEach(accountService.savedAccounts) { acc in
                 Button {
                     accountService.switchAccount(to: acc)
@@ -425,12 +429,12 @@ struct DraftHistorySheet: View {
     @State private var asksToClear = false
 
     var body: some View {
-        SlesSheet(title: english ? "Recent drafts" : "Letzte Drafts", done: english ? "Done" : "Fertig") {
+        SlesSheet(title: english ? L("Recent drafts") : "Letzte Drafts", done: english ? L("Done") : "Fertig") {
             if archiveStore.savedDrafts.isEmpty {
                 VStack(spacing: 10) {
                     GlyphIcon(glyph: .history, size: 34, color: SlesdraftsTheme.textMuted)
-                    Text(english ? "No drafts yet" : "Noch keine Drafts").font(.sles(18, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
-                    Text(english ? "Every finished draft is saved here." : "Jeder fertige Draft landet hier.").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary)
+                    Text(english ? L("No drafts yet") : "Noch keine Drafts").font(.sles(18, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+                    Text(english ? L("Finished drafts are saved here.") : "Fertige Drafts landen hier.").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -439,7 +443,7 @@ struct DraftHistorySheet: View {
                         summary
                         if let acc = accountService.activeAccount, let elo = acc.rankedElo { session(acc.name, elo) }
                         ForEach(archiveStore.savedDrafts) { card($0) }
-                        Button { asksToClear = true } label: { ActionLabel(text: english ? "Delete all" : "Alle löschen") }
+                        Button { asksToClear = true } label: { ActionLabel(text: english ? L("Delete all") : "Alle löschen") }
                             .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 12)
@@ -447,8 +451,8 @@ struct DraftHistorySheet: View {
                 }
             }
         }
-        .confirmationDialog(english ? "Delete all saved drafts?" : "Alle gespeicherten Drafts löschen?", isPresented: $asksToClear, titleVisibility: .visible) {
-            Button(english ? "Delete all" : "Alle löschen", role: .destructive) { archiveStore.clearHistory() }
+        .confirmationDialog(english ? L("Delete all saved drafts?") : "Alle gespeicherten Drafts löschen?", isPresented: $asksToClear, titleVisibility: .visible) {
+            Button(english ? L("Delete all") : "Alle löschen", role: .destructive) { archiveStore.clearHistory() }
         }
     }
 
@@ -458,8 +462,8 @@ struct DraftHistorySheet: View {
         let acc = drafts.compactMap(\.blueAccuracy)
         return HStack(spacing: 8) {
             stat("Drafts", "\(drafts.count)")
-            stat(english ? "Ahead" : "Im Vorteil", "\(Int((Double(ahead) / Double(max(1, drafts.count)) * 100).rounded())) %")
-            stat(english ? "Accuracy" : "Genauigkeit", acc.isEmpty ? "–" : "\(Int((Double(acc.reduce(0, +)) / Double(acc.count)).rounded())) %")
+            stat(english ? L("Ahead") : "Im Vorteil", "\(Int((Double(ahead) / Double(max(1, drafts.count)) * 100).rounded())) %")
+            stat(english ? L("Accuracy") : "Genauigkeit", acc.isEmpty ? "–" : "\(Int((Double(acc.reduce(0, +)) / Double(acc.count)).rounded())) %")
         }
         .slesCard(cornerRadius: 22, padding: 14)
     }
@@ -484,7 +488,7 @@ struct DraftHistorySheet: View {
                     }
                 }
                 Text(games > 0
-                     ? (english ? "\(name) · today \(accountService.sessionWins) won, \(accountService.sessionLosses) lost" : "\(name) · heute \(accountService.sessionWins) gewonnen, \(accountService.sessionLosses) verloren")
+                     ? (english ? L("\(name) · today \(accountService.sessionWins) won, \(accountService.sessionLosses) lost") : "\(name) · heute \(accountService.sessionWins) gewonnen, \(accountService.sessionLosses) verloren")
                      : name)
                     .font(.sles(12.5))
                     .foregroundStyle(SlesdraftsTheme.textMuted)
@@ -494,7 +498,7 @@ struct DraftHistorySheet: View {
             Spacer(minLength: 0)
             Button { accountService.resetSessionStats() } label: { SquareLabel(glyph: .reload) }
                 .buttonStyle(.plain)
-                .accessibilityLabel(english ? "Reset session" : "Runde zurücksetzen")
+                .accessibilityLabel(english ? L("Reset session") : "Runde zurücksetzen")
         }
         .slesCard(cornerRadius: 22, padding: 14)
     }
@@ -529,14 +533,14 @@ struct DraftHistorySheet: View {
                 Text(line).font(.sles(13)).foregroundStyle(SlesdraftsTheme.textSecondary)
             }
             HStack(spacing: 8) {
-                Button { onLoadDraft(record) } label: { ActionLabel(text: english ? "Open" : "Öffnen", height: 42) }.buttonStyle(.plain)
+                Button { onLoadDraft(record) } label: { ActionLabel(text: english ? L("Open") : "Öffnen", height: 42) }.buttonStyle(.plain)
                 Button { copyDiscordSummary(for: record) } label: {
-                    ActionLabel(text: copiedDraftID == record.id ? (english ? "Copied" : "Kopiert") : (english ? "Copy" : "Kopieren"), glyph: copiedDraftID == record.id ? .check : nil, height: 42)
+                    ActionLabel(text: copiedDraftID == record.id ? (english ? L("Copied") : "Kopiert") : (english ? L("Copy") : "Kopieren"), glyph: copiedDraftID == record.id ? .check : nil, height: 42)
                 }
                 .buttonStyle(.plain)
                 Button { archiveStore.deleteDraft(id: record.id) } label: { SquareLabel(glyph: .close, size: 42) }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(english ? "Delete draft" : "Draft löschen")
+                    .accessibilityLabel(english ? L("Delete draft") : "Draft löschen")
             }
         }
         .slesCard(cornerRadius: 22, padding: 14)
@@ -544,10 +548,10 @@ struct DraftHistorySheet: View {
 
     private func resultLine(_ r: SavedDraftRecord) -> String? {
         var parts: [String] = []
-        if let stand = r.matchStand { parts.append((english ? "Result " : "Ergebnis ") + stand) }
+        if let stand = r.matchStand { parts.append((english ? L("Result ") : "Ergebnis ") + stand) }
         if let elo = r.matchEloDelta { parts.append("\(RankedEloEstimate.formatDelta(elo)) Elo") }
-        if let a = r.blueAccuracy { parts.append((english ? "Blue " : "Blau ") + "\(a) %") }
-        if let a = r.redAccuracy { parts.append((english ? "Red " : "Rot ") + "\(a) %") }
+        if let a = r.blueAccuracy { parts.append((english ? L("Blue ") : "Blau ") + "\(a) %") }
+        if let a = r.redAccuracy { parts.append((english ? L("Red ") : "Rot ") + "\(a) %") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -557,16 +561,16 @@ struct DraftHistorySheet: View {
         let banNames = record.bans.map { BrawlerCatalog.displayName(for: $0) }.joined(separator: ", ")
         var lines: [String] = [
             "**Slesdrafts Slengine · \(record.mapName)**",
-            "\(english ? "Blue" : "Blau") (\(record.blueWinPercent)%): \(blueNames)",
-            "\(english ? "Red" : "Rot") (\(100 - record.blueWinPercent)%): \(redNames)"
+            "\(english ? L("Blue") : "Blau") (\(record.blueWinPercent)%): \(blueNames)",
+            "\(english ? L("Red") : "Rot") (\(100 - record.blueWinPercent)%): \(redNames)"
         ]
         if !banNames.isEmpty { lines.append("Bans: \(banNames)") }
         if let stand = record.matchStand {
             let eloTxt = record.matchEloDelta.map { " (\($0 >= 0 ? "+" : "")\($0) ELO)" } ?? ""
-            lines.append("\(english ? "Result" : "Ergebnis"): \(stand)\(eloTxt)")
+            lines.append("\(english ? L("Result") : "Ergebnis"): \(stand)\(eloTxt)")
         }
         if let bAcc = record.blueAccuracy, let rAcc = record.redAccuracy {
-            lines.append(english ? "Accuracy: Blue \(bAcc)% · Red \(rAcc)%" : "Genauigkeit: Blau \(bAcc)% · Rot \(rAcc)%")
+            lines.append(english ? L("Accuracy: Blue \(bAcc)% · Red \(rAcc)%") : "Genauigkeit: Blau \(bAcc)% · Rot \(rAcc)%")
         }
         UIPasteboard.general.string = lines.joined(separator: "\n")
         copiedDraftID = record.id
@@ -585,7 +589,7 @@ struct VisionDebugSheet: View {
     var english: Bool = false
 
     var body: some View {
-        SlesSheet(title: english ? "What was read" : "Was gelesen wurde", done: english ? "Done" : "Fertig") {
+        SlesSheet(title: english ? L("What was read") : "Was gelesen wurde", done: english ? L("Done") : "Fertig") {
             ScrollView([.horizontal, .vertical]) {
                 Image(uiImage: image).resizable().scaledToFit().padding(12)
             }

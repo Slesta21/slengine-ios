@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val st by SlengineSessionStore.state.collectAsState()
-            SlengineTheme(st.settings.english) {
+            SlengineTheme(st.settings.english, st.settings.language) {
                 MainScreen(
                     hasOverlayPermission = hasOverlayPermission,
                     screenshotFeedback = screenshotFeedback,

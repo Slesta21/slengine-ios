@@ -1,5 +1,9 @@
 package com.slesdrafts.slengine.ui
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.slesdrafts.slengine.model.L
+import com.slesdrafts.slengine.model.SlesLang
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -135,7 +140,7 @@ fun RoleFilter(role: BrawlerRole?, onChange: (BrawlerRole?) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Pill(t("Alle", "All"), role == null) { onChange(null) }
         for (r in BrawlerRole.entries) {
-            Pill(if (LocalEnglish.current) r.enName else r.displayNameDe, role == r, icon = { OfficialImage(roleAsset(r), 18.dp) }) { onChange(if (role == r) null else r) }
+            Pill(if (LocalEnglish.current) L(r.enName) else r.displayNameDe, role == r, icon = { OfficialImage(roleAsset(r), 18.dp) }) { onChange(if (role == r) null else r) }
         }
     }
 }
@@ -221,7 +226,12 @@ fun SettingsSheet(
     Sheet(t("Einstellungen", "Settings"), onDismiss) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Group(t("Sprache", "Language")) {
-                Segmented(listOf("Deutsch", "English"), if (en) 1 else 0, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(english = i == 1) } }
+                SlesLang.all.chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { (code, name) -> Pill(name, settings.language == code, Modifier.weight(1f)) { onUpdate { it.withLanguage(code) } } }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
             }
             Group(t("Spieldaten", "Game data")) {
                 Segmented(listOf("Ranked + Pro", "Pro"), if (settings.model == "pro") 1 else 0, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(model = if (i == 1) "pro" else "kombi") } }
@@ -229,7 +239,7 @@ fun SettingsSheet(
             Group(t("Stil", "Style")) {
                 SlengineStyle.entries.chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        row.forEach { s -> Pill(if (en) s.labelEn else s.labelDe, settings.style == s, Modifier.weight(1f)) { onUpdate { it.copy(style = s) } } }
+                        row.forEach { s -> Pill(if (en) L(s.labelEn) else s.labelDe, settings.style == s, Modifier.weight(1f)) { onUpdate { it.copy(style = s) } } }
                     }
                 }
             }
@@ -239,12 +249,12 @@ fun SettingsSheet(
                 ActionButton(t("Favoriten", "Favorites") + " · ${settings.favoriteBrawlerKeys.size}", Modifier.fillMaxWidth(), Glyph.Check, onClick = onOpenFavorites)
                 ActionButton(t("Komfort-Brawler", "Comfort brawlers") + " · ${comfort.size}", Modifier.fillMaxWidth(), Glyph.Heart, onClick = onOpenComfort)
             }
-            Group(t("Rang der Teams", "Team ranks")) {
+            Group(t("Team-Ränge", "Team ranks")) {
                 RankRow(t("Blau", "Blue"), SlesColors.Blue, settings.rankBlue) { v -> onUpdate { it.copy(rankBlue = v) } }
                 RankRow(t("Rot", "Red"), SlesColors.Red, settings.rankRed) { v -> onUpdate { it.copy(rankRed = v) } }
             }
             Group(t("Was zählt", "What counts")) {
-                val names = if (en) listOf("Map strength", "Counters", "Synergies", "Pick order", "Bans", "Last pick risk")
+                val names = if (en) listOf("Map strength", "Counters", "Synergies", "Pick order", "Bans", "Last-pick risk").map { L(it) }
                 else listOf("Map-Stärke", "Counter", "Synergien", "Pick-Reihenfolge", "Bans", "Last-Pick-Risiko")
                 names.forEachIndexed { i, n ->
                     ToggleRow(n, settings.factors[i] == '1') { v -> onUpdate { it.copy(factors = it.factors.replaceRange(i, i + 1, if (v) "1" else "0")) } }
@@ -279,7 +289,7 @@ private fun RankRow(label: String, color: Color, value: Int, onChange: (Int) -> 
                         .border(1.dp, if (i == value) SlesColors.TextPrimary else SlesColors.Hairline, shape).clickable { onChange(i) },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (a == null) Text(t("Egal", "Any"), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1) else OfficialImage(a, 25.dp)
+                    if (a == null) t("Egal", "Any").let { any -> Text(if (any.length > 4) "–" else any, Modifier.semantics { contentDescription = any }, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1) } else OfficialImage(a, 25.dp)
                 }
             }
         }
@@ -293,7 +303,7 @@ fun ChooseBrawlersSheet(title: String, selected: Set<String>, p11: Set<String>, 
     Sheet("$title · ${selected.size}", onDismiss) {
         SearchField(query, t("Brawler suchen", "Search brawler"), Modifier.fillMaxWidth()) { query = it }
         if (onClear != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (p11.isNotEmpty() && onAllP11 != null) Pill(t("Alle Power 11", "All Power 11"), false, onClick = onAllP11)
+            if (p11.isNotEmpty() && onAllP11 != null) Pill(t("Alle Power 11 (${p11.size})", "All Power 11 (${p11.size})"), false, onClick = onAllP11)
             if (selected.isNotEmpty()) Pill(t("Leeren", "Clear"), false, onClick = onClear)
         }
         LazyVerticalGrid(
@@ -315,7 +325,7 @@ fun ChooseBrawlersSheet(title: String, selected: Set<String>, p11: Set<String>, 
 fun HistorySheet(drafts: List<SavedDraft>, onOpen: (SavedDraft) -> Unit, onDelete: (Long) -> Unit, onDismiss: () -> Unit) {
     val en = LocalEnglish.current
     Sheet(t("Letzte Drafts", "Recent drafts"), onDismiss) {
-        if (drafts.isEmpty()) Text(t("Fertige Drafts landen automatisch hier.", "Finished drafts show up here automatically."), color = SlesColors.TextSecondary)
+        if (drafts.isEmpty()) Text(t("Fertige Drafts landen hier.", "Finished drafts are saved here."), color = SlesColors.TextSecondary)
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
             items(drafts, key = { it.timeMs }) { d ->
                 Column(Modifier.fillMaxWidth().clickable { onOpen(d) }.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -326,7 +336,7 @@ fun HistorySheet(drafts: List<SavedDraft>, onOpen: (SavedDraft) -> Unit, onDelet
                             val acc = teamAccuracy(d.history, TeamColor.BLUE)
                             Text(
                                 SimpleDateFormat(if (en) "d MMM, HH:mm" else "d. MMM, HH:mm", if (en) Locale.ENGLISH else Locale.GERMAN).format(Date(d.timeMs)) +
-                                    if (acc != null) " · " + (if (en) "accuracy" else "Genauigkeit") + " $acc %" else "",
+                                    if (acc != null) " · " + (if (en) L("accuracy") else "Genauigkeit") + " $acc %" else "",
                                 color = SlesColors.TextMuted, fontSize = 12.sp
                             )
                         }

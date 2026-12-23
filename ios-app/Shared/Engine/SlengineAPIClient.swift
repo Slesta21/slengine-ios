@@ -310,7 +310,7 @@ final class SlengineAPIClient {
         let fak = "\(settings.factors.map ? 1 : 0)\(settings.factors.con ? 1 : 0)\(settings.factors.syn ? 1 : 0)\(settings.factors.pick ? 1 : 0)\(settings.factors.ban ? 1 : 0)\(settings.factors.risk ? 1 : 0)"
         let p11Sig = settings.onlyPower11 ? "\(p11Keys.count)" : "0"
         let favSig = settings.onlyFavorites ? favoriteKeys.sorted().joined(separator: ",") : "0"
-        return "\(draft.changeSignature)|\(settings.model.rawValue)|\(settings.style.rawValue)|\(fak)|\(settings.rankBlue):\(settings.rankRed)|\(settings.english ? "en" : "de")|\(p11Sig)|\(favSig)"
+        return "\(draft.changeSignature)|\(settings.model.rawValue)|\(settings.style.rawValue)|\(fak)|\(settings.rankBlue):\(settings.rankRed)|\(settings.language ? "en" : "de")|\(p11Sig)|\(favSig)"
     }
 
     private func lookupEvalCache(key: String) -> SlengineEvaluation? {

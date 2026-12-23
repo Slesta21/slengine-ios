@@ -27,27 +27,27 @@ enum PickGrade: String, Codable, Hashable, CaseIterable {
 
     func label(english: Bool = false) -> String {
         switch self {
-        case .brill: return english ? "Brilliant" : "Brillant"
-        case .best: return english ? "Best move" : "Bester Zug"
-        case .gut: return english ? "Strong" : "Stark"
-        case .komf: return english ? "Comfort pick" : "Komfort-Pick"
-        case .ok: return english ? "Solid" : "Solide"
-        case .ung: return english ? "Inaccurate" : "Ungenau"
-        case .fehl: return english ? "Mistake" : "Fehler"
-        case .patz: return english ? "Blunder" : "Patzer"
+        case .brill: return english ? L("Brilliant") : "Brillant"
+        case .best: return english ? L("Best move") : "Bester Zug"
+        case .gut: return english ? L("Strong") : "Stark"
+        case .komf: return english ? L("Comfort pick") : "Komfort-Pick"
+        case .ok: return english ? L("Solid") : "Solide"
+        case .ung: return english ? L("Inaccurate") : "Ungenau"
+        case .fehl: return english ? L("Mistake") : "Fehler"
+        case .patz: return english ? L("Blunder") : "Patzer"
         }
     }
 
     func shortLabel(english: Bool = false) -> String {
         switch self {
-        case .brill: return english ? "Brilliant" : "Brillant"
-        case .best: return english ? "Best" : "Bester"
-        case .gut: return english ? "Strong" : "Stark"
-        case .komf: return english ? "Comfort" : "Komfort"
-        case .ok: return english ? "Solid" : "Solide"
-        case .ung: return english ? "Inaccurate" : "Ungenau"
-        case .fehl: return english ? "Mistake" : "Fehler"
-        case .patz: return english ? "Blunder" : "Patzer"
+        case .brill: return english ? L("Brilliant") : "Brillant"
+        case .best: return english ? L("Best") : "Bester"
+        case .gut: return english ? L("Strong") : "Stark"
+        case .komf: return english ? L("Comfort") : "Komfort"
+        case .ok: return english ? L("Solid") : "Solide"
+        case .ung: return english ? L("Inaccurate") : "Ungenau"
+        case .fehl: return english ? L("Mistake") : "Fehler"
+        case .patz: return english ? L("Blunder") : "Patzer"
         }
     }
 
@@ -144,11 +144,11 @@ enum SlengineAnalytics {
     /// Exact port of `lvSicher(p)` from `live-ui.js`.
     static func edgeLabel(winChance: Double, english: Bool = false) -> (text: String, tone: Int) {
         let v = winChance * 100.0
-        if v >= 60 { return (english ? "clear edge" : "klar vorne", 2) }
-        if v >= 54 { return (english ? "slight edge" : "leicht vorne", 1) }
-        if v > 46 { return (english ? "open" : "offen", 0) }
-        if v > 40 { return (english ? "slight deficit" : "leicht hinten", -1) }
-        return (english ? "clear deficit" : "klar hinten", -2)
+        if v >= 60 { return (english ? L("clear edge") : "klar vorne", 2) }
+        if v >= 54 { return (english ? L("slight edge") : "leicht vorne", 1) }
+        if v > 46 { return (english ? L("open") : "offen", 0) }
+        if v > 40 { return (english ? L("slight deficit") : "leicht hinten", -1) }
+        return (english ? L("clear deficit") : "klar hinten", -2)
     }
 
     /// Exact port of `lvGenau(seite)` from `live-ui.js` (0...100 accuracy score per team).
@@ -176,12 +176,12 @@ enum SlengineStyle: String, Codable, CaseIterable, Identifiable {
 
     func title(english: Bool = false) -> String {
         switch self {
-        case .zahlen: return english ? "Win" : "Gewinnen"
-        case .sicher: return english ? "Safe" : "Sicher"
+        case .zahlen: return english ? L("Win") : "Gewinnen"
+        case .sicher: return english ? L("Safe") : "Sicher"
         case .konter: return "Counter"
         case .team: return "Teamplay"
-        case .meta: return english ? "Meta" : "Meta"
-        case .auto: return english ? "Auto" : "Auto"
+        case .meta: return english ? L("Meta") : "Meta"
+        case .auto: return english ? L("Auto") : "Auto"
         }
     }
 }
@@ -226,17 +226,30 @@ struct SlengineSettings: Codable, Equatable {
     var factors: SlengineFactors = SlengineFactors()
     var rankBlue: Int = 0   // 0 = egal, 1..7 = Bronze..Pro
     var rankRed: Int = 0
+    /// Everything except German uses the English texts; `lang` then says into which language they are translated.
     var english: Bool = false
+    var lang: String? = nil
     var onlyPower11: Bool = false
     var onlyFavorites: Bool = false
     var favoriteBrawlerKeys: [String] = []
     var voiceCallouts: Bool = false
 
     private enum CodingKeys: String, CodingKey {
-        case style, model, factors, rankBlue, rankRed, english, onlyPower11, onlyFavorites, favoriteBrawlerKeys, voiceCallouts
+        case style, model, factors, rankBlue, rankRed, english, lang, onlyPower11, onlyFavorites, favoriteBrawlerKeys, voiceCallouts
     }
 
     init() {}
+
+    var language: String {
+        guard english else { return "de" }
+        guard let lang, lang != "de", SlesLang.all.contains(where: { $0.code == lang }) else { return "en" }
+        return lang
+    }
+
+    mutating func setLanguage(_ code: String) {
+        lang = code
+        english = code != "de"
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -246,6 +259,7 @@ struct SlengineSettings: Codable, Equatable {
         rankBlue = (try? c.decodeIfPresent(Int.self, forKey: .rankBlue)) ?? 0
         rankRed = (try? c.decodeIfPresent(Int.self, forKey: .rankRed)) ?? 0
         english = (try? c.decodeIfPresent(Bool.self, forKey: .english)) ?? false
+        lang = try? c.decodeIfPresent(String.self, forKey: .lang)
         onlyPower11 = (try? c.decodeIfPresent(Bool.self, forKey: .onlyPower11)) ?? false
         onlyFavorites = (try? c.decodeIfPresent(Bool.self, forKey: .onlyFavorites)) ?? false
         favoriteBrawlerKeys = (try? c.decodeIfPresent([String].self, forKey: .favoriteBrawlerKeys)) ?? []

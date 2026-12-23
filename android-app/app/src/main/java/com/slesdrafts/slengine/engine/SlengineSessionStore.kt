@@ -1,5 +1,7 @@
 package com.slesdrafts.slengine.engine
 
+import com.slesdrafts.slengine.model.L
+import com.slesdrafts.slengine.model.SlesLang
 import android.content.Context
 import android.graphics.Bitmap
 import com.slesdrafts.slengine.model.BrawlerCatalog
@@ -147,7 +149,9 @@ object SlengineSessionStore {
         archive = DraftArchive(appContext.getSharedPreferences("slengine_archive", Context.MODE_PRIVATE))
         refreshBoost(appContext)
 
+        SlesLang.init(appContext)
         val settings = loadSettings()
+        SlesLang.set(settings.language)
         accountService.syncFallbackRank(settings.rankBlue)
         val initialMap = MapCatalog.maps.firstOrNull() ?: MapCatalog.defaultMaps.first()
         val initialDraft = DraftSnapshot(
@@ -366,6 +370,7 @@ object SlengineSessionStore {
     fun updateSettings(transform: (SlengineSettings) -> SlengineSettings) {
         val updated = transform(_state.value.settings)
         saveSettings(updated)
+        SlesLang.set(updated.language)
         accountService.syncFallbackRank(updated.rankBlue)
         _state.update { it.copy(settings = updated, eloEstimate = accountService.lobbyEloEstimate) }
         _state.value.snapshot?.let { triggerEvaluate(it, force = true) }
@@ -536,7 +541,7 @@ object SlengineSessionStore {
                 val msg = e.message.orEmpty()
                 val text = when {
                     e is SlesdraftsApp.PausedException || SlesdraftsApp.isPaused ->
-                        if (_state.value.settings.english) "Slengine paused · retrying in 5 min." else "Slengine pausiert · neuer Versuch in 5 Min."
+                        if (_state.value.settings.english) L("Slengine paused · retrying in 5 min.") else "Slengine pausiert · neuer Versuch in 5 Min."
                     "403" in msg -> "Bewertung gesperrt (Server antwortet 403)"
                     else -> "Bewertung nicht erreichbar"
                 }
@@ -554,6 +559,7 @@ object SlengineSessionStore {
             put("rankBlue", s.rankBlue)
             put("rankRed", s.rankRed)
             put("english", s.english)
+            put("lang", s.lang)
             put("onlyPower11", s.onlyPower11)
             put("onlyFavorites", s.onlyFavorites)
             put("favorites", JSONArray(s.favoriteBrawlerKeys))
@@ -578,6 +584,7 @@ object SlengineSessionStore {
                 rankBlue = o.optInt("rankBlue", 0),
                 rankRed = o.optInt("rankRed", 0),
                 english = o.optBoolean("english", false),
+                lang = o.optString("lang", ""),
                 onlyPower11 = o.optBoolean("onlyPower11", false),
                 onlyFavorites = o.optBoolean("onlyFavorites", false),
                 favoriteBrawlerKeys = favs,

@@ -101,8 +101,8 @@ fun RelayCard() {
             relay.viewerCount > 0 && relay.isReceivingFrames ->
                 t("Überträgt an", "Streaming to") + " ${relay.viewerCount} PC" + if (relay.fps > 0) " · ${relay.fps} FPS" else ""
             relay.isReceivingFrames -> t("Bereit", "Ready") + (if (relay.fps > 0) " (${relay.fps} FPS)" else "") + t(" · Link im PC-Browser öffnen", " · open the link on your PC")
-            relay.viewerCount > 0 -> t("PC verbunden · jetzt „Live starten“ tippen", "PC connected · now tap “Start live”")
-            else -> t("Bereit · PC muss im selben WLAN sein", "Ready · PC must be on the same Wi-Fi")
+            relay.viewerCount > 0 -> t("PC verbunden · jetzt „Live starten“", "PC connected · now start live")
+            else -> t("Bereit · gleiches WLAN nötig", "Ready · same Wi-Fi needed")
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -113,7 +113,7 @@ fun RelayCard() {
             Column(Modifier.weight(1f)) {
                 Text(
                     when {
-                        url == null -> t("Handy mit WLAN verbinden", "Connect your phone to Wi-Fi")
+                        url == null -> t("Mit WLAN verbinden", "Connect to Wi-Fi")
                         reveal -> url!!
                         else -> NetworkAddresses.maskedUrl()
                     },

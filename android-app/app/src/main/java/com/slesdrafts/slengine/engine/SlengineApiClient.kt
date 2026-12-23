@@ -1,5 +1,6 @@
 package com.slesdrafts.slengine.engine
 
+import com.slesdrafts.slengine.model.L
 import com.slesdrafts.slengine.model.BanRecommendation
 import com.slesdrafts.slengine.model.BrawlerCatalog
 import com.slesdrafts.slengine.model.BrawlerRole
@@ -132,7 +133,7 @@ object SlengineApiClient {
             val pp = item.roh * 100.0
             val ratePct = Math.round(item.pg * 100.0).toInt()
             val reason = if (english) {
-                String.format(Locale.US, "+%.1f pts · Enemy bans %d%%", pp, ratePct)
+                L(String.format(Locale.US, "+%.1f pts · Enemy bans %d%%", pp, ratePct))
             } else {
                 String.format(Locale.GERMANY, "+%.1f Pkt · Gegner bannt %d%%", pp, ratePct)
             }
@@ -151,9 +152,9 @@ object SlengineApiClient {
         val cacheKey = buildString {
             append(draft.changeSignature)
             append("|").append(settings.style.apiValue)
-            append("|").append(settings.model).append(settings.factors).append(settings.english)
+            append("|").append(settings.model).append(settings.factors).append(settings.language)
             append("|").append(settings.rankBlue).append(":").append(settings.rankRed)
-            append("|").append(settings.english)
+            append("|").append(settings.language)
             append("|").append(settings.onlyPower11).append(":").append(p11Keys.size)
             append("|").append(settings.onlyFavorites).append(":").append(favoriteKeys.size)
         }

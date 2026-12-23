@@ -33,18 +33,18 @@ struct BrawlerPickerSheet: View {
     }
 
     var body: some View {
-        SlesSheet(title: target.title(english: en), done: en ? "Close" : "Schließen") {
+        SlesSheet(title: target.title(english: en), done: en ? L("Close") : "Schließen") {
             VStack(spacing: 10) {
-                SlesSearchField(text: $searchText, prompt: en ? "Search brawler" : "Brawler suchen").padding(.horizontal, 12)
+                SlesSearchField(text: $searchText, prompt: en ? L("Search brawler") : "Brawler suchen").padding(.horizontal, 12)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        if currentKey != nil { SlesPill(text: en ? "Clear slot" : "Platz leeren", selected: false) { onSelect(nil) } }
-                        SlesPill(text: en ? "All" : "Alle", selected: selectedRole == nil && !onlyMains) {
+                        if currentKey != nil { SlesPill(text: en ? L("Clear slot") : "Platz leeren", selected: false) { onSelect(nil) } }
+                        SlesPill(text: en ? L("All") : "Alle", selected: selectedRole == nil && !onlyMains) {
                             selectedRole = nil
                             onlyMains = false
                         }
                         if !comfortKeys.isEmpty || onToggleComfort != nil {
-                            SlesPill(text: en ? "Comfort" : "Komfort", selected: onlyMains) {
+                            SlesPill(text: en ? L("Comfort") : "Komfort", selected: onlyMains) {
                                 onlyMains = true
                                 selectedRole = nil
                             }
@@ -100,7 +100,7 @@ struct BrawlerPickerSheet: View {
                             .padding(3)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(en ? "Comfort pick \(info.displayName)" : "Komfort-Pick \(info.displayName)")
+                    .accessibilityLabel(en ? L("Comfort pick \(info.displayName)") : "Komfort-Pick \(info.displayName)")
                 }
             }
             Text(info.displayName)

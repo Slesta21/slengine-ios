@@ -1,5 +1,12 @@
 package com.slesdrafts.slengine.ui
 
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import com.slesdrafts.slengine.model.SlesLang
+import com.slesdrafts.slengine.model.L
 import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -229,10 +236,23 @@ private fun Header(state: OverlayHudState, open: (Panel) -> Unit) {
             fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, maxLines = 1, modifier = Modifier.weight(1f)
         )
         // On very narrow phones the language is in the settings only.
-        if (LocalConfiguration.current.screenWidthDp >= 360) Box(
-            Modifier.size(40.dp).clip(CircleShape).border(1.dp, SlesColors.HairlineStrong, CircleShape).clickable { SlengineSessionStore.updateSettings { it.copy(english = !it.english) } },
-            contentAlignment = Alignment.Center
-        ) { Text(if (state.settings.english) "EN" else "DE", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+        if (LocalConfiguration.current.screenWidthDp >= 360) Box {
+            var languages by remember { mutableStateOf(false) }
+            val label = t("Sprache wechseln", "Switch language")
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).border(1.dp, SlesColors.HairlineStrong, CircleShape).clickable { languages = true }.semantics { contentDescription = label },
+                contentAlignment = Alignment.Center
+            ) { Text(state.settings.language.uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+            DropdownMenu(languages, { languages = false }, containerColor = SlesColors.SurfaceElevated, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, SlesColors.HairlineStrong)) {
+                SlesLang.all.forEach { (code, name) ->
+                    val on = code == state.settings.language
+                    DropdownMenuItem(
+                        text = { Text(name, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) SlesColors.TextPrimary else SlesColors.TextSecondary) },
+                        onClick = { languages = false; SlengineSessionStore.updateSettings { it.withLanguage(code) } }
+                    )
+                }
+            }
+        }
         SquareButton(Glyph.History, t("Letzte Drafts", "Recent drafts"), round = true) { open(Panel.History) }
         SquareButton(Glyph.Person, "Account", white = true, round = true) { open(Panel.Account) }
         SquareButton(Glyph.Sliders, t("Einstellungen", "Settings"), round = true) { open(Panel.Settings) }
@@ -254,7 +274,7 @@ private fun StartCard(state: OverlayHudState, hasPermission: Boolean, feedback: 
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             ActionButton("Screenshot", Modifier.weight(1f), Glyph.Camera, onClick = actions.onPickScreenshot)
-            ActionButton(t("Von Hand", "By hand"), Modifier.weight(1f), Glyph.Hand, onClick = onManual)
+            ActionButton(t("Von Hand", "Manual"), Modifier.weight(1f), Glyph.Hand, onClick = onManual)
         }
         Feedback(state, feedback)
     }
@@ -374,7 +394,7 @@ private fun SetResult(eval: SlengineEvaluation, state: OverlayHudState) {
         }
         Text(
             buildAnnotatedString {
-                append("$verdict · ${if (en) "most likely" else "am ehesten"} ")
+                append("$verdict · ${if (en) L("most likely") else "am ehesten"} ")
                 withStyle(SpanStyle(color = if (top < 2) SlesColors.Blue else SlesColors.Red, fontWeight = FontWeight.Bold)) { append(Bo3.LABELS[top]) }
             }, color = SlesColors.TextSecondary, modifier = Modifier.align(Alignment.CenterHorizontally)
         )
@@ -501,7 +521,7 @@ private fun Suggestions(state: OverlayHudState, snap: DraftSnapshot, eval: Sleng
                     buildAnnotatedString {
                         val own = danger.ownKey?.let(BrawlerCatalog::displayName)
                         withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                            append(if (own != null) (if (en) "${danger.counterName} counters $own" else "${danger.counterName} kontert $own") else (if (en) "Open counter: " else "Offener Konter: ") + danger.counterName)
+                            append(if (own != null) (if (en) L("${danger.counterName} counters $own") else "${danger.counterName} kontert $own") else (if (en) L("Open counter: ") else "Offener Konter: ") + danger.counterName)
                         }
                         withStyle(SpanStyle(color = SlesColors.TextSecondary)) { append("  " + formatPoints(-kotlin.math.abs(danger.costPoints) / 100, en)) }
                     }, fontSize = 13.5.sp, modifier = Modifier.weight(1f)
@@ -570,7 +590,7 @@ private fun BestMove(p: PickRecommendation, before: Double, eval: SlengineEvalua
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(formatPoints(gain, en), color = signColor(gain), fontSize = 27.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.ExtraBold)
-                Text((if (en) "to " else "auf ") + "${p.winPercent} %", color = SlesColors.TextMuted, fontSize = 13.sp)
+                Text((if (en) L("to ") else "auf ") + "${p.winPercent} %", color = SlesColors.TextMuted, fontSize = 13.sp)
             }
         }
         if (p.reasons.isNotEmpty() || p.nextPicks.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -579,10 +599,10 @@ private fun BestMove(p: PickRecommendation, before: Double, eval: SlengineEvalua
             Next(p, eval, 26)
         }
         p.lastPickDanger?.let {
-            Text((if (en) "Last pick risk: " else "Risiko beim Last Pick: ") + it.counterName + " " + formatPoints(-it.costPoints / 100, en), color = SlesColors.Yellow, fontSize = 13.sp)
+            Text((if (en) L("Last-pick risk: ") else "Last-Pick-Risiko: ") + it.counterName + " " + formatPoints(-it.costPoints / 100, en), color = SlesColors.Yellow, fontSize = 13.sp)
         }
         if (eval.p11LostWinPoints != null && eval.p11SkippedBestName != null) Text(
-            (if (en) "Without Power 11 filter: " else "Ohne Power-11-Filter: ") + eval.p11SkippedBestName + " " + formatPoints(eval.p11LostWinPoints / 100, en), color = SlesColors.TextMuted, fontSize = 13.sp
+            (if (en) L("Without Power 11 filter: ") else "Ohne Power-11-Filter: ") + eval.p11SkippedBestName + " " + formatPoints(eval.p11LostWinPoints / 100, en), color = SlesColors.TextMuted, fontSize = 13.sp
         )
     }
 }
@@ -665,7 +685,7 @@ private fun ReportCard(history: List<PickHistoryEntry>) {
                 BrawlerPortrait(h.brawlerKey, size = 38.dp, corner = 12.dp, borderColor = if (h.team == TeamColor.BLUE) SlesColors.Blue else SlesColors.Red)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(BrawlerCatalog.displayName(h.brawlerKey), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    val better = h.betterKey?.let { (if (en) " · better: " else " · besser: ") + BrawlerCatalog.displayName(it) } ?: ""
+                    val better = h.betterKey?.let { (if (en) L(" · better: ") else " · besser: ") + BrawlerCatalog.displayName(it) } ?: ""
                     Text(h.grade.label(en) + better, color = SlesColors.TextMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 GradeIcon(h.grade, 20.dp)

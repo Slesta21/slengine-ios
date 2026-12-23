@@ -325,7 +325,7 @@ struct LiveBridgePayload: Codable, Equatable {
         let redAcc = SlengineAnalytics.teamAccuracy(history: history, team: .red)
 
         let bo3 = evaluation.bo3
-        let bo3Prefix = english ? "Set" : "Satz"
+        let bo3Prefix = english ? L("Set") : "Satz"
         let bo3Summary = "\(bo3Prefix) \(bo3.blueSetPercent)% · \(bo3.mostLikelyLabel) \(bo3.mostLikelyPercent)%"
 
         let activeChance: Double
@@ -690,6 +690,7 @@ struct LiveBridgeControlReply: Codable, Equatable {
     var lockedBluePicks: [String]? = nil
     var lockedRedPicks: [String]? = nil
     var lockedBans: [String]? = nil
+    var lang: String? = nil
 }
 
 /// Extension-safe loopback client used by `SlengineBroadcast` to push live updates
@@ -870,6 +871,8 @@ final class LiveBridgeClient {
             if let st = SlengineStyle(rawValue: reply.style) { next.style = st }
             if let md = SlengineModelKind(rawValue: reply.model) { next.model = md }
             next.english = reply.english
+            next.lang = reply.lang
+            SlesLang.current = next.language
             next.onlyPower11 = reply.onlyPower11
             next.onlyFavorites = reply.onlyFavorites ?? false
             _syncedSettings = next

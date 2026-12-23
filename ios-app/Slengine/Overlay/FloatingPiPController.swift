@@ -491,19 +491,19 @@ final class FloatingPiPController: NSObject, ObservableObject {
             statusLabel = "PAUSE"
         } else if isNewDraftAnim {
             statusColor = cGreen
-            statusLabel = eng ? "NEW DRAFT" : "NEUER DRAFT"
+            statusLabel = eng ? L("NEW DRAFT") : "NEUER DRAFT"
         } else if payload.isEvaluating {
             statusColor = cYellow
-            statusLabel = eng ? "CALC…" : "RECHNET"
+            statusLabel = eng ? L("CALC…") : "RECHNET"
         } else if payload.isDraftScreen && !isHeldAfterBroadcast {
             statusColor = cGreen
             statusLabel = "LIVE"
         } else if payload.isBroadcastActive && !isHeldAfterBroadcast {
             statusColor = cYellow
-            statusLabel = eng ? "WAITING" : "WARTET"
+            statusLabel = eng ? L("WAITING") : "WARTET"
         } else {
             statusColor = cSubtle
-            statusLabel = eng ? "READY" : "BEREIT"
+            statusLabel = eng ? L("READY") : "BEREIT"
         }
         // Klar: no pill, just a small status dot + a quiet grey label (colour only on the dot).
         let dotAlpha: CGFloat = payload.isDraftScreen ? (0.45 + 0.55 * slowPulse) : 1.0
@@ -555,7 +555,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
         if let mn = displayMapName(payload) {
             mapTitleText = mn
         } else if payload.isDraftScreen {
-            mapTitleText = eng ? "Reading map …" : "Map wird gelesen …"
+            mapTitleText = eng ? L("Reading map …") : "Map wird gelesen …"
         } else {
             mapTitleText = "Slengine Live"
         }
@@ -572,13 +572,13 @@ final class FloatingPiPController: NSObject, ObservableObject {
             modeImg.draw(in: CGRect(x: subX, y: headerCard.minY + 38, width: 16, height: 16))
             subX += 20
         }
-        let fpShort = (payload.firstPick == "blau") ? (eng ? "Blue FP" : "Blau FP") : (eng ? "Red FP" : "Rot FP")
+        let fpShort = (payload.firstPick == "blau") ? (eng ? L("Blue FP") : "Blau FP") : (eng ? L("Red FP") : "Rot FP")
         let phaseShort: String
         switch payload.phase {
-        case "ban": phaseShort = eng ? "Ban Phase" : "Ban-Phase"
-        case "finished": phaseShort = eng ? "Draft done" : "Draft fertig"
+        case "ban": phaseShort = eng ? L("Ban Phase") : "Ban-Phase"
+        case "finished": phaseShort = eng ? L("Draft done") : "Draft fertig"
         case "pick": phaseShort = "Pick \(min(6, payload.bluePicks.count + payload.redPicks.count + 1))/6"
-        default: phaseShort = eng ? "Ready" : "Bereit"
+        default: phaseShort = eng ? L("Ready") : "Bereit"
         }
         let modeName = mode?.displayName.uppercased() ?? "RANKED"
         let subLine = payload.isDraftScreen ? "\(modeName) · \(phaseShort) · \(fpShort)" : modeName
@@ -668,12 +668,12 @@ final class FloatingPiPController: NSObject, ObservableObject {
             let eyebrowText: String
             let eyebrowColor: UIColor
             if payload.topPickIsBan {
-                eyebrowText = eng ? "#1 BEST BAN" : "#1 BESTER BAN"
+                eyebrowText = eng ? L("#1 BEST BAN") : "#1 BESTER BAN"
                 eyebrowColor = cYellow
             } else if isEnemyTurn {
                 eyebrowText = hasPartner
-                    ? (eng ? "ENEMY DOUBLE PICK" : "GEGNER DOPPEL-PICK")
-                    : (eng ? "ENEMY TURN" : "GEGNER AM ZUG")
+                    ? (eng ? L("ENEMY DOUBLE PICK") : "GEGNER DOPPEL-PICK")
+                    : (eng ? L("ENEMY TURN") : "GEGNER AM ZUG")
                 eyebrowColor = cRed
             } else {
                 var filterTags: [String] = []
@@ -686,13 +686,13 @@ final class FloatingPiPController: NSObject, ObservableObject {
 
                 if payload.myBlueSlot != nil && payload.isMyTurnNow == false {
                     eyebrowText = hasPartner
-                        ? (eng ? "MATE DOUBLE PICK" : "MATE DOPPEL-PICK")
-                        : (eng ? "MATE TURN · #1 PICK" : "MATE AM ZUG · #1 PICK")
+                        ? (eng ? L("MATE DOUBLE PICK") : "MATE DOPPEL-PICK")
+                        : (eng ? L("MATE TURN · #1 PICK") : "MATE AM ZUG · #1 PICK")
                     eyebrowColor = cBlue
                 } else {
                     eyebrowText = hasPartner
-                        ? (eng ? "YOUR DOUBLE PICK\(filterSuffix)" : "DEIN DOPPEL-PICK\(filterSuffix)")
-                        : (eng ? "YOUR TURN · #1 PICK\(filterSuffix)" : "DU BIST DRAN · #1 PICK\(filterSuffix)")
+                        ? (eng ? L("YOUR DOUBLE PICK\(filterSuffix)") : "DEIN DOPPEL-PICK\(filterSuffix)")
+                        : (eng ? L("YOUR TURN · #1 PICK\(filterSuffix)") : "DU BIST DRAN · #1 PICK\(filterSuffix)")
                     eyebrowColor = cGreen
                 }
             }
@@ -791,7 +791,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 drawRoundedCard(footerStrip, radius: 8, fill: UIColor(red: 1.0, green: 0.78, blue: 0.25, alpha: 0.22), stroke: UIColor(red: 0.85, green: 0.58, blue: 0.0, alpha: 0.55))
                 let warnInk = UIColor(red: 0.55, green: 0.34, blue: 0.0, alpha: 1.0)
                 let warnTxt = eng
-                    ? "Counter risk: \(dangerName) \(payload.dangerCostText ?? "")"
+                    ? L("Counter risk: \(dangerName) \(payload.dangerCostText ?? "")")
                     : "Konter: \(dangerName) \(payload.dangerCostText ?? "")"
                 drawGlyph(.warning, in: CGRect(x: footerStrip.minX + 10, y: footerStrip.midY - 7, width: 14, height: 14), color: warnInk)
                 (warnTxt as NSString).draw(
@@ -823,7 +823,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
             return
         } else {
             drawGlyph(.dot, in: CGRect(x: rightX + 3, y: eyebrowY + 4.5, width: 7, height: 7), color: cSubtle)
-            ((eng ? "SLENGINE PICKS" : "SLENGINE VORSCHLÄGE") as NSString).draw(
+            ((eng ? L("SLENGINE PICKS") : "SLENGINE VORSCHLÄGE") as NSString).draw(
                 in: CGRect(x: rightX + 15, y: eyebrowY, width: rightW - 17, height: 17),
                 withAttributes: [.font: OverlayFont.ui(12.5, .black), .foregroundColor: cSubtle]
             )
@@ -831,13 +831,13 @@ final class FloatingPiPController: NSObject, ObservableObject {
             let title: String
             let titleHasCheck = payload.isEvaluating && payload.mapName != nil
             if payload.statusText == SlesdraftsApp.pausedText(english: eng) {
-                title = eng ? "Slengine paused" : "Slengine pausiert"
+                title = eng ? L("Slengine paused") : "Slengine pausiert"
             } else if payload.isEvaluating, let mn = payload.mapName {
-                title = eng ? "\(mn) · Calculating …" : "\(mn) · Rechne …"
+                title = eng ? L("\(mn) · Calculating …") : "\(mn) · Rechne …"
             } else if payload.isDraftScreen {
-                title = eng ? "Draft detected · Reading map …" : "Draft erkannt · Lese Map …"
+                title = eng ? L("Draft detected · Reading map …") : "Draft erkannt · Lese Map …"
             } else {
-                title = eng ? "Waiting for Brawl Stars …" : "Warte auf Brawl Stars …"
+                title = eng ? L("Waiting for Brawl Stars …") : "Warte auf Brawl Stars …"
             }
             let titleInset: CGFloat = titleHasCheck ? 28 : 0
             if titleHasCheck {
@@ -849,7 +849,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
             )
             let pausedNow = payload.statusText == SlesdraftsApp.pausedText(english: eng)
             let subText = pausedNow
-                ? (eng ? "Paused on the server · next try in 5 min" : "Vom Server pausiert · neuer Versuch in 5 Min.")
+                ? (eng ? L("Paused on the server · next try in 5 min") : "Vom Server pausiert · neuer Versuch in 5 Min.")
                 : payload.statusText
             (subText as NSString).draw(
                 in: CGRect(x: heroCard.minX + 16, y: heroCard.minY + 72, width: heroCard.width - 32, height: 42),
@@ -1000,10 +1000,10 @@ final class FloatingPiPController: NSObject, ObservableObject {
         // ── 1) Klar: no coloured edge stripe. Team = small "BLAU"/"ROT" label (colour only on the text) + FP tag ──
         let railW: CGFloat = 30
         let isBlueTeam = teamLabel == "BLUE"
-        let teamText = isBlueTeam ? (eng ? "BLUE" : "BLAU") : (eng ? "RED" : "ROT")
+        let teamText = isBlueTeam ? (eng ? L("BLUE") : "BLAU") : (eng ? L("RED") : "ROT")
         (teamText as NSString).draw(
             in: CGRect(x: row.minX + 2, y: row.midY - 7, width: railW + 2, height: 14),
-            withAttributes: [.font: OverlayFont.ui(9.5, .black), .foregroundColor: accent, .paragraphStyle: centerStyle]
+            withAttributes: [.font: Self.fitting(teamText, 9.5, width: railW), .foregroundColor: accent, .paragraphStyle: centerStyle]
         )
         if isFirstPick {
             ("FP" as NSString).draw(
@@ -1126,9 +1126,9 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 if isMySlot {
                     let duPill = CGRect(x: slotRect.minX + 5, y: slotRect.minY + 5, width: eng ? 34 : 28, height: 16)
                     drawRoundedCard(duPill, radius: 8, fill: UIColor(red: 0.243, green: 0.812, blue: 0.557, alpha: 1.0), stroke: .clear)
-                    ((eng ? "YOU" : "DU") as NSString).draw(
+                    ((eng ? L("YOU") : "DU") as NSString).draw(
                         in: CGRect(x: duPill.minX, y: duPill.minY + 2, width: duPill.width, height: 12),
-                        withAttributes: [.font: OverlayFont.ui(9.5, .black), .foregroundColor: cInk, .paragraphStyle: centerStyle]
+                        withAttributes: [.font: Self.fitting(eng ? L("YOU") : "DU", 9.5, width: duPill.width - 6), .foregroundColor: cInk, .paragraphStyle: centerStyle]
                     )
                 }
 
@@ -1242,9 +1242,9 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 if isMySlot {
                     let duPill = CGRect(x: slotRect.minX + 5, y: slotRect.minY + 5, width: eng ? 34 : 28, height: 16)
                     drawRoundedCard(duPill, radius: 8, fill: UIColor(red: 0.243, green: 0.812, blue: 0.557, alpha: 1.0), stroke: .clear)
-                    ((eng ? "YOU" : "DU") as NSString).draw(
+                    ((eng ? L("YOU") : "DU") as NSString).draw(
                         in: CGRect(x: duPill.minX, y: duPill.minY + 2, width: duPill.width, height: 12),
-                        withAttributes: [.font: OverlayFont.ui(9.5, .black), .foregroundColor: cInk, .paragraphStyle: centerStyle]
+                        withAttributes: [.font: Self.fitting(eng ? L("YOU") : "DU", 9.5, width: duPill.width - 6), .foregroundColor: cInk, .paragraphStyle: centerStyle]
                     )
                 }
                 let symbol = isNext ? "•••" : "?"
@@ -1256,7 +1256,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
                         .paragraphStyle: centerStyle
                     ]
                 )
-                let slotLabel = isMySlot ? (eng ? "YOU · P\(i + 1)" : "DU · P\(i + 1)") : "Pick \(i + 1)"
+                let slotLabel = isMySlot ? (eng ? L("YOU · P\(i + 1)") : "DU · P\(i + 1)") : "Pick \(i + 1)"
                 (slotLabel as NSString).draw(
                     in: nameRect,
                     withAttributes: [
@@ -1367,11 +1367,11 @@ final class FloatingPiPController: NSObject, ObservableObject {
 
         // Top row: set chance (the only percentage of the end card; the header bar keeps the game chance)
         let statsTop = box.minY + 14
-        ((eng ? "BLUE" : "BLAU") as NSString).draw(
+        ((eng ? L("BLUE") : "BLAU") as NSString).draw(
             in: CGRect(x: box.minX + padX, y: statsTop, width: 70, height: 14),
             withAttributes: [.font: OverlayFont.ui(11, .black), .foregroundColor: cBlue]
         )
-        ((eng ? "RED" : "ROT") as NSString).draw(
+        ((eng ? L("RED") : "ROT") as NSString).draw(
             in: CGRect(x: box.maxX - padX - 70, y: statsTop, width: 70, height: 14),
             withAttributes: [.font: OverlayFont.ui(11, .black), .foregroundColor: cRed, .paragraphStyle: rightStyle]
         )
@@ -1379,7 +1379,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
             in: CGRect(x: box.minX + padX, y: statsTop + 14, width: 100, height: 38),
             withAttributes: [.font: OverlayFont.digits(32, .black), .foregroundColor: cBlue]
         )
-        ((eng ? "SET CHANCE" : "SATZ-CHANCE") as NSString).draw(
+        ((eng ? L("SET CHANCE") : "SATZ-CHANCE") as NSString).draw(
             in: CGRect(x: box.minX + padX + 86, y: statsTop + 28, width: innerW - 172, height: 16),
             withAttributes: [.font: OverlayFont.ui(11, .bold), .foregroundColor: cMuted, .paragraphStyle: centerStyle]
         )
@@ -1396,11 +1396,11 @@ final class FloatingPiPController: NSObject, ObservableObject {
         UIBezierPath(roundedRect: CGRect(x: box.minX + padX + splitW + 1.5, y: barY, width: max(8, innerW - splitW - 1.5), height: 6), cornerRadius: 3).fill()
 
         let verdictPrefix: String
-        if setBlue >= 60 { verdictPrefix = eng ? "Clearly ahead · most likely " : "Klar vorn · am ehesten " }
-        else if setBlue >= 54 { verdictPrefix = eng ? "Slightly ahead · most likely " : "Leicht vorn · am ehesten " }
-        else if setBlue > 46 { verdictPrefix = eng ? "Even · most likely " : "Ausgeglichen · am ehesten " }
-        else if setBlue > 40 { verdictPrefix = eng ? "Slightly behind · most likely " : "Leicht hinten · am ehesten " }
-        else { verdictPrefix = eng ? "Clearly behind · most likely " : "Klar hinten · am ehesten " }
+        if setBlue >= 60 { verdictPrefix = eng ? L("Clearly ahead · most likely ") : "Klar vorn · am ehesten " }
+        else if setBlue >= 54 { verdictPrefix = eng ? L("Slightly ahead · most likely ") : "Leicht vorn · am ehesten " }
+        else if setBlue > 46 { verdictPrefix = eng ? L("Even · most likely ") : "Ausgeglichen · am ehesten " }
+        else if setBlue > 40 { verdictPrefix = eng ? L("Slightly behind · most likely ") : "Leicht hinten · am ehesten " }
+        else { verdictPrefix = eng ? L("Clearly behind · most likely ") : "Klar hinten · am ehesten " }
         let spacedLikely = bo3.mostLikelyLabel.replacingOccurrences(of: ":", with: " : ")
         ("\(verdictPrefix)\(spacedLikely)" as NSString).draw(
             in: CGRect(x: box.minX + padX, y: barY + 13, width: innerW, height: 18),
@@ -1430,7 +1430,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
         // Only "Erwartet −67": no second percentage, no accuracy numbers
         if let exp = expElo {
             let signStr = exp > 0 ? "+\(exp)" : (exp < 0 ? "−\(abs(exp))" : "±0")
-            ((eng ? "Expected \(signStr)" : "Erwartet \(signStr)") as NSString).draw(
+            ((eng ? L("Expected \(signStr)") : "Erwartet \(signStr)") as NSString).draw(
                 in: CGRect(x: box.minX + padX, y: y, width: innerW, height: 22),
                 withAttributes: [
                     .font: OverlayFont.digits(17, .black),
@@ -1589,9 +1589,9 @@ final class FloatingPiPController: NSObject, ObservableObject {
         if let mn = displayMapName(payload) {
             mapTitle = mn
         } else if payload.isDraftScreen {
-            mapTitle = eng ? "Reading map …" : "Map wird gelesen …"
+            mapTitle = eng ? L("Reading map …") : "Map wird gelesen …"
         } else {
-            mapTitle = eng ? "Slengine ready" : "Slengine bereit"
+            mapTitle = eng ? L("Slengine ready") : "Slengine bereit"
         }
         (mapTitle as NSString).draw(
             in: CGRect(x: hx, y: headerCard.minY + 11, width: max(120, headerCard.minX + 324 - hx), height: 22),
@@ -1622,13 +1622,13 @@ final class FloatingPiPController: NSObject, ObservableObject {
         let stCol: UIColor = isNewDraftAnim ? cGreen : (payload.isDraftScreen ? cGreen : cYellow)
         let stTxt: String
         if isNewDraftAnim {
-            stTxt = eng ? "NEW DRAFT" : "NEUER DRAFT"
+            stTxt = eng ? L("NEW DRAFT") : "NEUER DRAFT"
         } else if payload.isEvaluating {
-            stTxt = eng ? "CALC…" : "RECHNET…"
+            stTxt = eng ? L("CALC…") : "RECHNET…"
         } else if payload.isDraftScreen {
             stTxt = "LIVE"
         } else {
-            stTxt = eng ? "WAITING" : "WARTET"
+            stTxt = eng ? L("WAITING") : "WARTET"
         }
         let stPill = CGRect(x: headerCard.maxX - 118, y: headerCard.minY + 8, width: 110, height: 26)
         stCol.setFill()
@@ -1690,9 +1690,9 @@ final class FloatingPiPController: NSObject, ObservableObject {
             let msg: String
             if payload.phase == "finished" {
                 if payload.blueWinChance >= 0.5 {
-                    msg = eng ? "Draft done · Blue Edge (\(bluePct)%)" : "Draft fertig · Vorteil Blau (\(bluePct)%)"
+                    msg = eng ? L("Draft done · Blue Edge (\(bluePct)%)") : "Draft fertig · Vorteil Blau (\(bluePct)%)"
                 } else {
-                    msg = eng ? "Draft done · Red Edge (\(redPct)%)" : "Draft fertig · Vorteil Rot (\(redPct)%)"
+                    msg = eng ? L("Draft done · Red Edge (\(redPct)%)") : "Draft fertig · Vorteil Rot (\(redPct)%)"
                 }
             } else {
                 msg = payload.statusText
@@ -1764,7 +1764,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
         guard let key = isRed ? payload.hoveringRed : payload.hoveringBlue,
               let delta = isRed ? payload.hoverRedDeltaText : payload.hoverBlueDeltaText else { return nil }
         let name = BrawlerCatalog.displayName(for: key)
-        var text = (eng ? "Your choice: " : "Deine Wahl: ") + "\(name) \(delta)"
+        var text = (eng ? L("Your choice: ") : "Deine Wahl: ") + "\(name) \(delta)"
         let ink = delta.hasPrefix("−")
             ? UIColor(red: 0.816, green: 0.227, blue: 0.341, alpha: 1.0)   // #d03a57
             : UIColor(red: 0.082, green: 0.576, blue: 0.361, alpha: 1.0)   // #15935c
@@ -1783,14 +1783,14 @@ final class FloatingPiPController: NSObject, ObservableObject {
 
     private static func shortGradeName(_ grade: PickGrade, english: Bool) -> String {
         switch grade {
-        case .brill: return english ? "Brilliant" : "Brillant"
-        case .best: return english ? "Best" : "Bester Zug"
-        case .gut: return english ? "Good" : "Gut"
-        case .komf: return english ? "Comfort" : "Komfort"
+        case .brill: return english ? L("Brilliant") : "Brillant"
+        case .best: return english ? L("Best") : "Bester Zug"
+        case .gut: return english ? L("Good") : "Gut"
+        case .komf: return english ? L("Comfort") : "Komfort"
         case .ok: return "OK"
-        case .ung: return english ? "Inaccurate" : "Ungenau"
-        case .fehl: return english ? "Mistake" : "Fehler"
-        case .patz: return english ? "Blunder" : "Patzer"
+        case .ung: return english ? L("Inaccurate") : "Ungenau"
+        case .fehl: return english ? L("Mistake") : "Fehler"
+        case .patz: return english ? L("Blunder") : "Patzer"
         }
     }
 
@@ -2063,6 +2063,13 @@ final class FloatingPiPController: NSObject, ObservableObject {
         borderColor.setStroke()
         clipPath.lineWidth = 1.5
         clipPath.stroke()
+    }
+
+    /// Longer words in other languages get smaller instead of being cut off.
+    private static func fitting(_ text: String, _ size: CGFloat, width: CGFloat) -> UIFont {
+        let font = OverlayFont.ui(size, .black)
+        let w = (text as NSString).size(withAttributes: [.font: font]).width
+        return w > width ? OverlayFont.ui(size * width / w, .black) : font
     }
 
     private func drawRoundedCard(_ rect: CGRect, radius: CGFloat, fill: UIColor, stroke: UIColor) {

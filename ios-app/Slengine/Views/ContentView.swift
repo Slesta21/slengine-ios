@@ -24,6 +24,7 @@ struct ContentView: View {
                 if viewModel.isNewDraftBannerVisible { newDraftBanner }
                 ScrollView {
                     content
+                        .id(viewModel.settings.language) // all texts are rebuilt after a language change
                         .padding(.horizontal, 12)
                         .padding(.top, 4)
                         .padding(.bottom, 28)
@@ -175,7 +176,7 @@ struct ContentView: View {
     private var newDraftBanner: some View {
         HStack(spacing: 8) {
             OfficialModeIconView(modeKey: viewModel.selectedMap.modeKey, size: 18)
-            Text(english ? "New draft" : "Neuer Draft").font(.sles(14, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+            Text(english ? L("New draft") : "Neuer Draft").font(.sles(14, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
             Text(viewModel.newDraftMapName).font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary).lineLimit(1)
             Spacer(minLength: 0)
         }
@@ -206,25 +207,33 @@ struct ContentView: View {
             .accessibilityLabel("Slesdrafts")
             Spacer(minLength: 0)
             // On very narrow phones the language is in the settings only.
-            if width == 0 || width >= 360 { Button { viewModel.toggleLanguage() } label: {
-                Text(english ? "EN" : "DE")
-                    .font(.sles(13, .bold))
-                    .foregroundStyle(SlesdraftsTheme.textPrimary)
-                    .frame(width: 40, height: 40)
-                    .overlay(Circle().strokeBorder(SlesdraftsTheme.hairlineStrong, lineWidth: 1))
-                    .contentShape(Circle())
+            if width == 0 || width >= 360 {
+                Menu {
+                    ForEach(SlesLang.all, id: \.code) { l in
+                        Button { viewModel.setLanguage(l.code) } label: {
+                            if l.code == viewModel.settings.language { Label(l.name, systemImage: "checkmark") } else { Text(l.name) }
+                        }
+                    }
+                } label: {
+                    Text(viewModel.settings.language.uppercased())
+                        .font(.sles(13, .bold))
+                        .foregroundStyle(SlesdraftsTheme.textPrimary)
+                        .frame(width: 40, height: 40)
+                        .overlay(Circle().strokeBorder(SlesdraftsTheme.hairlineStrong, lineWidth: 1))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(english ? L("Switch language") : "Sprache wechseln")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(english ? "Switch language" : "Sprache wechseln") }
             Button { viewModel.showingHistorySheet = true } label: { SquareLabel(glyph: .history, round: true) }
                 .buttonStyle(.plain)
-                .accessibilityLabel(english ? "Recent drafts" : "Letzte Drafts")
+                .accessibilityLabel(english ? L("Recent drafts") : "Letzte Drafts")
             Button { viewModel.showingAccountSheet = true } label: { SquareLabel(glyph: .person, white: true, round: true) }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Account")
             Button { viewModel.showingSettings = true } label: { SquareLabel(glyph: .sliders, round: true) }
                 .buttonStyle(.plain)
-                .accessibilityLabel(english ? "Settings" : "Einstellungen")
+                .accessibilityLabel(english ? L("Settings") : "Einstellungen")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

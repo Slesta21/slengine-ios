@@ -30,9 +30,9 @@ struct MapPickerSheet: View {
     }
 
     var body: some View {
-        SlesSheet(title: en ? "Choose map" : "Map wählen", done: en ? "Close" : "Schließen") {
+        SlesSheet(title: en ? L("Choose map") : "Map wählen", done: en ? L("Close") : "Schließen") {
             VStack(spacing: 10) {
-                SlesSearchField(text: $searchText, prompt: en ? "Search map or mode" : "Map oder Modus suchen").padding(.horizontal, 12)
+                SlesSearchField(text: $searchText, prompt: en ? L("Search map or mode") : "Map oder Modus suchen").padding(.horizontal, 12)
                 ScrollView {
                     LazyVStack(spacing: 12) {
                         ForEach(groupedByMode, id: \.modeKey) { group in

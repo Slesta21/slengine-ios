@@ -12,23 +12,23 @@ struct StartCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(en ? "Your draft.\nRead live." : "Dein Draft.\nLive gelesen.")
+            Text(en ? L("Your draft.\nRead live.") : "Dein Draft.\nLive gelesen.")
                 .font(.sles(40, .heavy))
                 .tracking(-1.6)
                 .foregroundStyle(SlesdraftsTheme.textPrimary)
             Text(en
-                 ? "Slengine reads along and shows you the best pick on top of the game."
+                 ? L("Slengine reads along and shows you the best pick on top of the game.")
                  : "Die Slengine liest mit und zeigt dir über dem Spiel den besten Pick.")
                 .font(.sles(15))
                 .foregroundStyle(SlesdraftsTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            LiveButton { ActionLabel(text: en ? "Start live" : "Live starten", glyph: .play, primary: true, height: 58) }
+            LiveButton { ActionLabel(text: en ? L("Start live") : "Live starten", glyph: .play, primary: true, height: 58) }
             HStack(spacing: 10) {
                 PhotosPicker(selection: $viewModel.screenshotItem, matching: .images) {
                     ActionLabel(text: "Screenshot", glyph: .camera)
                 }
                 .buttonStyle(.plain)
-                Button(action: onManual) { ActionLabel(text: en ? "By hand" : "Von Hand", glyph: .hand) }
+                Button(action: onManual) { ActionLabel(text: en ? L("Manual") : "Von Hand", glyph: .hand) }
                     .buttonStyle(.plain)
             }
             StatusLines()
@@ -58,7 +58,7 @@ struct StatusLines: View {
                 line(status)
                 Spacer(minLength: 0)
                 if viewModel.visionDebugImage != nil {
-                    Button(en ? "Show" : "Ansehen") { viewModel.showingVisionDebug = true }
+                    Button(en ? L("Show") : "Ansehen") { viewModel.showingVisionDebug = true }
                         .font(.sles(13, .bold))
                         .foregroundStyle(SlesdraftsTheme.textPrimary)
                         .buttonStyle(.plain)
@@ -71,7 +71,7 @@ struct StatusLines: View {
                 GlyphIcon(glyph: .warn, size: 14, color: SlesdraftsTheme.yellow)
                 line(err)
                 Spacer(minLength: 0)
-                Button(en ? "Retry" : "Nochmal") { viewModel.triggerEvaluation() }
+                Button(en ? L("Retry") : "Nochmal") { viewModel.triggerEvaluation() }
                     .font(.sles(13, .bold))
                     .foregroundStyle(SlesdraftsTheme.textPrimary)
                     .buttonStyle(.plain)
@@ -131,14 +131,14 @@ struct DraftCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(en ? "Choose map" : "Map wählen")
+            .accessibilityLabel(en ? L("Choose map") : "Map wählen")
 
             if live || viewModel.isMapLockedManually {
                 Button { viewModel.toggleManualMapLock() } label: {
                     SquareLabel(glyph: .lock, white: viewModel.isMapLockedManually, size: narrow ? 32 : 36)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(en ? "Lock map" : "Map festhalten")
+                .accessibilityLabel(en ? L("Lock map") : "Map festhalten")
             }
             PhotosPicker(selection: $viewModel.screenshotItem, matching: .images) {
                 SquareLabel(glyph: .camera, white: !live, size: narrow ? 32 : 36)
@@ -149,13 +149,13 @@ struct DraftCard: View {
                 Button { viewModel.undoLastAction() } label: { SquareLabel(glyph: .undo, size: narrow ? 32 : 36).opacity(viewModel.canUndo ? 1 : 0.4) }
                     .buttonStyle(.plain)
                     .disabled(!viewModel.canUndo)
-                    .accessibilityLabel(en ? "Undo" : "Rückgängig")
+                    .accessibilityLabel(en ? L("Undo") : "Rückgängig")
             }
             Button(action: onNew) { SquareLabel(glyph: .reload, size: narrow ? 32 : 36) }
                 .buttonStyle(.plain)
-                .accessibilityLabel(en ? "New draft" : "Neuer Draft")
+                .accessibilityLabel(en ? L("New draft") : "Neuer Draft")
             LiveButton { SquareLabel(glyph: live ? .stop : .play, tint: live ? SlesdraftsTheme.red : nil, size: narrow ? 32 : 36) }
-                .accessibilityLabel(live ? (en ? "Stop live" : "Live stoppen") : (en ? "Start live" : "Live starten"))
+                .accessibilityLabel(live ? (en ? L("Stop live") : "Live stoppen") : (en ? L("Start live") : "Live starten"))
         }
     }
 
@@ -164,9 +164,9 @@ struct DraftCard: View {
         func names(_ keys: [String]) -> String { keys.map { BrawlerCatalog.displayName(for: $0) }.joined(separator: ", ") }
         let text = "\(snap.mapName)\n\(names(snap.bluePicks)) (\(blue) %)\nvs\n\(names(snap.redPicks)) (\(100 - blue) %)\nslesdrafts.com"
         return HStack(spacing: 10) {
-            ShareLink(item: text) { ActionLabel(text: en ? "Share" : "Teilen", glyph: .share, primary: true) }
+            ShareLink(item: text) { ActionLabel(text: en ? L("Share") : "Teilen", glyph: .share, primary: true) }
                 .buttonStyle(.plain)
-            Button(action: onNew) { ActionLabel(text: en ? "New draft" : "Neuer Draft") }
+            Button(action: onNew) { ActionLabel(text: en ? L("New draft") : "Neuer Draft") }
                 .buttonStyle(.plain)
         }
     }
@@ -213,7 +213,7 @@ struct ChanceHeader: View {
     private func turnLine(ban: Bool, turn: TeamColor?, color: Color, number: Bool) -> some View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 7, height: 7)
-            Text(ban ? "Bans" : (turn == .red ? (en ? "Enemy turn" : "Gegner dran") : (en ? "Your turn" : "Ihr seid dran")))
+            Text(ban ? "Bans" : (turn == .red ? (en ? L("Enemy turn") : "Gegner dran") : (en ? L("Your turn") : "Ihr seid dran")))
                 .font(.sles(13, .bold))
                 .foregroundStyle(color)
             if !ban && number {
@@ -289,11 +289,11 @@ struct SetResult: View {
 
     private var verdict: String {
         let blue = bo3.blueSetPercent
-        if blue >= 60 { return en ? "Clearly ahead" : "Klar vorn" }
-        if blue >= 54 { return en ? "Slightly ahead" : "Leicht vorn" }
-        if blue > 46 { return en ? "Even" : "Ausgeglichen" }
-        if blue > 40 { return en ? "Slightly behind" : "Leicht hinten" }
-        return en ? "Clearly behind" : "Klar hinten"
+        if blue >= 60 { return en ? L("Clearly ahead") : "Klar vorn" }
+        if blue >= 54 { return en ? L("Slightly ahead") : "Leicht vorn" }
+        if blue > 46 { return en ? L("Even") : "Ausgeglichen" }
+        if blue > 40 { return en ? L("Slightly behind") : "Leicht hinten" }
+        return en ? L("Clearly behind") : "Klar hinten"
     }
 
     var body: some View {
@@ -303,7 +303,7 @@ struct SetResult: View {
             HStack {
                 BigPercent(value: blue, color: SlesdraftsTheme.blue)
                 Spacer(minLength: 8)
-                Caps(text: en ? "Set chance" : "Satz-Chance")
+                Caps(text: en ? L("Set chance") : "Satz-Chance")
                 Spacer(minLength: 8)
                 BigPercent(value: 100 - blue, color: SlesdraftsTheme.red)
             }
@@ -316,14 +316,14 @@ struct SetResult: View {
             .frame(height: 6)
             .clipShape(Capsule())
 
-            (Text("\(verdict) · \(en ? "most likely" : "am ehesten") ").foregroundStyle(SlesdraftsTheme.textSecondary)
+            (Text("\(verdict) · \(en ? L("most likely") : "am ehesten") ").foregroundStyle(SlesdraftsTheme.textSecondary)
                 + Text(bo3.mostLikelyLabel).font(.sles(14, .bold)).foregroundStyle(top < 2 ? SlesdraftsTheme.blue : SlesdraftsTheme.red))
                 .font(.sles(14))
             bars(top: top)
             if let elo = accountService.lobbyEloEstimate {
                 let x = elo.expectedElo(for: bo3)
                 HStack {
-                    Text(en ? "Expected Elo" : "Erwartetes Elo").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary)
+                    Text(en ? L("Expected Elo") : "Erwartetes Elo").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary)
                     Spacer()
                     Text(RankedEloEstimate.formatDelta(x)).font(.sles(14, .bold)).foregroundStyle(SlesdraftsTheme.sign(Double(x)))
                 }
@@ -359,7 +359,7 @@ struct SetResult: View {
 
     private var matchLine: some View {
         HStack(spacing: 8) {
-            Text(accountService.matchStatusText ?? (en ? "Result after the game" : "Ergebnis nach dem Spiel"))
+            Text(accountService.matchStatusText ?? (en ? L("Result after the game") : "Ergebnis nach dem Spiel"))
                 .font(.sles(13))
                 .foregroundStyle(SlesdraftsTheme.textMuted)
                 .lineLimit(2)
@@ -367,7 +367,7 @@ struct SetResult: View {
             if accountService.isPollingMatch {
                 ProgressView().controlSize(.small).tint(SlesdraftsTheme.textPrimary)
             }
-            Button(en ? "Check" : "Abrufen") {
+            Button(en ? L("Check") : "Abrufen") {
                 accountService.checkMatchNow(draft: viewModel.currentSnapshot) { viewModel.refreshPiPOverlayMetadata() }
             }
             .font(.sles(13, .bold))
@@ -394,7 +394,7 @@ struct TeamRow: View {
         HStack(spacing: 8) {
             Button { viewModel.setFirstPick(first ? (blue ? .red : .blue) : team) } label: {
                 VStack(spacing: 8) {
-                    Text(blue ? (en ? "BLUE" : "BLAU") : (en ? "RED" : "ROT"))
+                    Text(blue ? (en ? L("BLUE") : "BLAU") : (en ? L("RED") : "ROT"))
                         .font(.sles(11, .bold))
                         .tracking(1.4)
                         .foregroundStyle(blue ? SlesdraftsTheme.blue : SlesdraftsTheme.red)
@@ -411,7 +411,7 @@ struct TeamRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(en ? "Swap first pick" : "First Pick tauschen")
+            .accessibilityLabel(en ? L("Swap first pick") : "First Pick tauschen")
 
             ForEach(0..<3, id: \.self) { i in
                 VStack(spacing: 3) {
@@ -467,7 +467,7 @@ struct TeamRow: View {
                     empty(i)
                 }
                 if mine {
-                    Text(en ? "YOU" : "DU")
+                    Text(en ? L("YOU") : "DU")
                         .font(.sles(9.5, .heavy))
                         .foregroundStyle(Color.black)
                         .padding(.horizontal, 5)
@@ -496,7 +496,7 @@ struct TeamRow: View {
                     Text("\((i < numbers.count ? numbers[i] : i) + 1)")
                         .font(.sles(17, .bold))
                         .foregroundStyle(active ? SlesdraftsTheme.textPrimary : SlesdraftsTheme.textMuted)
-                    if active { Text(en ? "now" : "jetzt").font(.sles(11)).foregroundStyle(SlesdraftsTheme.textSecondary) }
+                    if active { Text(en ? L("now") : "jetzt").font(.sles(11)).foregroundStyle(SlesdraftsTheme.textSecondary) }
                 }
                 // Room for the badge on small slots
                 .padding(.top, blue && viewModel.myBlueSlot == i ? 10 : 0)
@@ -532,12 +532,12 @@ struct TeamRow: View {
     @ViewBuilder private func menu(_ i: Int, _ key: String?) -> some View {
         if blue {
             let mine = viewModel.myBlueSlot == i
-            Button(mine ? (en ? "Not my pick" : "Nicht mein Pick") : (en ? "This is my pick" : "Das ist mein Pick")) { viewModel.toggleManualMyBlueSlot(i) }
+            Button(mine ? (en ? L("Not my pick") : "Nicht mein Pick") : (en ? L("This is my pick") : "Das ist mein Pick")) { viewModel.toggleManualMyBlueSlot(i) }
         }
         if let key {
             let comfort = viewModel.archiveStore.isComfort(key)
-            Button(comfort ? (en ? "Remove from comfort" : "Kein Komfort-Brawler") : (en ? "Comfort brawler" : "Komfort-Brawler")) { viewModel.toggleComfortBrawler(key) }
-            Button(en ? "Clear" : "Leeren", role: .destructive) { viewModel.assignBrawler(nil, to: blue ? .bluePick(i) : .redPick(i)) }
+            Button(comfort ? (en ? L("Remove from comfort") : "Kein Komfort-Brawler") : (en ? L("Comfort brawlers") : "Komfort-Brawler")) { viewModel.toggleComfortBrawler(key) }
+            Button(en ? L("Clear") : "Leeren", role: .destructive) { viewModel.assignBrawler(nil, to: blue ? .bluePick(i) : .redPick(i)) }
         }
     }
 }
@@ -570,7 +570,7 @@ struct SuggestionsCard: View {
                     MatchupList(matchups: m)
                 }
             } else {
-                Text(en ? "No suggestions here." : "Keine Vorschläge für diese Lage.").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary)
+                Text(en ? L("No suggestions here.") : "Keine Vorschläge für diese Lage.").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -593,7 +593,7 @@ struct SuggestionsCard: View {
         return VStack(spacing: 12) {
             HStack(spacing: 9) {
                 GlyphIcon(glyph: .warn, size: 14, color: SlesdraftsTheme.yellow)
-                (Text(en ? "\(counter) counters \(own)" : "\(counter) kontert \(own)").font(.sles(13.5, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+                (Text(en ? L("\(counter) counters \(own)") : "\(counter) kontert \(own)").font(.sles(13.5, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
                     + Text("  " + SlengineAnalytics.formatPoints(-abs(t.points) / 100, english: en)).font(.sles(13.5)).foregroundStyle(SlesdraftsTheme.textSecondary))
                 Spacer(minLength: 0)
                 BrawlerPortraitView(brawlerKey: t.counterKey, size: 28, cornerRadius: 9)
@@ -609,7 +609,7 @@ struct SuggestionsCard: View {
         if hasAccount || hasFavorites {
             HStack(spacing: 6) {
                 if hasAccount { SlesPill(text: "Power 11", selected: viewModel.settings.onlyPower11) { viewModel.toggleOnlyPower11() } }
-                if hasFavorites { SlesPill(text: en ? "Favorites" : "Favoriten", selected: viewModel.settings.onlyFavorites) { viewModel.toggleOnlyFavorites() } }
+                if hasFavorites { SlesPill(text: en ? L("Favorites") : "Favoriten", selected: viewModel.settings.onlyFavorites) { viewModel.toggleOnlyFavorites() } }
             }
             .padding(.bottom, 12)
         }
@@ -617,9 +617,9 @@ struct SuggestionsCard: View {
 
     private var banTips: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Caps(text: en ? "Good bans" : "Gute Bans")
+            Caps(text: en ? L("Good bans") : "Gute Bans")
             if eval.banRecommendations.isEmpty {
-                Text(en ? "No ban tips for this map yet." : "Für diese Map gibt es noch keine Ban-Tipps.").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary)
+                Text(en ? L("No ban tips for this map yet.") : "Für diese Map gibt es noch keine Ban-Tipps.").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 12) {
@@ -637,7 +637,7 @@ struct SuggestionsCard: View {
                     }
                 }
             }
-            Button { viewModel.setPhase(.pick) } label: { ActionLabel(text: en ? "Go to picks" : "Weiter zu den Picks") }.buttonStyle(.plain)
+            Button { viewModel.setPhase(.pick) } label: { ActionLabel(text: en ? L("Go to picks") : "Weiter zu den Picks") }.buttonStyle(.plain)
         }
     }
 }
@@ -695,7 +695,7 @@ struct BestMove: View {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 6) {
                             GlyphIcon(glyph: .crown, size: 13, color: SlesdraftsTheme.yellow)
-                            Caps(text: eval.activeTeam == .red ? (en ? "Enemy" : "Gegner") : (en ? "Best move" : "Bester Zug"), color: SlesdraftsTheme.yellow)
+                            Caps(text: eval.activeTeam == .red ? (en ? L("Enemy") : "Gegner") : (en ? L("Best move") : "Bester Zug"), color: SlesdraftsTheme.yellow)
                         }
                         Text(pickTitle(pick, pair: pair))
                             .font(.sles(pair ? 16 : 19, .heavy))
@@ -710,7 +710,7 @@ struct BestMove: View {
                             .font(.sles(27, .heavy))
                             .tracking(-1)
                             .foregroundStyle(SlesdraftsTheme.sign(gain))
-                        Text("\(en ? "to" : "auf") \(pick.winPercentInt) %").font(.sles(13)).foregroundStyle(SlesdraftsTheme.textMuted)
+                        Text("\(en ? L("to") : "auf") \(pick.winPercentInt) %").font(.sles(13)).foregroundStyle(SlesdraftsTheme.textMuted)
                     }
                     .fixedSize()
                 }
@@ -721,15 +721,15 @@ struct BestMove: View {
                             .foregroundStyle(SlesdraftsTheme.textSecondary)
                             .lineLimit(1)
                         Spacer(minLength: 0)
-                        if !pick.nextSteps.isEmpty { Text(en ? "Then" : "Danach").font(.sles(13)).foregroundStyle(SlesdraftsTheme.textMuted) }
+                        if !pick.nextSteps.isEmpty { Text(en ? L("Then") : "Danach").font(.sles(13)).foregroundStyle(SlesdraftsTheme.textMuted) }
                         NextStep(pick: pick, size: 26)
                     }
                 }
                 if let d = pick.lastPickDanger {
-                    note("\(en ? "Last pick risk" : "Risiko beim Last Pick"): \(d.counterName) \(SlengineAnalytics.formatPoints(-d.cost, english: en))", SlesdraftsTheme.yellow)
+                    note("\(en ? L("Last-pick risk") : "Last-Pick-Risiko"): \(d.counterName) \(SlengineAnalytics.formatPoints(-d.cost, english: en))", SlesdraftsTheme.yellow)
                 }
                 if let lost = eval.p11LostWinPoints, let skipped = eval.p11SkippedBestName {
-                    note("\(en ? "Without filter" : "Ohne Filter"): \(skipped) \(SlengineAnalytics.formatPoints(lost / 100, english: en))", SlesdraftsTheme.textMuted)
+                    note("\(en ? L("Without filter") : "Ohne Filter"): \(skipped) \(SlengineAnalytics.formatPoints(lost / 100, english: en))", SlesdraftsTheme.textMuted)
                 }
             }
             .padding(14)
@@ -789,7 +789,7 @@ struct MatchupList: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("Matchups").font(.sles(14, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
-                Text(en ? "Points per duel" : "Punkte je Duell").font(.sles(12.5)).foregroundStyle(SlesdraftsTheme.textMuted)
+                Text(en ? L("Points per duel") : "Punkte je Duell").font(.sles(12.5)).foregroundStyle(SlesdraftsTheme.textMuted)
             }
             ForEach(owners, id: \.self) { own in row(own, matchups.cells.filter { $0.ownKey == own }) }
         }
@@ -830,7 +830,7 @@ struct ReportCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 14) {
-                Text(en ? "Draft report" : "Draft-Zeugnis").font(.sles(16, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+                Text(en ? L("Draft report") : "Draft-Zeugnis").font(.sles(16, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
                 Spacer()
                 accuracy(.blue, SlesdraftsTheme.blue)
                 accuracy(.red, SlesdraftsTheme.red)
@@ -851,7 +851,7 @@ struct ReportCard: View {
     }
 
     private func row(_ n: Int, _ h: PickHistoryEntry) -> some View {
-        let better = h.notableBetterKey.map { (en ? " · better: " : " · besser: ") + BrawlerCatalog.displayName(for: $0) } ?? ""
+        let better = h.notableBetterKey.map { (en ? L(" · better: ") : " · besser: ") + BrawlerCatalog.displayName(for: $0) } ?? ""
         return HStack(spacing: 10) {
             Text("\(n)").font(.sles(12)).foregroundStyle(SlesdraftsTheme.textMuted).frame(width: 12, alignment: .leading)
             BrawlerPortraitView(brawlerKey: h.brawlerKey, size: 38, cornerRadius: 12, borderColor: h.team == .blue ? SlesdraftsTheme.blue : SlesdraftsTheme.red)
@@ -891,7 +891,7 @@ struct BrawlerBoard: View {
                 HStack(spacing: 10) {
                     GlyphIcon(glyph: .search, size: 18, color: SlesdraftsTheme.textMuted)
                     TextField("", text: $query, prompt: Text(ban ? "Ban \(min(6, snap.bans.count + 1))" : "Pick \(snap.totalPicks + 1)").foregroundStyle(SlesdraftsTheme.textMuted)
-                        + Text(en ? " · Search brawler" : " · Brawler suchen").foregroundStyle(SlesdraftsTheme.textMuted))
+                        + Text(en ? L(" · Search brawler") : " · Brawler suchen").foregroundStyle(SlesdraftsTheme.textMuted))
                         .font(.sles(15))
                         .foregroundStyle(SlesdraftsTheme.textPrimary)
                         .autocorrectionDisabled()
@@ -902,7 +902,7 @@ struct BrawlerBoard: View {
                 .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(SlesdraftsTheme.surfaceElevated))
                 .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(SlesdraftsTheme.hairline, lineWidth: 1))
                 if !rank.isEmpty {
-                    SlesSegmented(options: ["A–Z", en ? "Best" : "Beste"], selected: byBest ? 1 : 0, height: 46) { byBest = $0 == 1 }.frame(width: 126)
+                    SlesSegmented(options: ["A–Z", en ? L("Best") : "Beste"], selected: byBest ? 1 : 0, height: 46) { byBest = $0 == 1 }.frame(width: 126)
                 }
             }
             RoleFilter(role: $role)
@@ -954,7 +954,7 @@ struct RoleFilter: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                SlesPill(text: en ? "All" : "Alle", selected: role == nil) { role = nil }
+                SlesPill(text: en ? L("All") : "Alle", selected: role == nil) { role = nil }
                 ForEach(BrawlerRole.allCases, id: \.self) { r in
                     SlesPill(text: r.name(english: en), selected: role == r, image: OfficialAssetLoader.shared.roleIcon(for: r)) { role = role == r ? nil : r }
                 }
@@ -985,7 +985,7 @@ struct AccountRow: View {
                     }
                 } else {
                     Text("Account").font(.sles(15, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
-                    Text(en ? "not connected" : "nicht verbunden").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textMuted)
+                    Text(en ? L("not connected") : "nicht verbunden").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textMuted)
                 }
                 Spacer(minLength: 0)
                 GlyphIcon(glyph: .right, size: 16, color: SlesdraftsTheme.textMuted)
