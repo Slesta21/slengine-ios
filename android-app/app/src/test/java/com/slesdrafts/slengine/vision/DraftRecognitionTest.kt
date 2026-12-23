@@ -135,6 +135,17 @@ class DraftRecognitionTest {
         assertTrue("map rect $m", m.x in 0.40..0.50 && m.y < 0.03 && m.x + m.width in 0.58..0.66)
     }
 
+    /** The same picture as an uploaded screenshot: nobody tells the analyzer where the window is. */
+    @Test
+    fun tabletWithUnknownWindowOverTheBlueTeam() {
+        val r = DraftFrameAnalyzer().analyze(TestAssets.liveFrame("ipad-pick-brawlball-centerstage-shellyban.jpg"))
+        println("tablet + unknown window → ${r.diagnosticSummary} first=${r.detectedFirstPick} bans=${r.bans.map { it.matchedKey }} picks=${r.picks.map { "${it.matchedKey}/${it.isLocked}/${it.isEmpty}" }}")
+        assertTrue(r.diagnosticSummary, r.isDraftScreen && r.isPickPhase)
+        assertEquals("BRAWLBALL", r.modeColorHint)
+        assertEquals(listOf("SHELLY", null, null, null, null, null), r.bans.map { it.matchedKey })
+        assertTrue("picks ${r.picks.map { it.matchedKey }}", r.picks.none { it.isLocked || it.matchedKey != null })
+    }
+
     /** Real phone screenshot (user report): phone held upright, game as a band in the middle, HUD on top. */
     @Test
     fun portraitPhoneWithLetterboxedGame() {

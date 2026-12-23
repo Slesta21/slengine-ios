@@ -394,7 +394,10 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             val c = vollTabProbes(frame, oy, rh)
             val total = c[0]; val blue = c[1]; val red = c[2]; val visible = c[3]; val visibleRed = c[4]
             // Probes cut off by a flat screen cannot count, so the bar drops with them (iOS: 5 / 2 / 2).
-            if (total >= min(5, visible - 1) && blue >= 2 && red >= min(2, max(1, visibleRed)) && total > bestTotal) {
+            // A foreign window over the lower blue rows leaves one blue probe: then all others must fit.
+            val enough = total >= min(5, visible - 1) && blue >= 2 && red >= min(2, max(1, visibleRed))
+            val windowOverBlue = total >= 7 && blue >= 1 && red == 4
+            if ((enough || windowOverBlue) && total > bestTotal) {
                 bestTotal = total
                 best = GameRect(0.0, oy, w, rh, false, false)
             }

@@ -491,6 +491,8 @@ struct TeamRow: View {
                         .foregroundStyle(active ? SlesdraftsTheme.textPrimary : SlesdraftsTheme.textMuted)
                     if active { Text(en ? "now" : "jetzt").font(.sles(11)).foregroundStyle(SlesdraftsTheme.textSecondary) }
                 }
+                // Room for the badge on small slots
+                .padding(.top, blue && viewModel.myBlueSlot == i ? 10 : 0)
             }
     }
 
@@ -752,7 +754,7 @@ struct PickRow: View {
                 Text("\(number)").font(.sles(12)).foregroundStyle(SlesdraftsTheme.textMuted).frame(width: 12, alignment: .leading)
                 PickPortraits(pick: pick, pair: pair, size: 40, corner: 12)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(pickTitle(pick, pair: pair)).font(.sles(15, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1)
+                    Text(pickTitle(pick, pair: pair)).font(.sles(15, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(pair ? 2 : 1).minimumScaleFactor(0.85)
                     if let r = pick.reasons.first { Text(r.text).font(.sles(12)).foregroundStyle(SlesdraftsTheme.textMuted).lineLimit(1) }
                 }
                 Spacer(minLength: 0)

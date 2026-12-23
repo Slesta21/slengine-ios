@@ -558,7 +558,8 @@ final class DraftFrameAnalyzer {
         let ratio = h / w
 
         guard abs(ratio - ar) < 0.10 * ar else { return nil }
-        let rh = min(h, w * ar)
+        // The game scales by width; on flat screens the lower part is cut off, never squeezed.
+        let rh = w * ar
         let px = frame.pixels
         var matchedTotal = 0
         var matchedBlue = 0
@@ -575,7 +576,9 @@ final class DraftFrameAnalyzer {
             }
         }
 
-        if matchedTotal >= 5 && matchedBlue >= 2 && matchedRed >= 2 {
+        // A window over the lower blue rows leaves one blue probe: then all others must fit.
+        let windowOverBlue = matchedTotal >= 7 && matchedBlue >= 1 && matchedRed == 4
+        if (matchedTotal >= 5 && matchedBlue >= 2 && matchedRed >= 2) || windowOverBlue {
             return GameRect(x: 0, y: 0, w: w, h: rh, isWidePhone: false, isExactRedBlock: false)
         }
         return nil
