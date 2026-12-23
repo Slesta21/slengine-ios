@@ -61,12 +61,16 @@ data class DraftSnapshot(
     val isDoublePickTurn: Boolean
         get() = totalPicks + 1 < 6 && pickOrder[totalPicks] == pickOrder[totalPicks + 1]
 
+    /** The picks per team fit the fixed 1-2-2-1 order. If not, a pick was not read. */
+    val fitsOrder: Boolean
+        get() = totalPicks <= 6 && pickOrder.take(totalPicks).count { it == TeamColor.BLUE } == bluePicks.size
+
     /**
      * iOS d48a607: the draft right before and right after one of its picks, rebuilt from the fixed 1-2-2-1 order.
      * null while the number of read picks per team does not fit that order (a pick is not read yet).
      */
     fun stateAround(pick: String, team: TeamColor): Pair<DraftSnapshot, DraftSnapshot>? {
-        if (totalPicks > 6 || pickOrder.take(totalPicks).count { it == TeamColor.BLUE } != bluePicks.size) return null
+        if (!fitsOrder) return null
         val index = (if (team == TeamColor.BLUE) bluePicks else redPicks).indexOf(pick)
         val number = pickOrder.indices.filter { pickOrder[it] == team }.getOrNull(index) ?: return null
         fun state(count: Int): DraftSnapshot {
@@ -345,6 +349,8 @@ data class OverlayHudState(
     /** Why the last evaluation failed (shown in the HUD instead of a silent "Warte auf Draft …"). */
     val evaluationError: String? = null,
     val comfortKeys: Set<String> = emptySet(),
+    /** Something hides a place of the draft (mostly our own window). */
+    val notice: com.slesdrafts.slengine.service.HudNotice? = null,
     /** Newer release found: its name and the download link. */
     val updateName: String? = null,
     val updateUrl: String? = null,

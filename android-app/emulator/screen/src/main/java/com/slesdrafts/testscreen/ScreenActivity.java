@@ -28,7 +28,19 @@ public class ScreenActivity extends Activity {
         getWindow().setAttributes(p);
         setContentView(view);
         show(getIntent());
+        tick.run();
     }
+
+    /** The game never stands still (timer), and Android only delivers a new capture when something was drawn. */
+    private boolean odd;
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            odd = !odd;
+            view.setBackgroundColor(odd ? 0xFF000000 : 0xFF010101);
+            view.postDelayed(this, 200);
+        }
+    };
 
     @Override
     protected void onNewIntent(Intent intent) {

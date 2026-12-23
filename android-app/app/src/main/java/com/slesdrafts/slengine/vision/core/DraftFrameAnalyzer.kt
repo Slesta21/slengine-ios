@@ -41,6 +41,16 @@ class SlotReading(
     val matchedKey: String?,
     val matchScore: Float,
     val centerVector: FloatArray,
+    /** Portrait or checkmark is under our own window: what is missing here is not known, not empty. */
+    val isHidden: Boolean = false,
+)
+
+/** The places a draft is read from, normalized to the frame. */
+class DraftAreas(
+    /** Per pick slot (0..2 Blue, 3..5 Red): portrait and checkmark. */
+    val picks: List<List<NormRect>>,
+    val bans: List<NormRect>,
+    val map: NormRect,
 )
 
 class BanReading(
@@ -72,6 +82,7 @@ class FrameAnalysisResult(
     val isTransientFlash: Boolean = false,
     /** The map name in the header box as a soft text mask (null: unreadable or under the HUD). */
     val mapNameText: SoftText? = null,
+    val areas: DraftAreas? = null,
 )
 
 /**
@@ -858,6 +869,13 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val my1 = min(1.0, Y(125.0) / h)
         val mapCrop = NormRect(mx0, my0, max(0.01, mx1 - mx0), max(0.01, my1 - my0))
 
+        fun area(q: DoubleArray) = NormRect(X(q[0]) / w, Y(q[1]) / h, (X(q[2]) - X(q[0])) / w, (Y(q[3]) - Y(q[1])) / h)
+        val areas = DraftAreas(
+            picks = List(6) { listOf(area(pickRect(it)), area(checkRect(it))) },
+            bans = List(6) { area(banRect(it)) },
+            map = area(doubleArrayOf(908.0, 20.0, 1330.0, 118.0)),
+        )
+
         val blueNameRects = ZEILE.map { rowY ->
             val nx0 = max(0.0, X(225.0) / w)
             val ny0 = max(0.0, Y(rowY + 136) / h)
@@ -886,9 +904,12 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             if (hiddenFraction(X(r0[0]), Y(r0[1]), X(r0[2]), Y(r0[3])) > 0.25) {
                 // Under the HUD: no information (neither empty nor a brawler), the tracker keeps what it had.
                 pickHidden[i] = true
-                pickReadings.add(SlotReading(false, false, 0.0, 0.0, null, 0f, centerVec))
+                pickReadings.add(SlotReading(false, false, 0.0, 0.0, null, 0f, centerVec, isHidden = true))
                 continue
             }
+            // Only the checkmark is covered: the portrait still shows the brawler, but not whether it is locked.
+            val ck = checkRect(i)
+            val checkHidden = hiddenFraction(X(ck[0]), Y(ck[1]), X(ck[2]), Y(ck[3])) > 0.25
 
             var t = 0
             var tf = 0
@@ -915,12 +936,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             val anteil = if (t > 0) tf.toDouble() / t else 0.0
 
             // Tight green checkmark ROI (real checkmarks 0.152…0.307, unlocked 0.000…0.005).
-            val hk = if (isBlue) {
-                greenRatio(frame, X(692.0), Y(ZEILE[i] + 130), X(756.0), Y(ZEILE[i] + 202))
-            } else {
-                val q = ROT_BOXES[i - 3]
-                greenRatio(frame, X(q[1] - 56), Y(970.0), X(q[1] + 12), Y(1026.0))
-            }
+            val hk = if (checkHidden) 0.0 else greenRatio(frame, X(ck[0]), Y(ck[1]), X(ck[2]), Y(ck[3]))
 
             val hasPortraitChannels = ReferenceEngine.hasRealPortraitChannels(centerVec, isBlue)
             val slotDetail = slotColorStdDev(frame, X(r0[0]), Y(r0[1]), X(r0[2]), Y(r0[3]))
@@ -979,7 +995,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                     else slotMatchCache.remove(cacheKey)
                 }
             }
-            pickReadings.add(SlotReading(leer, fest, anteil, hk, matchedKey, matchScore, centerVec))
+            pickReadings.add(SlotReading(leer, fest, anteil, hk, matchedKey, matchScore, centerVec, isHidden = checkHidden))
         }
 
         // Header color check (`kopf`, Build 529 + 658).
@@ -990,7 +1006,9 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val allPicksEmpty = visiblePicks.all { it.isEmpty }
         val hasLockedPick = pickReadings.any { it.isLocked }
         val hasRedPickOrHover = pickReadings.withIndex().any { (i, p) -> i >= 3 && !pickHidden[i] && !p.isEmpty }
-        val isBanPhase = !hasLockedPick && !hasRedPickOrHover && ((allPicksEmpty && !pickKopf) || banKopf)
+        // A pick we already know is under the window: the visible rest being empty does not mean a new draft.
+        val knownPickHidden = (0 until 6).any { pickReadings[it].isHidden && it in lockedPicksBySlot }
+        val isBanPhase = !hasLockedPick && !hasRedPickOrHover && ((allPicksEmpty && !pickKopf && !knownPickHidden) || banKopf)
 
         // 6 ban slots.
         val banReadings = ArrayList<BanReading>(6)
@@ -1115,32 +1133,36 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                 gameRect = r, isDraftScreen = true, isBanPhase = true, isPickPhase = false,
                 picks = emptyList(), bans = banReadings, detectedFirstPick = erstB, detectedTurnTeam = null,
                 modeColorHint = modeHint, mapHeaderNormalizedRect = mapCrop,
-                blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors, mapNameText = mapNameText,
+                blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors, mapNameText = mapNameText, areas = areas,
                 diagnosticSummary = "$layoutTag $w×$h · Ban-Phase · Bans:$banMatched/6 · R:$rotN B:$blauN",
             )
         }
 
         // Pick phase: First Pick via digit 5 vs 6 in the 3rd blue row (`ziffer`).
-        val blueRow3Locked = pickReadings.size >= 3 && pickReadings[2].isLocked
+        val blueRow3Locked = pickReadings.size >= 3 && (pickReadings[2].isLocked || pickReadings[2].isHidden)
         val digit = if (blueRow3Locked) null else readPickDigit5Or6(frame, ::X, ::Y)
-        val festA = pickReadings.take(3).count { it.isLocked }
-        val festB = pickReadings.takeLast(3).count { it.isLocked }
+        // Locked = seen now, or known from before and covered by the window. An unknown covered slot makes the
+        // count worthless: no First Pick and no turn may be derived from it.
+        fun fest(i: Int) = pickReadings[i].isLocked || (pickReadings[i].isHidden && i in lockedPicksBySlot)
+        val countKnown = (0 until 6).none { pickReadings[it].isHidden && it !in lockedPicksBySlot }
+        val festA = (0 until 3).count(::fest)
+        val festB = (3 until 6).count(::fest)
         val nF = festA + festB
 
         // Android addition: the pick-order badge of the first blue row stays visible in the pick phase
         // ("1" = Blue picks first, "2" = Red). Phones in solo queue often show no badge in row 3 (no 5/6),
         // so this is the fallback before the 5-lock rule.
-        val zb1 = if (digit == null && !pickHidden[0]) readBanZiffer(frame, ::X, ::Y, ZEILE[0]) else null
+        val zb1 = if (digit == null && !pickReadings[0].isHidden) readBanZiffer(frame, ::X, ::Y, ZEILE[0]) else null
         val rowOneFp = zb1?.let { if (it <= 0.2) TeamColor.BLUE else if (it >= 0.35 && it <= 0.7) TeamColor.RED else null }
         val fp: TeamColor? = when {
-            nF == 1 -> if (festA == 1) TeamColor.BLUE else TeamColor.RED
-            nF == 3 && abs(festA - festB) == 1 -> if (festA > festB) TeamColor.RED else TeamColor.BLUE
+            countKnown && nF == 1 -> if (festA == 1) TeamColor.BLUE else TeamColor.RED
+            countKnown && nF == 3 && abs(festA - festB) == 1 -> if (festA > festB) TeamColor.RED else TeamColor.BLUE
             digit != null -> if (digit == 5) TeamColor.BLUE else TeamColor.RED
             rowOneFp != null -> rowOneFp
-            nF == 5 && abs(festA - festB) == 1 -> if (festA > festB) TeamColor.BLUE else TeamColor.RED
+            countKnown && nF == 5 && abs(festA - festB) == 1 -> if (festA > festB) TeamColor.BLUE else TeamColor.RED
             else -> null
         }
-        val zug: TeamColor? = if (fp != null && nF < 6) {
+        val zug: TeamColor? = if (fp != null && countKnown && nF < 6) {
             val lp = fp.opponent
             listOf(fp, lp, lp, fp, fp, lp)[nF]
         } else null
@@ -1151,7 +1173,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             gameRect = r, isDraftScreen = true, isBanPhase = false, isPickPhase = true,
             picks = pickReadings, bans = banReadings, detectedFirstPick = fp, detectedTurnTeam = zug,
             modeColorHint = modeHint, mapHeaderNormalizedRect = mapCrop,
-            blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors, mapNameText = mapNameText,
+            blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors, mapNameText = mapNameText, areas = areas,
             diagnosticSummary = "$layoutTag $w×$h · Pick-Phase · P:$matchedPicks/6 B:$matchedBans/6 · Ank:${if (ank != null) "OK" else "–"} · FP:${digit ?: zb1?.let { "z%.2f".format(it) } ?: "–"}",
         )
     }
@@ -1562,6 +1584,13 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             }
             val q = ROT_BOXES[index - 3]
             return doubleArrayOf(q[0] + 6, ROT_Y0 + 4, q[1] - 6, ROT_Y1 - 22)
+        }
+
+        /** Green checkmark of a locked pick. */
+        private fun checkRect(index: Int): DoubleArray {
+            if (index < 3) return doubleArrayOf(692.0, ZEILE[index] + 130, 756.0, ZEILE[index] + 202)
+            val q = ROT_BOXES[index - 3]
+            return doubleArrayOf(q[1] - 56, 970.0, q[1] + 12, 1026.0)
         }
 
         private fun banRect(index: Int): DoubleArray {

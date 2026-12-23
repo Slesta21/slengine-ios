@@ -111,6 +111,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hasOverlayPermission = Settings.canDrawOverlays(this)
+        LiveOverlayService.appInFront.value = !isInMultiWindowMode // Split screen: the game is visible too.
+    }
+
+    override fun onPause() {
+        LiveOverlayService.appInFront.value = false
+        super.onPause()
     }
 
     private fun openOverlayPermissionSettings() {

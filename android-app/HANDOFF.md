@@ -132,7 +132,7 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   Kein `.local`-Name (Android veröffentlicht keinen mDNS-Hostnamen).
 - **Drehen (Dezember 2026):** Ab Android 14 darf eine MediaProjection nur einmal `createVirtualDisplay` aufrufen. Beim
   Drehen wird der virtuelle Bildschirm deshalb nur per `resize` + neuer `ImageReader`-Fläche angepasst (vorher: Absturz,
-  Overlay weg). Das Overlay springt danach wieder nach oben rechts. Testbild `phone-portrait-ban-bounty-hideout.jpg`
+  Overlay weg). Das Overlay geht danach an die für dieses Format gemerkte Stelle (sonst oben rechts). Testbild `phone-portrait-ban-bounty-hideout.jpg`
   (Handy hochkant, Spiel als Band, HUD darüber) wird als Ban-Phase / Bounty erkannt.
 - **Nutzer-Screenshots (Dezember 2026):** (1) 20:9-Handy: das Spiel schneidet den Draft unten ab; `probeCount`
   verwarf deshalb jeden Kandidaten (Probe außerhalb → −1), nichts wurde erkannt, auch die Map-Ausschnitt-Position
@@ -195,4 +195,9 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   neue APK an. Hinweis „auf eigene Gefahr“ unten in den Einstellungen und in der Release-Notiz.
 - **Emulator-Test:** `emulator/test.py` benutzt die fertige (mit R8 verkleinerte) APK auf Android 10, 14 und 15: alle Seiten, Draft von Hand, Live über
   zwei echten Draft-Bildern (`emulator/screen` = kleine Helfer-App), Formatwechsel, Stoppen. Bilder als Artefakt `Emulator-<api>`.
+- **Fenster verdeckt etwas (23.12.):** `core/DraftFrameAnalyzer` liefert `areas` (Porträt + Häkchen je Pick, Bans, Mapname) und `isHidden`. Ein schon
+  bekannter Pick unter dem Fenster bleibt; bei unbekanntem verdecktem Platz werden weder First Pick noch Zug aus der Pick-Zahl geschlossen.
+  `service/OverlayPlacement` (reines Kotlin): Hinweis `HudNotice` nur für noch nicht gelesene Plätze, nächste freie Stelle für „Verschieben“.
+  Ohne eigene Position (Prefs `slengine_hud`, je Quer-/Hochformat) weicht das Fenster von selbst aus. X beendet Live erst beim zweiten Tippen. Ist die eigene App offen (nicht im geteilten Bildschirm), ist das Fenster ausgeblendet.
+  Tests: `CoveredPlacesTest`, Bilder `hud-verdeckt*`/`hud-unlesbar`, Emulator-Abschnitt „covered pick“. iOS hat das noch nicht.
 - **Gemeinsamer Bildersatz:** `src/test/resources/screens/soll.json` enthält die Soll-Werte je Screenshot, iOS prüft damit in `ios-screenshots.yml`. Neue Bilder dort mit eintragen.

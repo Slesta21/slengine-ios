@@ -86,6 +86,16 @@ def install(*a):
     time.sleep(10)  # Android stops the package once more shortly after an install
 
 
+def overlay_rect():
+    """Left, top, right, bottom of the floating window."""
+    for block in re.split(r"\n\s*Window #\d+ ", sh("dumpsys window windows")):
+        if PKG in block.split("\n")[0] and "MainActivity" not in block.split("\n")[0]:
+            m = re.search(r"\bm?[fF]rame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", block)
+            if m:
+                return list(map(int, m.groups()))
+    raise SystemExit("The floating window was not found")
+
+
 def app():
     sh(f"am start -n {PKG}/.MainActivity >/dev/null")
     time.sleep(2)
@@ -159,8 +169,15 @@ def _():
     app()
     tap("Manual"); need("Enter bans")
     tap("Go to picks")
-    tap("8-Bit")
-    time.sleep(5)
+    for _ in range(6):  # the list of brawlers is further down
+        if find("8-Bit", 1):
+            break
+        sh("input swipe 460 1500 460 800 400")
+        time.sleep(1)
+    tap("8-Bit", 3)
+    for _ in range(4):
+        sh("input swipe 460 700 460 1600 200")
+    time.sleep(4)
     shot("manual")
     need("Pick 2/6")
     tap("Close")
@@ -211,6 +228,29 @@ def _():
     print("read picks:", found)
     if len(found) < 5:
         raise SystemExit(f"only {found} of 5 picks were read")
+
+
+@part("covered pick")  # window dragged onto the blue picks: it says so, "Move" makes room, nothing is forgotten
+def _():
+    screen("ipad-pick-knockout-flaringphoenix.jpg", 8)
+    x0, y0, x1, y1 = overlay_rect()
+    unit = (x1 - x0) / 448
+    sh(f"input swipe {int(x0 + 60 * unit)} {int(y0 + 20 * unit)} {int(60 * unit)} {int(y0 + 420)} 900")
+    time.sleep(6)
+    shot("covered")
+    a = overlay_rect()
+    if a[0] >= x0:
+        raise SystemExit(f"The window did not follow the finger: {x0} -> {a[0]}")
+    sh(f"input tap {int((a[0] + a[2]) / 2)} {int(a[1] + 68 * unit)}")
+    time.sleep(4)
+    shot("moved-aside")
+    b = overlay_rect()
+    if b[0] <= a[0]:
+        raise SystemExit(f"The window did not make room: {a} -> {b}")
+    app()
+    found = [k for k in ("Mandy", "Max", "Barley", "Najia", "Berry") if find(k, 4)]
+    if len(found) < 5:
+        raise SystemExit(f"After covering only {found} of 5 picks are left")
 
 
 @part("stop live")

@@ -52,6 +52,22 @@ class DraftStateTracker {
     private var nonDraftStreak = 0
     private var banPhaseStreak = 0
     private var emptyBoardStreak = 0
+    /** Frames in a row a pick was locked in the game but no brawler could be read. */
+    private val unreadStreak = IntArray(6)
+
+    /** What still has to be read in this phase; the window must not cover these places. */
+    data class Open(val picks: Set<Int> = emptySet(), val bans: Set<Int> = emptySet(), val map: Boolean = false)
+
+    val open: Open
+        get() {
+            if (phase == DraftPhase.FINISHED) return Open()
+            val p = (0 until 6).filter { slots[it].status != SlotStatus.LOCKED || slots[it].brawlerKey == null }.toSet()
+            val b = (0 until 6).filter { banSlots[it].brawlerKey == null }.toSet()
+            return Open(if (phase == DraftPhase.BAN) emptySet() else p, b, currentMap == null)
+        }
+
+    /** A pick is locked in the game, visible, and still not readable for about two seconds. */
+    val hasUnreadablePick: Boolean get() = phase == DraftPhase.PICK && unreadStreak.any { it >= 10 }
 
     val currentMapInfo: DraftMapInfo? get() = currentMap
 
@@ -102,6 +118,7 @@ class DraftStateTracker {
             slots[i] = SlotState()
             banSlots[i] = SlotState()
             unlockMissCounts[i] = 0
+            unreadStreak[i] = 0
         }
         pickVotes.clear()
         banVotes.clear()
@@ -240,7 +257,9 @@ class DraftStateTracker {
             val lockedCount = blueLocked + redLocked
 
             // First Pick proven by locked picks (1-2-2-1 snake order), then locked for the draft.
-            if (!firstPickLockedByPick) {
+            // Not while a slot is covered: the missing pick would "prove" the wrong team.
+            val unknownSlot = analysis.picks.withIndex().any { (i, r) -> r.isHidden && slots[i].status != SlotStatus.LOCKED }
+            if (!firstPickLockedByPick && !unknownSlot) {
                 val proven: TeamColor? = when {
                     blueLocked == 1 && redLocked == 0 -> TeamColor.BLUE
                     redLocked == 1 && blueLocked == 0 -> TeamColor.RED
@@ -333,7 +352,13 @@ class DraftStateTracker {
             // Self-correction on locked slots: unlock after ≥ 3 frames without checkmark while still picking
             // (not when all checkmarks vanish at once = prep screen); replace a consistently different brawler.
             val prevKey = prev.brawlerKey
+            unreadStreak[i] = if (r.isLocked && r.matchedKey == null && prevKey == null) unreadStreak[i] + 1 else 0
             if (prev.status == SlotStatus.LOCKED && prevKey != null) {
+                if (r.isHidden) {
+                    // The window lies on a pick we already know: it stays.
+                    unlockMissCounts[i] = 0
+                    continue
+                }
                 if (!immediate && !r.isLocked) {
                     val isGlobalCheckmarkDrop = alreadyLockedCount >= 2 && visibleCheckmarksCount == 0
                     if (phase != DraftPhase.FINISHED && alreadyLockedCount < 6 && !isGlobalCheckmarkDrop) {

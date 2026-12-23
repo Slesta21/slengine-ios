@@ -53,7 +53,9 @@ data class SlotReading(
     val teamColorRatio: Double,
     val greenRatio: Double,
     val matchedKey: String?,
-    val matchScore: Float
+    val matchScore: Float,
+    /** Under our own window: no information. */
+    val isHidden: Boolean = false
 )
 
 data class BanReading(
@@ -78,7 +80,8 @@ data class FrameAnalysisResult(
     val mapTextVectors: List<FloatArray> = emptyList(),
     val diagnosticSummary: String = "",
     val isTransientFlash: Boolean = false,
-    val mapNameText: com.slesdrafts.slengine.vision.core.SoftText? = null
+    val mapNameText: com.slesdrafts.slengine.vision.core.SoftText? = null,
+    val areas: com.slesdrafts.slengine.vision.core.DraftAreas? = null
 ) {
     companion object {
         val EMPTY = FrameAnalysisResult(
@@ -137,7 +140,7 @@ class DraftFrameAnalyzer {
             isDraftScreen = r.isDraftScreen,
             isBanPhase = r.isBanPhase,
             isPickPhase = r.isPickPhase,
-            picks = r.picks.map { SlotReading(it.isEmpty, it.isLocked, it.teamColorRatio, it.greenRatio, it.matchedKey, it.matchScore) },
+            picks = r.picks.map { SlotReading(it.isEmpty, it.isLocked, it.teamColorRatio, it.greenRatio, it.matchedKey, it.matchScore, it.isHidden) },
             bans = r.bans.map { BanReading(it.isEmpty, it.isLocked, it.matchedKey, it.matchScore) },
             detectedFirstPick = r.detectedFirstPick,
             detectedTurnTeam = r.detectedTurnTeam,
@@ -148,6 +151,7 @@ class DraftFrameAnalyzer {
             diagnosticSummary = r.diagnosticSummary,
             isTransientFlash = r.isTransientFlash,
             mapNameText = r.mapNameText,
+            areas = r.areas,
         )
     }
 }

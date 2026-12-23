@@ -186,7 +186,11 @@ object SlengineSessionStore {
     }
 
     fun setLiveActive(active: Boolean, statusText: String) {
-        _state.update { it.copy(isLiveActive = active, statusText = statusText) }
+        _state.update { it.copy(isLiveActive = active, statusText = statusText, notice = null) }
+    }
+
+    fun setNotice(notice: com.slesdrafts.slengine.service.HudNotice?) {
+        if (_state.value.notice != notice) _state.update { it.copy(notice = notice) }
     }
 
     fun updateLiveStatus(statusText: String, diagnostic: String = "") {

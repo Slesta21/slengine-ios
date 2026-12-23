@@ -166,6 +166,14 @@ class MainScreenShotTest {
     @Test fun hudDouble() = draft(1, 2).let { hud("hud-duo", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("duo", it), account = account, pickHistory = history.take(3), settings = SlengineSettings(onlyPower11 = true, favoriteBrawlerKeys = listOf("MAX")))) }
     @Test fun hudFinished() = draft(3, 3).let { hud("hud-fertig", OverlayHudState(eloEstimate = EloEstimate(listOf(48, 31, -22, -41), true, ""), isLiveActive = true, snapshot = it, evaluation = eval("ende", it), pickHistory = history)) }
 
+    private fun covered(name: String, n: com.slesdrafts.slengine.service.HudNotice, compact: Boolean = false) = draft(2, 2).let {
+        hud(name, OverlayHudState(isLiveActive = true, notice = n, snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4), settings = SlengineSettings(compactOverlay = compact)))
+    }
+    @Test fun hudCovered() = covered("hud-verdeckt", com.slesdrafts.slengine.service.HudNotice(com.slesdrafts.slengine.service.HudNotice.Kind.PICK))
+    @Test fun hudCoveredMissing() = covered("hud-verdeckt-fehlt", com.slesdrafts.slengine.service.HudNotice(com.slesdrafts.slengine.service.HudNotice.Kind.PICK, 2, true))
+    @Test fun hudUnreadable() = covered("hud-unlesbar", com.slesdrafts.slengine.service.HudNotice(com.slesdrafts.slengine.service.HudNotice.Kind.UNREADABLE))
+    @Test fun hudCoveredCompact() = covered("hud-verdeckt-kompakt", com.slesdrafts.slengine.service.HudNotice(com.slesdrafts.slengine.service.HudNotice.Kind.BAN, 2), true)
+
     private fun saved() = listOf(1766480000000, 1766400000000).mapIndexed { i, t ->
         val d = draft(3, 3)
         SavedDraft(t, d.mapKey, d.mapName, d.modeKey, d.firstPick, blue, red, bans, bans.take(3), bans.drop(3), if (i == 0) 66 else 41, history)
