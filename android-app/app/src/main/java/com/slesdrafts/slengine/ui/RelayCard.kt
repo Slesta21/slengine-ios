@@ -17,10 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -86,12 +82,12 @@ fun RelayCard() {
     }
 
     Card(padding = 14.dp, gap = 10.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { enabled = !enabled; MirrorRelay.setEnabled(context, enabled) }) {
-            Column(Modifier.weight(1f)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.clickable { enabled = !enabled; MirrorRelay.setEnabled(context, enabled) }) {
+            GlyphIcon(Glyph.Monitor, 22.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(t("Auf den PC spiegeln", "Mirror to PC"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text(t("Dein Handy-Bild im Browser, für Discord oder OBS", "Your phone screen in the browser, for Discord or OBS"), color = SlesColors.TextMuted, fontSize = 12.5.sp)
+                Text(t("Für Discord oder OBS", "For Discord or OBS"), color = SlesColors.TextSecondary, fontSize = 13.sp)
             }
-            Spacer(Modifier.width(12.dp))
             Toggle(enabled)
         }
         if (!enabled) return@Card
@@ -120,27 +116,16 @@ fun RelayCard() {
                     color = SlesColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
-                Text(status, color = if (relay.isReceivingFrames) SlesColors.Green else SlesColors.TextMuted, fontSize = 12.sp)
+                Text(status, color = if (relay.isReceivingFrames) SlesColors.Green else SlesColors.TextSecondary, fontSize = 12.sp)
             }
             if (url != null) {
-                Box(
-                    Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(SlesColors.SurfaceElevated)
-                        .clickable { reveal = !reveal },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        contentDescription = if (reveal) t("IP verbergen", "Hide IP") else t("IP anzeigen", "Show IP"),
-                        tint = SlesColors.TextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                SquareButton(if (reveal) Glyph.EyeOff else Glyph.Eye, if (reveal) t("IP verbergen", "Hide IP") else t("IP anzeigen", "Show IP"), size = 40.dp) { reveal = !reveal }
                 Spacer(Modifier.width(6.dp))
                 Text(
                     if (copied == "") t("Kopiert", "Copied") else t("Link kopieren", "Copy link"),
                     color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(SlesColors.TextPrimary)
-                        .clickable { copy("") }.padding(horizontal = 10.dp, vertical = 6.dp)
+                        .clickable { copy("") }.padding(horizontal = 12.dp, vertical = 12.dp)
                 )
             }
         }
@@ -148,12 +133,12 @@ fun RelayCard() {
             for (q in RelayQualityProfile.entries) {
                 val sel = q == quality
                 Text(
-                    q.title,
+                    t(q.title, q.titleEn),
                     color = if (sel) Color.Black else SlesColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(6.dp))
                         .background(if (sel) SlesColors.TextPrimary else SlesColors.SurfaceElevated)
                         .clickable { quality = q; MirrorRelay.setQuality(context, q) }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 )
             }
             Spacer(Modifier.weight(1f))
@@ -163,7 +148,7 @@ fun RelayCard() {
                     color = SlesColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(SlesColors.SurfaceElevated)
                         .border(1.dp, SlesColors.Hairline, RoundedCornerShape(6.dp))
-                        .clickable { copy("/obs") }.padding(horizontal = 8.dp, vertical = 4.dp)
+                        .clickable { copy("/obs") }.padding(horizontal = 12.dp, vertical = 10.dp)
                 )
             }
         }
@@ -172,7 +157,7 @@ fun RelayCard() {
                 "Die IP bleibt verdeckt, das Auge zeigt sie. „App-Fenster ohne Leiste (.bat)“ am PC versteckt auch dort die Adresse.",
                 "Your IP stays hidden, tap the eye to show it. “App window without bar (.bat)” hides the address on the PC too."
             ),
-            color = SlesColors.TextMuted, fontSize = 12.sp
+            color = SlesColors.TextSecondary, fontSize = 12.sp
         )
         val err = relay.errorMessage
         if (!err.isNullOrEmpty()) {
@@ -181,7 +166,7 @@ fun RelayCard() {
                 Text(
                     t("Neu starten", "Restart"), color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(SlesColors.Yellow)
-                        .clickable { MirrorRelay.restart() }.padding(horizontal = 8.dp, vertical = 4.dp)
+                        .clickable { MirrorRelay.restart() }.padding(horizontal = 12.dp, vertical = 10.dp)
                 )
             }
         }

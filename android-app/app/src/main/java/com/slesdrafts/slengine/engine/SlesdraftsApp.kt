@@ -17,6 +17,14 @@ object SlesdraftsApp {
         private set
 
     @Volatile
+    var versionName: String = "0"
+        private set
+
+    @Volatile
+    var versionCode: Long = 0L
+        private set
+
+    @Volatile
     var pausedUntilMs: Long = 0L
         private set
 
@@ -25,8 +33,10 @@ object SlesdraftsApp {
     class PausedException : IOException("Slengine pausiert")
 
     /** Called once at start (from `SlengineSessionStore.init`) with the installed versionName/versionCode. */
-    fun setVersion(versionName: String?, versionCode: Long) {
-        tag = "android/${versionName ?: "0"}+$versionCode"
+    fun setVersion(name: String?, code: Long) {
+        versionName = name ?: "0"
+        versionCode = code
+        tag = "android/$versionName+$versionCode"
     }
 
     fun isSlesdraftsHost(host: String): Boolean = host == "slesdrafts.com" || host.endsWith(".slesdrafts.com")

@@ -345,5 +345,8 @@ data class OverlayHudState(
     /** Why the last evaluation failed (shown in the HUD instead of a silent "Warte auf Draft …"). */
     val evaluationError: String? = null,
     val comfortKeys: Set<String> = emptySet(),
+    /** Newer release found: its name and the download link. */
+    val updateName: String? = null,
+    val updateUrl: String? = null,
     val savedDrafts: List<com.slesdrafts.slengine.engine.SavedDraft> = emptyList()
 )

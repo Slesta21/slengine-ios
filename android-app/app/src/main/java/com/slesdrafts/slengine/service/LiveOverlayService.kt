@@ -1,5 +1,6 @@
 package com.slesdrafts.slengine.service
 
+import com.slesdrafts.slengine.model.tx
 import com.slesdrafts.slengine.model.L
 import android.app.Activity
 import android.app.Notification
@@ -151,11 +152,13 @@ class LiveOverlayService : Service() {
             startForeground(NOTIF_ID, notif)
         }
 
+        // "Start live" while it is already running: replace the old capture without its stop callback ending the new one.
+        releaseProjection()
         startVisionThread()
         showFloatingOverlayIfPermitted()
         startMediaProjection(resultCode, resultData)
 
-        SlengineSessionStore.setLiveActive(true, "Live-Erkennung aktiv · Wechsle zu Brawl Stars")
+        SlengineSessionStore.setLiveActive(true, tx("Live läuft · Öffne Brawl Stars", "Live is on · Open Brawl Stars"))
         return START_NOT_STICKY
     }
 
@@ -201,6 +204,7 @@ class LiveOverlayService : Service() {
         mp.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 mainHandler.post {
+                    if (mediaProjection !== mp) return@post
                     stopEverything()
                     stopSelf()
                 }
@@ -403,7 +407,7 @@ class LiveOverlayService : Service() {
 
         val snap = tracker.update(analysis, mapResult) ?: run {
             mainHandler.post {
-                SlengineSessionStore.updateLiveStatus("Draft erkannt · Suche Map …", analysis.diagnosticSummary)
+                SlengineSessionStore.updateLiveStatus(tx("Draft erkannt · Lese Map …", "Draft detected · Reading map …"), analysis.diagnosticSummary)
             }
             return
         }
@@ -612,6 +616,17 @@ class LiveOverlayService : Service() {
         publishHudRect()
     }
 
+    private fun releaseProjection() {
+        val mp = mediaProjection
+        mediaProjection = null
+        virtualDisplay?.release()
+        virtualDisplay = null
+        imageReader?.setOnImageAvailableListener(null, null)
+        imageReader?.close()
+        imageReader = null
+        mp?.stop()
+    }
+
     private fun stopEverything() {
         stateCollectJob?.cancel()
         stateCollectJob = null
@@ -625,12 +640,7 @@ class LiveOverlayService : Service() {
         hudNormRect = null
         hudParams = null
 
-        virtualDisplay?.release()
-        virtualDisplay = null
-        imageReader?.close()
-        imageReader = null
-        mediaProjection?.stop()
-        mediaProjection = null
+        releaseProjection()
 
         visionThread?.quitSafely()
         visionThread = null
@@ -642,7 +652,7 @@ class LiveOverlayService : Service() {
 
         tracker.reset()
         analyzer.resetCache()
-        SlengineSessionStore.setLiveActive(false, "Live-Erkennung gestoppt")
+        SlengineSessionStore.setLiveActive(false, "")
     }
 
     private fun createNotificationChannel() {
@@ -650,10 +660,10 @@ class LiveOverlayService : Service() {
             val nm = getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Slengine Live-Overlay",
+                "Slengine Live",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Live Draft-Erkennung & schwebendes Slengine-Overlay"
+                description = tx("Läuft, solange Live an ist", "Shown while Live is on")
             }
             nm.createNotificationChannel(channel)
         }
@@ -690,8 +700,8 @@ class LiveOverlayService : Service() {
     }
 
     private fun buildNotification(
-        title: String = "Slengine Live-Overlay aktiv",
-        text: String = "Erkennt Brawl Stars Drafts in Echtzeit"
+        title: String = tx("Slengine Live läuft", "Slengine Live is on"),
+        text: String = tx("Öffne Brawl Stars und starte einen Draft", "Open Brawl Stars and start a draft")
     ): Notification {
         val openIntent = Intent(this, MainActivity::class.java)
         val openPi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE)
@@ -699,12 +709,12 @@ class LiveOverlayService : Service() {
         val stopPi = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_IMMUTABLE)
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_slengine)
             .setContentTitle(title)
             .setContentText(text)
             .setOnlyAlertOnce(true)
             .setContentIntent(openPi)
-            .addAction(0, "Stoppen", stopPi)
+            .addAction(0, tx("Live stoppen", "Stop live"), stopPi)
             .setOngoing(true)
             .build()
     }

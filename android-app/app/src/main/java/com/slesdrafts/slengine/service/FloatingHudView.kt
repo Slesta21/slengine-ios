@@ -1,10 +1,14 @@
 package com.slesdrafts.slengine.service
 
+import androidx.core.graphics.drawable.toBitmap
+import coil.imageLoader
+import coil.request.ImageRequest
+import com.slesdrafts.slengine.model.tx
+import com.slesdrafts.slengine.ui.Glyph
 import com.slesdrafts.slengine.model.L
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -23,15 +27,8 @@ import com.slesdrafts.slengine.model.MapCatalog
 import com.slesdrafts.slengine.model.OverlayHudState
 import com.slesdrafts.slengine.model.PickHistoryEntry
 import com.slesdrafts.slengine.model.TeamColor
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.util.Collections
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -54,14 +51,6 @@ class FloatingHudView(
     /** A drag ended; [totalDx] is the horizontal finger travel of the whole gesture. */
     private val onDragEnded: (totalDx: Float) -> Unit = {},
 ) : View(context) {
-
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val httpClient = OkHttpClient.Builder()
-        .addInterceptor(com.slesdrafts.slengine.engine.SlesdraftsApp.interceptor)
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
 
     private val bitmapCache = object : LruCache<String, Bitmap>(120) {}
     private val inFlight = Collections.synchronizedSet(HashSet<String>())
@@ -181,9 +170,9 @@ class FloatingHudView(
         }
         val maxW = (screenWidthPx() * 0.94f).toInt()
         return if (state.settings.compactOverlay) {
-            min(maxW, dp(400f).toInt()) to dp(116f).toInt()
+            min(maxW, dp(400f).toInt()) to dp(114f).toInt()
         } else {
-            min(maxW, dp(448f).toInt()) to dp(248f).toInt()
+            min(maxW, dp(448f).toInt()) to dp(264f).toInt()
         }
     }
 
@@ -233,26 +222,17 @@ class FloatingHudView(
 
     private fun prefetchUrl(cacheId: String, url: String?) {
         if (url.isNullOrEmpty() || bitmapCache.get(cacheId) != null || !inFlight.add(cacheId)) return
-        scope.launch {
-            try {
-                val req = Request.Builder().url(url).build()
-                httpClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val bytes = resp.body?.bytes()
-                        if (bytes != null) {
-                            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                            if (bmp != null) {
-                                bitmapCache.put(cacheId, bmp)
-                                mainHandler.post { invalidate() }
-                            }
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-            } finally {
-                inFlight.remove(cacheId)
-            }
-        }
+        // Same loader as the app: pictures stay on the phone and show up at once in the next draft.
+        context.imageLoader.enqueue(
+            ImageRequest.Builder(context).data(url).allowHardware(false).size(256).target(
+                onSuccess = {
+                    inFlight.remove(cacheId)
+                    bitmapCache.put(cacheId, it.toBitmap())
+                    invalidate()
+                },
+                onError = { inFlight.remove(cacheId) }
+            ).build()
+        )
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -366,19 +346,36 @@ class FloatingHudView(
         drawResizeGrip(canvas, w, h)
     }
 
-    /** Three short diagonal strokes in the bottom-right corner; the touch zone is larger than the mark. */
+    /** Short arc hugging the bottom-right corner, outside of the cards; the touch zone is larger than the mark. */
     private fun drawResizeGrip(canvas: Canvas, w: Float, h: Float) {
         val zone = max(dp(26f), density * 26f)
         resizeGripRect.set(w - zone, h - zone, w, h)
-        strokePaint.color = cMuted
-        strokePaint.strokeWidth = density * 1.4f
+        val inset = dp(4f)
+        val d = dp(20f)
+        strokePaint.color = cLightMuted
+        strokePaint.strokeWidth = dp(2.2f)
         strokePaint.strokeCap = Paint.Cap.ROUND
-        val inset = density * 5f
-        for (i in 1..3) {
-            val o = density * 3.5f * i
-            canvas.drawLine(w - inset - o, h - inset, w - inset, h - inset - o, strokePaint)
-        }
+        canvas.drawArc(w - inset - d, h - inset - d, w - inset, h - inset, 5f, 80f, false, strokePaint)
         strokePaint.strokeCap = Paint.Cap.BUTT
+    }
+
+    private val glyphPaths = HashMap<Glyph, Path>()
+
+    /** Same icons as in the app (24x24 grid), centred on [cx]/[cy]. */
+    private fun drawGlyph(canvas: Canvas, glyph: Glyph, cx: Float, cy: Float, size: Float, color: Int) {
+        val path = glyphPaths.getOrPut(glyph) { androidx.core.graphics.PathParser.createPathFromPathData(glyph.d) }
+        val paint = if (glyph.filled) fillPaint else strokePaint
+        paint.color = color
+        strokePaint.strokeCap = Paint.Cap.ROUND
+        strokePaint.strokeJoin = Paint.Join.ROUND
+        strokePaint.strokeWidth = 2.2f
+        canvas.save()
+        canvas.translate(cx - size / 2f, cy - size / 2f)
+        canvas.scale(size / 24f, size / 24f)
+        canvas.drawPath(path, paint)
+        canvas.restore()
+        strokePaint.strokeCap = Paint.Cap.BUTT
+        strokePaint.strokeJoin = Paint.Join.MITER
     }
 
     /**
@@ -422,36 +419,37 @@ class FloatingHudView(
         val eval = state.evaluation
 
         // Action buttons on far right: [P11] [★] [≡] [—] [✕]
-        val btnH = dp(20f)
-        val btnY = pad + dp(2f)
+        val btnH = dp(26f)
+        val btnY = pad
         var rx = w - pad
 
-        fun placeBtn(widthDp: Float, rect: RectF, label: String, active: Boolean, activeColor: Int) {
+        fun placeBtn(widthDp: Float, rect: RectF, icon: Glyph?, label: String, active: Boolean) {
             val bw = dp(widthDp)
             rx -= bw
             rect.set(rx, btnY, rx + bw, btnY + btnH)
-            fillPaint.color = if (active) activeColor else cSurface
-            canvas.drawRoundRect(rect, dp(6f), dp(6f), fillPaint)
+            fillPaint.color = if (active) cWhite else cSurface
+            canvas.drawRoundRect(rect, dp(8f), dp(8f), fillPaint)
             strokePaint.color = if (active) Color.TRANSPARENT else cHairline
             strokePaint.strokeWidth = dp(0.8f)
-            canvas.drawRoundRect(rect, dp(6f), dp(6f), strokePaint)
+            canvas.drawRoundRect(rect, dp(8f), dp(8f), strokePaint)
+            if (icon != null) drawGlyph(canvas, icon, rect.centerX(), rect.centerY(), dp(14f), if (active) Color.BLACK else cWhite)
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.textSize = dp(9.5f)
             textPaint.color = if (active) Color.BLACK else cWhite
-            canvas.drawText(label, rect.centerX(), rect.centerY() + dp(3.5f), textPaint)
+            if (icon == null) canvas.drawText(label, rect.centerX(), rect.centerY() + dp(3.5f), textPaint)
             rx -= dp(4f)
         }
 
-        placeBtn(22f, btnCloseRect, "✕", false, cRed)
-        placeBtn(22f, btnMinRect, "—", false, cBlue)
-        placeBtn(24f, btnCompactRect, if (state.settings.compactOverlay) "⤢" else "⤡", false, cBlue)
+        placeBtn(28f, btnCloseRect, Glyph.Close, "", false)
+        placeBtn(28f, btnMinRect, Glyph.Minus, "", false)
+        placeBtn(28f, btnCompactRect, if (state.settings.compactOverlay) Glyph.Grow else Glyph.Shrink, "", false)
         if (state.settings.favoriteBrawlerKeys.isNotEmpty()) {
-            placeBtn(28f, btnFavRect, "★", state.settings.onlyFavorites, cYellow)
+            placeBtn(28f, btnFavRect, Glyph.Star, "", state.settings.onlyFavorites)
         } else {
             btnFavRect.setEmpty()
         }
         if (state.account?.ownedP11Keys?.isNotEmpty() == true) {
-            placeBtn(30f, btnP11Rect, "P11", state.settings.onlyPower11, cGreen)
+            placeBtn(32f, btnP11Rect, null, "P11", state.settings.onlyPower11)
         } else {
             btnP11Rect.setEmpty()
         }
@@ -467,16 +465,14 @@ class FloatingHudView(
             textPaint.color = cWhite
             textPaint.textSize = dp(12f)
             val shownMap = MapCatalog.displayName(snap.mapKey, snap.mapName)
-            val title = if (state.newDraftBannerMap != null) "★ $shownMap" else shownMap
-            canvas.drawText(ellipsize(title, rx - lx - dp(6f)), lx, pad + dp(12f), textPaint)
+            canvas.drawText(ellipsize(shownMap, rx - lx - dp(6f)), lx, pad + dp(12f), textPaint)
 
-            // iOS subline: "MODE · Pick n/6 · Blau FP" in the mode colour
+            // iOS subline: "Mode · Pick n/6 · Blau FP"
             val eng = state.settings.english
-            val mode = com.slesdrafts.slengine.model.GameMode.fromKey(snap.modeKey)
-            textPaint.color = mode?.let { it.accentHex.toInt() } ?: cMuted
+            textPaint.color = cLightMuted
             textPaint.textSize = dp(9f)
             val sub = buildString {
-                append((MapCatalog.mapForKey(snap.mapKey)?.modeDisplayName ?: snap.modeKey).uppercase())
+                append((MapCatalog.mapForKey(snap.mapKey)?.modeDisplayName ?: snap.modeKey))
                 append(" · ")
                 append(when (snap.phase) {
                     DraftPhase.BAN -> if (eng) L("Ban Phase") else "Ban-Phase"
@@ -487,7 +483,7 @@ class FloatingHudView(
                 append(" · ")
                 append(if (snap.firstPick == TeamColor.BLUE) (if (eng) L("Blue FP") else "Blau FP") else (if (eng) L("Red FP") else "Rot FP"))
             }
-            canvas.drawText(sub, lx, pad + dp(23f), textPaint)
+            canvas.drawText(ellipsize(sub, rx - lx - dp(6f)), lx, pad + dp(23f), textPaint)
         } else {
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.color = cWhite
@@ -496,7 +492,7 @@ class FloatingHudView(
         }
 
         // Winrate progress bar across bottom of header
-        val barTop = pad + dp(30f)
+        val barTop = pad + dp(33f)
         val bluePct = eval?.bluePercent ?: 50
         val redPct = 100 - bluePct
         val barLeft = pad + dp(30f)
@@ -518,7 +514,7 @@ class FloatingHudView(
         fillPaint.color = cRed
         canvas.drawRoundRect(RectF(splitX + dp(1f), barTop, barRight, barTop + dp(4.5f)), dp(2.5f), dp(2.5f), fillPaint)
 
-        return barTop + dp(10f)
+        return barTop + dp(11f)
     }
 
     private fun drawStandardHud(canvas: Canvas, w: Float, h: Float) {
@@ -709,7 +705,8 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.color = cInk
             textPaint.textSize = u(18f)
-            canvas.drawText(ellipsize("$topName + ${top.partnerName}", hero.right - heroTextX - u(118f)), heroTextX, hero.top + u(36f), textPaint)
+            canvas.drawText(ellipsize(topName, hero.right - heroTextX - u(118f)), heroTextX, hero.top + u(32f), textPaint)
+            canvas.drawText(ellipsize("+ ${top.partnerName}", hero.right - heroTextX - u(118f)), heroTextX, hero.top + u(54f), textPaint)
         } else {
             val p = RectF(hero.left + u(12f), hero.top + u(12f), hero.left + u(90f), hero.top + u(90f))
             drawRoundedBitmap(canvas, bitmapCache.get("b:$topKey"), p, u(16f), Color.parseColor("#FFE6E6E6"), topName.take(2))
@@ -739,7 +736,7 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.color = cDarkMuted
             textPaint.textSize = u(13f)
-            canvas.drawText(ellipsize(reason, hero.right - heroTextX - u(12f)), heroTextX, hero.top + u(66f), textPaint)
+            canvas.drawText(ellipsize(reason, hero.right - heroTextX - u(12f)), heroTextX, hero.top + u(if (hasPartner) 76f else 66f), textPaint)
         }
 
         // Footer strip: counter warning, else the rating of the hovered brawler (iOS 753a305)
@@ -832,11 +829,11 @@ class FloatingHudView(
             textPaint.color = cWhite
             textPaint.textSize = titleSize
             val hasReason = alt.reason.isNotEmpty() && rowH > u(50f)
-            canvas.drawText(ellipsize(title, nameW), nameX, if (hasReason) row.top + u(27f) else row.centerY() + titleSize * 0.36f, textPaint)
+            canvas.drawText(ellipsize(title, nameW), nameX, if (hasReason) row.centerY() - u(2f) else row.centerY() + titleSize * 0.36f, textPaint)
             if (hasReason) {
                 textPaint.color = cLightMuted
                 textPaint.textSize = u(12f)
-                canvas.drawText(ellipsize(alt.reason, nameW), nameX, row.top + u(46f), textPaint)
+                canvas.drawText(ellipsize(alt.reason, nameW), nameX, row.centerY() + u(16f), textPaint)
             }
         }
     }
@@ -1135,7 +1132,7 @@ class FloatingHudView(
                 textPaint.textAlign = Paint.Align.CENTER
                 textPaint.color = cMuted
                 textPaint.textSize = dp(12f)
-                canvas.drawText(if (isActiveTurn && i == picks.size) "•••" else "?", sRect.centerX(), sRect.centerY() + dp(4f), textPaint)
+                canvas.drawText(if (isActiveTurn && i == picks.size) "•••" else pickNumber(accent == cBlue, i), sRect.centerX(), sRect.centerY() + dp(4f), textPaint)
             }
         }
 
@@ -1152,9 +1149,19 @@ class FloatingHudView(
                 drawBanBadge(canvas, br.right - miniS * 0.22f, br.bottom - miniS * 0.22f, miniS * 0.24f)
             } else {
                 fillPaint.color = cBg
-                canvas.drawRoundRect(br, dp(4f), dp(4f), fillPaint)
+                canvas.drawRoundRect(br, dp(5f), dp(5f), fillPaint)
+                strokePaint.color = cHairline
+                strokePaint.strokeWidth = dp(0.8f)
+                canvas.drawRoundRect(br, dp(5f), dp(5f), strokePaint)
             }
         }
+    }
+
+    /** Position in the pick order (1–6) of an open slot. */
+    private fun pickNumber(blue: Boolean, slot: Int): String {
+        val order = state.snapshot?.pickOrder ?: return ""
+        val team = if (blue) TeamColor.BLUE else TeamColor.RED
+        return order.indices.filter { order[it] == team }.getOrNull(slot)?.let { "${it + 1}" } ?: ""
     }
 
     /** Same grade icon as the website and the app (12x12 grid). */
@@ -1194,41 +1201,58 @@ class FloatingHudView(
         val cy = topY + dp(4f)
         val pSize = dp(44f)
 
-        if (eval == null || eval.picks.isEmpty()) {
+        val snap = state.snapshot
+        val ban = snap?.phase == DraftPhase.BAN
+        // Never show a suggestion of the previous turn or map.
+        val current = eval != null && snap != null && eval.mapKey == snap.mapKey && (ban || eval.activeTeam == snap.currentTurnTeam)
+        val bans = if (current && ban) eval!!.bans else emptyList()
+        val picks = if (current && !ban) eval!!.picks else emptyList()
+        if (bans.isEmpty() && picks.isEmpty()) {
+            val done = snap?.phase == DraftPhase.FINISHED && eval?.bo3BlueSetPercent != null
             textPaint.textAlign = Paint.Align.CENTER
-            textPaint.color = cMuted
-            textPaint.textSize = dp(11f)
-            canvas.drawText(state.statusText, w / 2f, topY + (h - topY) / 2f, textPaint)
+            textPaint.color = if (done) cWhite else cLightMuted
+            textPaint.textSize = dp(if (done) 14f else 11f)
+            val text = if (done) tx("Satz-Chance", "Set chance") + " ${eval!!.bo3BlueSetPercent}%" else state.evaluationError ?: state.statusText
+            canvas.drawText(ellipsize(text, w - pad * 2f), w / 2f, topY + (h - topY) / 2f, textPaint)
             return
         }
-        val topPick = eval.picks.first()
-
+        val best = picks.firstOrNull()
+        val topKey = best?.key ?: bans.first().key
+        val topName = best?.displayName ?: bans.first().displayName
         val p1 = RectF(pad, cy, pad + pSize, cy + pSize)
-        drawRoundedBitmap(canvas, bitmapCache.get("b:${topPick.key}"), p1, dp(9f), cSurface, topPick.displayName.take(2))
-        var lx = p1.right + dp(6f)
-        if (!topPick.partnerKey.isNullOrEmpty()) {
+        drawRoundedBitmap(canvas, bitmapCache.get("b:$topKey"), p1, dp(9f), cSurface, topName.take(2))
+        var lx = p1.right + dp(8f)
+        if (!best?.partnerKey.isNullOrEmpty()) {
             val p2 = RectF(p1.right + dp(3f), cy, p1.right + dp(3f) + pSize, cy + pSize)
-            drawRoundedBitmap(canvas, bitmapCache.get("b:${topPick.partnerKey}"), p2, dp(9f), cSurface, (topPick.partnerName ?: "?").take(2))
-            lx = p2.right + dp(6f)
+            drawRoundedBitmap(canvas, bitmapCache.get("b:${best!!.partnerKey}"), p2, dp(9f), cSurface, (best.partnerName ?: "?").take(2))
+            lx = p2.right + dp(8f)
         }
-
-        val title = if (!topPick.partnerName.isNullOrEmpty()) "${topPick.displayName} + ${topPick.partnerName}" else topPick.displayName
-        textPaint.textAlign = Paint.Align.LEFT
-        textPaint.color = cWhite
-        textPaint.textSize = dp(13f)
-        canvas.drawText(ellipsize(title, w * 0.45f), lx, cy + dp(18f), textPaint)
-        textPaint.color = if (eval.activeTeam == TeamColor.RED) cRed else cGreen
-        textPaint.textSize = dp(12f)
-        canvas.drawText("#1 · ${topPick.winPercent}%", lx, cy + dp(35f), textPaint)
-
-        // Top 2 alternatives on right side
+        // Alternatives on the right side
         var rx = w - pad
-        for (alt in eval.picks.drop(1).take(2).reversed()) {
+        for ((key, name) in (if (best != null) picks.drop(1).take(3).map { it.key to it.displayName } else bans.drop(1).take(3).map { it.key to it.displayName }).reversed()) {
             val s = dp(34f)
             rx -= s
-            val ar = RectF(rx, cy + dp(4f), rx + s, cy + dp(4f) + s)
-            drawRoundedBitmap(canvas, bitmapCache.get("b:${alt.key}"), ar, dp(8f), cSurface, alt.displayName.take(2))
-            rx -= dp(6f)
+            drawRoundedBitmap(canvas, bitmapCache.get("b:$key"), RectF(rx, cy + dp(5f), rx + s, cy + dp(5f) + s), dp(8f), cSurface, name.take(2))
+            rx -= dp(5f)
+        }
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.color = cWhite
+        textPaint.textSize = dp(14f)
+        val title = if (!best?.partnerName.isNullOrEmpty()) "$topName + ${best!!.partnerName}" else topName
+        canvas.drawText(ellipsize(title, rx - lx - dp(4f)), lx, cy + dp(19f), textPaint)
+        textPaint.textSize = dp(13f)
+        if (best != null) {
+            val before = if (eval!!.activeTeam == TeamColor.RED) 1.0 - eval.blueWinChance else eval.blueWinChance
+            val g = formatPoints(best.shownChance - before)
+            textPaint.color = if (g.startsWith("\u2212")) cRed else cGreen
+            canvas.drawText(g, lx, cy + dp(37f), textPaint)
+            val gw = textPaint.measureText(g)
+            textPaint.color = cLightMuted
+            textPaint.textSize = dp(10.5f)
+            if (eval.activeTeam == TeamColor.RED) canvas.drawText(ellipsize(tx("Gegner", "Enemy"), rx - lx - gw - dp(10f)), lx + gw + dp(6f), cy + dp(37f), textPaint)
+        } else {
+            textPaint.color = cYellow
+            canvas.drawText(tx("Bester Ban", "Best ban"), lx, cy + dp(37f), textPaint)
         }
     }
 

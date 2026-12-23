@@ -1,0 +1,47 @@
+package com.slesdrafts.testscreen;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.BitmapFactory;
+import android.os.Bundle;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.ImageView;
+
+import java.io.IOException;
+import java.io.InputStream;
+
+/** Full-screen picture from the assets; the file name comes with the intent ("image"). */
+public class ScreenActivity extends Activity {
+    private ImageView view;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        view = new ImageView(this);
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        view.setBackgroundColor(0xFF000000);
+        view.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        WindowManager.LayoutParams p = getWindow().getAttributes();
+        p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        getWindow().setAttributes(p);
+        setContentView(view);
+        show(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        show(intent);
+    }
+
+    private void show(Intent intent) {
+        String name = intent.getStringExtra("image");
+        if (name == null) return;
+        try (InputStream in = getAssets().open(name)) {
+            view.setImageBitmap(BitmapFactory.decodeStream(in));
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}

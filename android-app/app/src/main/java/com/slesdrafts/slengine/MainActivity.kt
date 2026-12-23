@@ -1,5 +1,14 @@
 package com.slesdrafts.slengine
 
+import android.content.ActivityNotFoundException
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.media.projection.MediaProjectionConfig
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import com.slesdrafts.slengine.model.tx
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -34,11 +43,13 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) {
         hasOverlayPermission = Settings.canDrawOverlays(this)
+        // The user tapped "Start live" to get here: go on without a second tap.
+        if (hasOverlayPermission) startLiveFlow()
     }
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { }
+    ) { askForCapture() } // Live also works without the notification.
 
     private val screenCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -58,14 +69,10 @@ class MainActivity : ComponentActivity() {
     ) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
         lifecycleScope.launch {
-            screenshotFeedback = "Analysiere Screenshot …"
-            val bmp = try {
-                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-            } catch (_: Exception) {
-                null
-            }
+            screenshotFeedback = tx("Liest den Screenshot …", "Reading the screenshot …")
+            val bmp = withContext(Dispatchers.IO) { loadScreenshot(uri) }
             if (bmp == null) {
-                screenshotFeedback = "Screenshot konnte nicht geladen werden."
+                screenshotFeedback = tx("Das Bild konnte nicht geladen werden.", "The image could not be loaded.")
                 return@launch
             }
             screenshotFeedback = try {
@@ -77,17 +84,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         SlengineSessionStore.init(this)
         hasOverlayPermission = Settings.canDrawOverlays(this)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED
-            ) {
-                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
 
         setContent {
             val st by SlengineSessionStore.state.collectAsState()
@@ -99,7 +99,9 @@ class MainActivity : ComponentActivity() {
                         onRequestOverlayPermission = { openOverlayPermissionSettings() },
                         onStartLive = { startLiveFlow() },
                         onStopLive = { LiveOverlayService.stop(this) },
-                        onPickScreenshot = { screenshotPickerLauncher.launch("image/*") }
+                        onPickScreenshot = { screenshotPickerLauncher.launch("image/*") },
+                        onOpenGame = { openGame() },
+                        onOpenUrl = { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
                     )
                 )
             }
@@ -116,7 +118,11 @@ class MainActivity : ComponentActivity() {
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
             Uri.parse("package:$packageName")
         )
-        overlayPermLauncher.launch(intent)
+        try {
+            overlayPermLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            overlayPermLauncher.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }
     }
 
     private fun startLiveFlow() {
@@ -124,7 +130,46 @@ class MainActivity : ComponentActivity() {
             openOverlayPermissionSettings()
             return
         }
+        val needsNotice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !getPreferences(MODE_PRIVATE).getBoolean("asked_notice", false)
+        if (needsNotice) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("asked_notice", true).apply()
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else askForCapture()
+    }
+
+    private fun askForCapture() {
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+        // Android 14+ would offer "a single app" first; the draft needs the whole screen.
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else mpm.createScreenCaptureIntent()
+        screenCaptureLauncher.launch(intent)
+    }
+
+    private fun openGame() {
+        val game = packageManager.getLaunchIntentForPackage("com.supercell.brawlstars")
+        if (game != null) open(game) else screenshotFeedback = tx("Brawl Stars ist nicht installiert.", "Brawl Stars is not installed.")
+    }
+
+    private fun open(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+        }
+    }
+
+    /** Large photos are loaded smaller: the recognition works on about 1600 px anyway. */
+    private fun loadScreenshot(uri: Uri): Bitmap? = try {
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, size) }
+        val o = BitmapFactory.Options()
+        while (maxOf(size.outWidth, size.outHeight) / (o.inSampleSize.coerceAtLeast(1) * 2) >= 1600) o.inSampleSize = o.inSampleSize.coerceAtLeast(1) * 2
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) }
+    } catch (_: Exception) {
+        null
+    } catch (_: OutOfMemoryError) {
+        null
     }
 }

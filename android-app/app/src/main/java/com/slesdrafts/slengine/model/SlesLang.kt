@@ -23,6 +23,9 @@ object SlesLang {
 
     val current: String @Synchronized get() = code
 
+    /** First start: the phone's language if the app has it, else English. */
+    fun deviceLanguage(tag: String = java.util.Locale.getDefault().language): String = all.firstOrNull { it.first == tag }?.first ?: "en"
+
     fun init(context: Context) {
         if (file == null) load(context.assets.open("sprachen.json").use { it.readBytes().toString(Charsets.UTF_8) })
     }
@@ -99,6 +102,9 @@ object SlesLang {
         return null
     }
 }
+
+/** German / English text outside of Compose, in the chosen app language. */
+fun tx(de: String, en: String): String = if (SlesLang.current == "de") de else SlesLang.translate(en)
 
 /** English text in the chosen app language. Untranslated texts stay English. */
 fun L(english: String): String = SlesLang.translate(english)

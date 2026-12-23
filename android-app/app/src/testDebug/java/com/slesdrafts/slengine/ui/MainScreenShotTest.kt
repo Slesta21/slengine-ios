@@ -38,7 +38,7 @@ import java.io.File
 
 /**
  * Renders the real screens from real server answers. With SLES_SHOTS=<dir> the pictures are saved there,
- * with SLES_PORTRAITS=<dir> brawler portraits come from local files (`<brawlifyId>.png`).
+ * with SLES_PORTRAITS / SLES_FIGURES / SLES_MAPS=<dir> the pictures come from local files (`<brawlifyId>.png`).
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -51,11 +51,12 @@ class MainScreenShotTest {
     private val bans = listOf("MORTIS", "CROW", "EDGAR", "GRAY", "PIPER")
 
     @Before fun images() {
-        val dir = System.getenv("SLES_PORTRAITS")
+        fun dir(url: String) = System.getenv(if ("/model/" in url || "/figur-" in url) "SLES_FIGURES" else if ("/maps/" in url) "SLES_MAPS" else "SLES_PORTRAITS") ?: "/nirgends"
+        com.slesdrafts.slengine.model.FigureCatalog.load(File("src/main/assets/figuren.json").readText())
         val ctx = ApplicationProvider.getApplicationContext<Application>()
         Coil.setImageLoader(
             ImageLoader.Builder(ctx).allowHardware(false).dispatcher(Dispatchers.Unconfined).interceptorDispatcher(Dispatchers.Unconfined).components {
-                add(Mapper<String, File> { url, _ -> if (url.startsWith("http")) File(dir ?: "/nirgends", url.substringAfterLast('/')) else null })
+                add(Mapper<String, File> { url, _ -> if (url.startsWith("http")) File(dir(url), url.substringAfterLast('/')) else null })
             }.build()
         )
     }
@@ -81,8 +82,8 @@ class MainScreenShotTest {
 
     private val account = ConnectedAccount("TEST", "Testspieler", 61234, 9400, 7, mapOf("MANDY" to 11, "MAX" to 11), emptySet())
 
-    private fun shot(name: String, state: OverlayHudState, expect: String, panel: Panel = Panel.None, manual: Boolean = false) {
-        rule.setContent { SlengineTheme(state.settings.english, state.settings.language) { MainContent(state, true, null, MainActions(), panel, manual) } }
+    private fun shot(name: String, state: OverlayHudState, expect: String, panel: Panel = Panel.None, manual: Boolean = false, tab: Tab = Tab.Draft) {
+        rule.setContent { SlengineTheme(state.settings.english, state.settings.language) { MainContent(state, true, null, MainActions(), panel, manual, tab) } }
         rule.waitForIdle()
         assertTrue("„$expect“ fehlt", rule.onAllNodesWithText(expect, substring = true).fetchSemanticsNodes().isNotEmpty())
         val out = System.getenv("SLES_SHOTS") ?: return
@@ -92,16 +93,20 @@ class MainScreenShotTest {
         File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    @Test fun connect() = shot("ich-neu", OverlayHudState(), "Dein Profil", tab = Tab.Me)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun waiting() = shot("warten", OverlayHudState(isLiveActive = true, updateName = "1.1.99", updateUrl = "x"), "Live läuft")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun startPhone() = shot("start-handy", OverlayHudState(), "Live gelesen")
+    @Test @Config(qualifiers = "w820dp-h1180dp-xhdpi") fun tablet() = draft(2, 2).let { shot("tablet", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4)), "Matchups") }
     @Test fun start() = shot("start", OverlayHudState(snapshot = draft(0, 0, 0)), "Live gelesen")
 
     @Test fun live() {
         val d = draft(2, 2)
-        shot("live", OverlayHudState(isLiveActive = true, statusText = "Liest den Draft", snapshot = d, evaluation = eval("pick", d), pickHistory = history.take(4), account = account), "Bester Zug".uppercase())
+        shot("live", OverlayHudState(isLiveActive = true, statusText = "Liest den Draft", snapshot = d, evaluation = eval("pick", d), pickHistory = history.take(4), account = account), "BESTER ZUG")
     }
 
     @Test fun double() {
         val d = draft(1, 2)
-        shot("duo", OverlayHudState(snapshot = d, evaluation = eval("duo", d), pickHistory = history.take(3)), "Von Hand".let { "Beste" })
+        shot("duo", OverlayHudState(snapshot = d, evaluation = eval("duo", d), pickHistory = history.take(3)), "Weitere Picks")
     }
 
     @Test fun enemyEnglish() {
@@ -124,7 +129,7 @@ class MainScreenShotTest {
     @Test fun japanese() = live("ja", "%")
     @Test fun arabic() = live("ar", "%")
     @Test fun spanishStart() = language("es") { shot("start-es", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("es")), "Manual") }
-    @Test fun ukrainianSettings() = language("uk") { shot("einst-uk", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("uk")), "Українська", Panel.Settings) }
+    @Test fun ukrainianSettings() = language("uk") { shot("einst-uk", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("uk")), "Українська", tab = Tab.Settings) }
 
     @Test fun hudTurkish() = language("tr") {
         val d = draft(2, 2)
@@ -134,7 +139,7 @@ class MainScreenShotTest {
     @Test fun ban() {
         val d = draft(0, 0, 3)
         val b = listOf("THUNDERFROGS", "VINCE", "EDGAR", "BROCK").map { BanRecommendation(it, BrawlerCatalog.displayName(it), "stark auf dieser Map", 0.2) }
-        shot("ban", OverlayHudState(snapshot = d, evaluation = eval("ban", d).copy(picks = emptyList(), bans = b)), "GUTE BANS")
+        shot("ban", OverlayHudState(snapshot = d, evaluation = eval("ban", d).copy(picks = emptyList(), bans = b)), "Gute Bans")
     }
 
     @Test fun finished() {
@@ -157,6 +162,8 @@ class MainScreenShotTest {
     }
 
     @Test fun hudPick() = draft(2, 2).let { hud("hud-pick", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4))) }
+    @Test fun hudCompact() = draft(2, 2).let { hud("hud-kompakt", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("pick", it), account = account, settings = SlengineSettings(compactOverlay = true, favoriteBrawlerKeys = listOf("MAX")))) }
+    @Test fun hudDouble() = draft(1, 2).let { hud("hud-duo", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("duo", it), account = account, pickHistory = history.take(3), settings = SlengineSettings(onlyPower11 = true, favoriteBrawlerKeys = listOf("MAX")))) }
     @Test fun hudFinished() = draft(3, 3).let { hud("hud-fertig", OverlayHudState(eloEstimate = EloEstimate(listOf(48, 31, -22, -41), true, ""), isLiveActive = true, snapshot = it, evaluation = eval("ende", it), pickHistory = history)) }
 
     private fun saved() = listOf(1766480000000, 1766400000000).mapIndexed { i, t ->
@@ -164,12 +171,12 @@ class MainScreenShotTest {
         SavedDraft(t, d.mapKey, d.mapName, d.modeKey, d.firstPick, blue, red, bans, bans.take(3), bans.drop(3), if (i == 0) 66 else 41, history)
     }
 
-    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun historySheet() = shot("verlauf", OverlayHudState(snapshot = draft(0, 0, 0), savedDrafts = saved()), "Letzte Drafts", Panel.History)
-    @Test @Config(qualifiers = "w400dp-h1250dp-xhdpi") fun settingsSheet() = shot("einstellungen", OverlayHudState(snapshot = draft(0, 0, 0), account = account), "Einstellungen", Panel.Settings)
-    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun accountSheet() = shot("account", OverlayHudState(snapshot = draft(0, 0, 0), account = account), "Masters", Panel.Account)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun historyPage() = shot("verlauf", OverlayHudState(snapshot = draft(0, 0, 0), savedDrafts = saved()), "Letzte Drafts", tab = Tab.History)
+    @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun settingsPage() = shot("einstellungen", OverlayHudState(snapshot = draft(0, 0, 0), account = account), "Einstellungen", tab = Tab.Settings)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun mePage() = shot("account", OverlayHudState(snapshot = draft(0, 0, 0), account = account), "Masters", tab = Tab.Me)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun mapSheet() = shot("map", OverlayHudState(snapshot = draft(0, 0, 0)), "Map wählen", Panel.Map)
     @Test @Config(qualifiers = "w320dp-h1500dp-xhdpi") fun narrow() {
         val d = draft(2, 2)
-        shot("schmal", OverlayHudState(snapshot = d, evaluation = eval("pick", d), pickHistory = history.take(4)), "Neuer Draft".let { "Matchups" })
+        shot("schmal", OverlayHudState(snapshot = d, evaluation = eval("pick", d), pickHistory = history.take(4)), "Matchups")
     }
 }

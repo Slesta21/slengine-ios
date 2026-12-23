@@ -1,0 +1,303 @@
+package com.slesdrafts.slengine.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.slesdrafts.slengine.engine.SavedDraft
+import com.slesdrafts.slengine.engine.SlesdraftsApp
+import com.slesdrafts.slengine.engine.Updates
+import com.slesdrafts.slengine.model.ConnectedAccount
+import com.slesdrafts.slengine.model.L
+import com.slesdrafts.slengine.model.MapCatalog
+import com.slesdrafts.slengine.model.OverlayHudState
+import com.slesdrafts.slengine.model.RankedRank
+import com.slesdrafts.slengine.model.SlengineSettings
+import com.slesdrafts.slengine.model.SlengineStyle
+import com.slesdrafts.slengine.model.SlesLang
+import com.slesdrafts.slengine.model.TeamColor
+import com.slesdrafts.slengine.model.teamAccuracy
+import java.text.DateFormat
+import java.text.NumberFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.launch
+
+@Composable
+private fun Page(content: LazyListScope.() -> Unit) =
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 18.dp, 12.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+
+@Composable
+private fun PageTitle(text: String, sub: String? = null) {
+    Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(text, fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-1.2).sp, fontWeight = FontWeight.Bold)
+        if (sub != null) Text(sub, color = SlesColors.TextSecondary, fontSize = 15.sp, lineHeight = 21.sp)
+    }
+}
+
+@Composable
+fun HistoryPage(drafts: List<SavedDraft>, onOpen: (SavedDraft) -> Unit, onDelete: (Long) -> Unit) {
+    val en = LocalEnglish.current
+    val lang = LocalLang.current
+    Page {
+        item("title") { PageTitle(t("Letzte Drafts", "Recent drafts"), if (drafts.isEmpty()) t("Fertige Drafts landen hier.", "Finished drafts are saved here.") else null) }
+        items(drafts, key = { it.timeMs }) { d ->
+            Card(Modifier.clickable { onOpen(d) }, padding = 14.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MapThumb(MapCatalog.mapForKey(d.mapKey), 34.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(d.mapName, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val acc = teamAccuracy(d.history, TeamColor.BLUE)
+                        Text(
+                            DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.forLanguageTag(lang)).format(Date(d.timeMs)) +
+                                if (acc != null) "\n" + (if (en) L("accuracy") else "Genauigkeit") + " $acc %" else "",
+                            color = SlesColors.TextSecondary, fontSize = 12.5.sp, lineHeight = 17.sp
+                        )
+                    }
+                    Text("${d.bluePercent}%", color = if (d.bluePercent >= 50) SlesColors.Blue else SlesColors.Red, fontSize = 24.sp, letterSpacing = (-0.8).sp, fontWeight = FontWeight.Bold)
+                    SquareButton(Glyph.Trash, t("Löschen", "Delete"), tint = SlesColors.TextSecondary) { onDelete(d.timeMs) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    d.blue.forEach { BrawlerPortrait(it, Modifier.weight(1f), corner = 11.dp, borderColor = SlesColors.Blue) }
+                    Text("vs", color = SlesColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 2.dp))
+                    d.red.forEach { BrawlerPortrait(it, Modifier.weight(1f), corner = 11.dp, borderColor = SlesColors.Red) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MePage(
+    state: OverlayHudState, onConnect: suspend (String) -> Result<ConnectedAccount>, onDisconnect: () -> Unit,
+    onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onFavorites: () -> Unit, onComfort: () -> Unit
+) {
+    val account = state.account
+    val settings = state.settings
+    Page {
+        if (account == null) {
+            item("title") { PageTitle(t("Dein Profil", "Your profile"), t("Mit deinem Tag kennt die Slengine deine Power 11, deinen Platz im Draft und dein Elo.", "With your tag, Slengine knows your Power 11, your draft slot and your Elo.")) }
+            item("connect") { ConnectForm(onConnect) }
+        } else {
+            item("title") {
+                val rank = RankedRank.of(account.rankedElo)
+                Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (rank != null) OfficialImage(rank.asset, 72.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(account.name, fontSize = 30.sp, lineHeight = 34.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(listOfNotNull(rank?.name(LocalEnglish.current), "#${account.tag}").joinToString(" · "), color = SlesColors.TextSecondary, fontSize = 15.sp)
+                    }
+                }
+            }
+            item("stats") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Stat("Elo", account.rankedElo?.let(::grouped) ?: "–", Modifier.weight(1f))
+                    Stat("Power 11", account.ownedP11Keys.size.toString(), Modifier.weight(1f))
+                    Stat(t("Trophäen", "Trophies"), grouped(account.trophies), Modifier.weight(1f))
+                }
+            }
+        }
+        item("brawlers") {
+            Card(padding = 0.dp, gap = 0.dp) {
+                BrawlerRow(t("Favoriten", "Favorites"), t("Nur sie vorschlagen, wenn du willst", "Suggest only these if you like"), settings.favoriteBrawlerKeys, onFavorites)
+                Hairline()
+                BrawlerRow(t("Komfort-Brawler", "Comfort brawlers"), t("Zählen bei der Pick-Note milder", "Graded more gently"), state.comfortKeys.toList(), onComfort)
+            }
+        }
+        item("filters") {
+            Card(padding = 14.dp, gap = 4.dp) {
+                if (account != null) ToggleRow(t("Nur Power 11", "Only Power 11"), settings.onlyPower11) { v -> onUpdate { it.copy(onlyPower11 = v) } }
+                ToggleRow(t("Nur Favoriten bei meinem Pick", "Only favorites on my pick"), settings.onlyFavorites) { v -> onUpdate { it.copy(onlyFavorites = v) } }
+            }
+        }
+        if (account != null) item("off") { ActionButton(t("Profil trennen", "Disconnect profile"), Modifier.fillMaxWidth(), onClick = onDisconnect) }
+    }
+}
+
+private fun grouped(v: Int): String = NumberFormat.getIntegerInstance(Locale.forLanguageTag(SlesLang.current)).format(v)
+
+@Composable
+private fun BrawlerRow(title: String, sub: String, keys: List<String>, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(sub, color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 17.sp)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) { keys.take(3).forEach { BrawlerPortrait(it, size = 32.dp, corner = 10.dp, borderColor = SlesColors.Surface, borderWidth = 2.dp) } }
+        if (keys.size > 3) Text("+${keys.size - 3}", color = SlesColors.TextSecondary, fontSize = 13.sp)
+        GlyphIcon(Glyph.Down, 16.dp, SlesColors.TextSecondary, Modifier.rotate(-90f))
+    }
+}
+
+@Composable
+private fun ConnectForm(onConnect: suspend (String) -> Result<ConnectedAccount>) {
+    var tag by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val failed = t("Verbindung fehlgeschlagen.", "Connection failed.")
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SearchField(tag, "#2PP8Y9QR", Modifier.fillMaxWidth(), leading = Glyph.Person) { tag = it; error = null }
+        Text(t("Dein Tag steht in Brawl Stars im Profil unter deinem Namen.", "Your tag is on your Brawl Stars profile, below your name."), color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 4.dp))
+        error?.let { Text(it, color = SlesColors.Red, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp)) }
+        ActionButton(if (loading) t("Lädt …", "Loading …") else t("Verbinden", "Connect"), Modifier.fillMaxWidth(), primary = true, enabled = !loading && tag.trim().length >= 3) {
+            scope.launch {
+                loading = true
+                onConnect(tag).onFailure { error = it.message ?: failed }
+                loading = false
+            }
+        }
+    }
+}
+
+@Composable
+private fun Stat(label: String, value: String, modifier: Modifier) {
+    Column(modifier.clip(RoundedCornerShape(13.dp)).background(SlesColors.Surface).border(1.dp, SlesColors.Hairline, RoundedCornerShape(13.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, color = SlesColors.TextSecondary, fontSize = 12.5.sp)
+        Text(value, fontSize = 20.sp, letterSpacing = (-0.5).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
+fun SettingsPage(state: OverlayHudState, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onOpenUrl: (String) -> Unit) {
+    val settings = state.settings
+    val en = settings.english
+    var more by rememberSaveable { mutableStateOf(false) }
+    Page {
+        item("title") { PageTitle(t("Einstellungen", "Settings")) }
+        item("lang") {
+            Card(padding = 14.dp) {
+                GroupTitle(t("Sprache", "Language"))
+                SlesLang.all.chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { (code, name) -> Pill(name, settings.language == code, Modifier.weight(1f)) { onUpdate { it.withLanguage(code) } } }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+        item("style") {
+            Card(padding = 14.dp) {
+                GroupTitle(t("Stil", "Style"))
+                SlengineStyle.entries.chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { s -> Pill(if (en) L(s.labelEn) else s.labelDe, settings.style == s, Modifier.weight(1f)) { onUpdate { it.copy(style = s) } } }
+                    }
+                }
+                GroupTitle(t("Spieldaten", "Game data"))
+                Segmented(listOf("Ranked + Pro", "Pro"), if (settings.model == "pro") 1 else 0, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(model = if (i == 1) "pro" else "kombi") } }
+            }
+        }
+        item("overlay") {
+            Card(padding = 14.dp, gap = 4.dp) {
+                GroupTitle(t("Schwebendes Fenster", "Floating window"))
+                ToggleRow(t("Kompakt anzeigen", "Show compact"), settings.compactOverlay) { v -> onUpdate { it.copy(compactOverlay = v) } }
+                Text(t("Größe ändern: Fenster mit zwei Fingern ziehen. Weglegen: an den rechten Rand wischen.", "Resize it with two fingers. Put it aside by swiping it to the right edge."), color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+        }
+        item("more") {
+            Card(padding = 14.dp) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable { more = !more }, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        GroupTitle(t("Genauer einstellen", "Fine-tune"))
+                        Text(t("Was zählt und Team-Ränge", "What counts and team ranks"), color = SlesColors.TextSecondary, fontSize = 13.sp)
+                    }
+                    GlyphIcon(Glyph.Down, 18.dp, SlesColors.TextSecondary, Modifier.rotate(if (more) 180f else 0f))
+                }
+                if (more) {
+                    val names = if (en) listOf("Map strength", "Counters", "Synergies", "Pick order", "Bans", "Last-pick risk").map { L(it) }
+                    else listOf("Map-Stärke", "Counter", "Synergien", "Pick-Reihenfolge", "Bans", "Last-Pick-Risiko")
+                    Column { names.forEachIndexed { i, n -> ToggleRow(n, settings.factors[i] == '1') { v -> onUpdate { it.copy(factors = it.factors.replaceRange(i, i + 1, if (v) "1" else "0")) } } } }
+                    Hairline()
+                    RankRow(t("Unser Rang", "Our rank"), SlesColors.Blue, settings.rankBlue) { v -> onUpdate { it.copy(rankBlue = v) } }
+                    RankRow(t("Rang der Gegner", "Enemy rank"), SlesColors.Red, settings.rankRed) { v -> onUpdate { it.copy(rankRed = v) } }
+                }
+            }
+        }
+        item("about") {
+            Card(padding = 0.dp, gap = 0.dp) {
+                LinkRow("slesdrafts.com", t("Meta, Pläne und deine Ranked-Auswertung", "Meta, plans and your ranked stats")) { onOpenUrl("https://slesdrafts.com") }
+                Hairline()
+                val url = state.updateUrl
+                LinkRow("Version ${SlesdraftsApp.versionName}", if (url != null) t("Neue Version da", "New version available") else t("Neue Versionen gibt es auf GitHub", "New versions are on GitHub")) { onOpenUrl(url ?: Updates.PAGE) }
+            }
+        }
+        item("legal") {
+            Text(
+                t(
+                    "Inoffizielles Fan-Projekt, nicht von Supercell unterstützt oder freigegeben. Die App kommt nicht aus dem Play Store: Du installierst und nutzt sie auf eigene Gefahr. Bildschirmbilder werden nur auf deinem Handy gelesen und nicht hochgeladen.",
+                    "Unofficial fan content, not endorsed or approved by Supercell. This app does not come from the Play Store: you install and use it at your own risk. Screen images are read on your phone only and never uploaded."
+                ), color = SlesColors.TextSecondary, fontSize = 12.5.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun GroupTitle(text: String) = Text(text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+
+@Composable
+private fun LinkRow(title: String, sub: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            GroupTitle(title)
+            Text(sub, color = SlesColors.TextSecondary, fontSize = 13.sp)
+        }
+        GlyphIcon(Glyph.Down, 16.dp, SlesColors.TextSecondary, Modifier.rotate(-90f))
+    }
+}
+
+/** 0 = any, 1..7 = Bronze, Silver, Gold, Diamond, Mythic, Legendary, Pro (server field `ra` / `rb`). */
+@Composable
+private fun RankRow(label: String, color: Color, value: Int, onChange: (Int) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            val assets = listOf(null, "bronze", "silver", "gold", "diamond", "mythic", "legendary", "pro")
+            assets.forEachIndexed { i, a ->
+                val shape = RoundedCornerShape(10.dp)
+                Box(
+                    Modifier.weight(1f).size(38.dp).clip(shape).background(if (i == value) Color(0xFF2A2A2A) else SlesColors.SurfaceElevated)
+                        .border(1.dp, if (i == value) SlesColors.TextPrimary else SlesColors.Hairline, shape).clickable { onChange(i) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (a == null) t("Egal", "Any").let { any -> Text(if (any.length > 4) "–" else any, Modifier.semantics { contentDescription = any }, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1) } else OfficialImage(a, 25.dp)
+                }
+            }
+        }
+    }
+}

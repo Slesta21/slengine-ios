@@ -79,6 +79,17 @@ enum class Glyph(val d: String, val filled: Boolean = false) {
     HeartLine("M12 19.5C6.5 15.8 4 13.2 4 9.8C4 6 8.6 4.2 12 7.5C15.4 4.2 20 6 20 9.8C20 13.2 17.5 15.8 12 19.5Z"),
     Check("M5 12.5L10 17.5L19 7"),
     Trash("M5 7H19M9.5 7V4.5H14.5V7M7 7L7.8 19.5H16.2L17 7"),
+    Swords("M9.2 14.8L20 4H16.6L7 13.6M14.8 14.8L4 4H7.4L17 13.6M5 12.6L11.4 19M7.2 16.8L4 20M19 12.6L12.6 19M16.8 16.8L20 20"),
+    Monitor("M5 5H19A1.5 1.5 0 0 1 20.5 6.5V14.5A1.5 1.5 0 0 1 19 16H5A1.5 1.5 0 0 1 3.5 14.5V6.5A1.5 1.5 0 0 1 5 5ZM9 20H15M12 16V20"),
+    Eye("M2.5 12C5 7.5 8.3 5.5 12 5.5C15.7 5.5 19 7.5 21.5 12C19 16.5 15.7 18.5 12 18.5C8.3 18.5 5 16.5 2.5 12ZM12 9.2A2.8 2.8 0 1 0 12 14.8A2.8 2.8 0 1 0 12 9.2Z"),
+    EyeOff("M2.5 12C5 7.5 8.3 5.5 12 5.5C15.7 5.5 19 7.5 21.5 12C19 16.5 15.7 18.5 12 18.5C8.3 18.5 5 16.5 2.5 12ZM5 19L19 5"),
+    Plus("M12 5V19M5 12H19"),
+    Minus("M5 12H19"),
+    Grow("M14 4H20V10M20 4L13.5 10.5M10 20H4V14M4 20L10.5 13.5"),
+    Shrink("M20 10H14V4M14 10L20.5 3.5M4 14H10V20M10 14L3.5 20.5"),
+    Star("M12 3.8L14.5 9L20.2 9.8L16.1 13.8L17.1 19.5L12 16.8L6.9 19.5L7.9 13.8L3.8 9.8L9.5 9Z"),
+    Download("M12 4V15M8 11.5L12 15.2L16 11.5M5 19.5H19"),
+    Link("M9.5 14.5L14.5 9.5M11 7L13 5A4 4 0 0 1 19 11L17 13M13 17L11 19A4 4 0 0 1 5 13L7 11"),
     Ban("M12 4.5A7.5 7.5 0 1 0 12 19.5A7.5 7.5 0 1 0 12 4.5ZM6.8 6.8L17.2 17.2")
 }
 
@@ -143,14 +154,33 @@ fun BrawlerPortrait(
     }
 }
 
+private const val S_PATH = "M16.8 6.6H9.6A2.9 2.9 0 0 0 9.6 12.4H14.4A2.9 2.9 0 0 1 14.4 18.2H7.2"
+private const val S_SHORT = "M11.9 6.6H9.6A2.9 2.9 0 0 0 9.6 12.4H14.4A2.9 2.9 0 0 1 14.4 18.2H7.2"
+
+@Composable
+private fun SMark(size: Dp, slengine: Boolean) {
+    val path = remember(slengine) { PathParser().parsePathString(if (slengine) S_SHORT else S_PATH).toPath() }
+    Canvas(Modifier.size(size)) {
+        scale(this.size.width / 24f, Offset.Zero) {
+            drawPath(path, SlesColors.TextPrimary, style = Stroke(2.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            if (slengine) drawCircle(SlesColors.Green, 2.15f, Offset(17f, 6.6f))
+        }
+    }
+}
+
 /** Website logo: white S on black with the coloured ring. */
 @Composable
 fun Logo(size: Dp) {
     val shape = RoundedCornerShape(size * 0.28f)
     val ring = Brush.sweepGradient(listOf(Color(0xFF3ECF8E), Color(0xFF5B9DFF), Color(0xFFA78BFA), Color(0xFFFB923C), Color(0xFFFF6B81), Color(0xFF3ECF8E)))
-    Box(Modifier.size(size).clip(shape).background(Color.Black).border(1.6.dp, ring, shape), contentAlignment = Alignment.Center) {
-        Text("S", color = Color.White, fontSize = (size.value * 0.53f).sp, fontWeight = FontWeight.ExtraBold)
-    }
+    Box(Modifier.size(size).clip(shape).background(Color.Black).border(1.6.dp, ring, shape), contentAlignment = Alignment.Center) { SMark(size * 0.72f, false) }
+}
+
+/** Slengine mark (website Build 895): the S that ends in the next pick. */
+@Composable
+fun SlengineMark(size: Dp) {
+    val shape = RoundedCornerShape(size * 0.26f)
+    Box(Modifier.size(size).clip(shape).background(Color(0xFF141414)).border(1.dp, Color(0xFF3A3A3C), shape), contentAlignment = Alignment.Center) { SMark(size * 0.84f, true) }
 }
 
 /** Bundled PNG from `assets/official` (ranks, modes, roles, logo). */

@@ -16,7 +16,7 @@ jobs:
     name: Build signed Slengine APK
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -50,34 +50,120 @@ jobs:
         working-directory: android-app
         run: gradle :app:assembleRelease --no-daemon --stacktrace
 
+      - name: Build helper app for the emulator test
+        working-directory: android-app
+        run: gradle :screen:assembleDebug --no-daemon
+
+      - name: Upload helper app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Test-Screen
+          path: android-app/emulator/screen/build/outputs/apk/debug/screen-debug.apk
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Rename APK
         run: |
           cp android-app/app/build/outputs/apk/release/app-release.apk Slengine.apk
+          # The app compares this file with its own version and offers the update.
+          echo "{\"code\":${{ github.run_number }},\"name\":\"1.1.${{ github.run_number }}\"}" > android.json
           ls -lh Slengine.apk
 
       - name: Upload Slengine-APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Slengine-Android-APK
-          path: Slengine.apk
+          path: |
+            Slengine.apk
+            android.json
           if-no-files-found: error
           retention-days: 30
 
+  emulator:
+    name: Use the APK on an emulator (Android ${{ matrix.api }})
+    needs: build-apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 34, 35]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Slengine-Android-APK
+      - uses: actions/download-artifact@v4
+        with:
+          name: Test-Screen
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install, start, draft by hand, Live
+        env:
+          IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install emulator "$IMAGE" >/dev/null
+          echo no | avdmanager create avd -n test -k "$IMAGE" -d pixel_5 --force
+          emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > emulator.log 2>&1 &
+          timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          sleep 15
+          python3 android-app/emulator/test.py Slengine.apk screen-debug.apk shots
+      - name: Save log
+        if: always()
+        run: |
+          mkdir -p shots
+          timeout 60 "$ANDROID_HOME/platform-tools/adb" logcat -d > shots/logcat.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Emulator-${{ matrix.api }}
+          path: shots/
+          retention-days: 14
+
+  publish:
+    name: Publish to all users
+    needs: [build-apk, emulator]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Slengine-Android-APK
       - name: Publish Slengine.apk to GitHub Release (android-latest)
-        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          cat > notes.md <<'NOTES'
+          **Slengine für Android 8 und neuer.** `Slengine.apk` laden, öffnen und die Installation aus dieser Quelle erlauben. Updates einfach darüber installieren.
+
+          Die App kommt nicht aus dem Play Store: Installation und Nutzung auf eigene Gefahr. Inoffizielles Fan-Projekt, nicht von Supercell unterstützt oder freigegeben.
+
+          ---
+
+          **Slengine for Android 8 and newer.** Download `Slengine.apk`, open it and allow installs from this source. Install updates right over it.
+
+          This app does not come from the Play Store: install and use it at your own risk. Unofficial fan content, not endorsed or approved by Supercell.
+          NOTES
           if gh release view android-latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload android-latest Slengine.apk --repo "${{ github.repository }}" --clobber
+            gh release upload android-latest Slengine.apk android.json --repo "${{ github.repository }}" --clobber
+            gh release edit android-latest --repo "${{ github.repository }}" --notes-file notes.md
             gh api -X PATCH "repos/${{ github.repository }}/git/refs/tags/android-latest" \
               -f sha="${{ github.sha }}" -F force=true >/dev/null \
               || echo "::warning::Could not move android-latest tag to ${{ github.sha }}"
           else
-            gh release create android-latest Slengine.apk \
+            gh release create android-latest Slengine.apk android.json \
               --repo "${{ github.repository }}" \
               --target "${{ github.sha }}" \
               --title "Slengine Android (Latest)" \
-              --notes "APK zum direkten Installieren (Android 8+). Native Slengine-App mit Live-Bildschirmaufnahme und schwebendem Fenster über Brawl Stars." \
+              --notes-file notes.md \
               --prerelease
           fi

@@ -2,6 +2,7 @@ package com.slesdrafts.slengine.engine
 
 import com.slesdrafts.slengine.model.L
 import com.slesdrafts.slengine.model.SlesLang
+import com.slesdrafts.slengine.model.tx
 import android.content.Context
 import android.graphics.Bitmap
 import com.slesdrafts.slengine.model.BrawlerCatalog
@@ -144,6 +145,7 @@ object SlengineSessionStore {
         if (::appContext.isInitialized) return
         appContext = context.applicationContext
         MapCatalog.init(appContext)
+        com.slesdrafts.slengine.model.FigureCatalog.init(appContext)
         ReferenceMatcher.loadBundledIfNeeded(appContext)
         accountService = AccountEloService(appContext)
         archive = DraftArchive(appContext.getSharedPreferences("slengine_archive", Context.MODE_PRIVATE))
@@ -175,6 +177,7 @@ object SlengineSessionStore {
 
         scope.launch {
             launch { SlengineApiClient.refreshMapCatalog() }
+            launch { Updates.check(SlesdraftsApp.versionCode)?.let { n -> _state.update { it.copy(updateName = n, updateUrl = Updates.APK) } } }
             launch { SlengineApiClient.loadBanPlansIfNeeded() }
             launch { MapCatalog.refreshMapImageUrls(appContext) }
             launch { ReferenceMatcher.refreshCommunityVectors() }
@@ -243,8 +246,8 @@ object SlengineSessionStore {
                 snapshot = effectiveSnap,
                 diagnosticText = diagnostic,
                 statusText = when (effectiveSnap.phase) {
-                    DraftPhase.BAN -> "${effectiveSnap.mapName} · Ban-Phase"
-                    DraftPhase.FINISHED -> "${effectiveSnap.mapName} · Draft fertig (6/6)"
+                    DraftPhase.BAN -> "${effectiveSnap.mapName} · " + tx("Ban-Phase", "Ban Phase")
+                    DraftPhase.FINISHED -> "${effectiveSnap.mapName} · " + tx("Draft fertig", "Draft done")
                     else -> "${effectiveSnap.mapName} · Live (${effectiveSnap.totalPicks}/6)"
                 }
             )
@@ -396,11 +399,11 @@ object SlengineSessionStore {
     suspend fun analyzeScreenshot(bitmap: Bitmap): String = withContext(Dispatchers.Default) {
         ReferenceMatcher.loadBundledIfNeeded(appContext)
         val buf = ArgbFrameBuffer()
-        if (!buf.loadFromBitmap(bitmap, 960)) return@withContext "Bild zu klein."
+        if (!buf.loadFromBitmap(bitmap, 960)) return@withContext tx("Bild zu klein.", "Image too small.")
         val analyzer = DraftFrameAnalyzer()
         val analysis = analyzer.analyze(buf)
         if (!analysis.isDraftScreen) {
-            return@withContext "Kein Brawl-Stars-Draft im Screenshot erkannt (${analysis.diagnosticSummary})."
+            return@withContext tx("Kein Draft im Bild gefunden. Nimm einen Screenshot, auf dem der ganze Draft zu sehen ist.", "No draft found. Use a screenshot that shows the whole draft.")
         }
 
         val ocr = MapOcrRecognizer()
@@ -438,7 +441,7 @@ object SlengineSessionStore {
             analysis,
             mapRes ?: com.slesdrafts.slengine.vision.MapRecognitionResult(fallbackMap, 0.7, fallbackMap.name),
             immediate = true
-        ) ?: return@withContext "Draft konnte nicht ausgewertet werden."
+        ) ?: return@withContext tx("Draft konnte nicht ausgewertet werden.", "The draft could not be read.")
 
         // Also detect connected player's Blue slot (`DU`) in screenshot!
         val playerName = accountService.activeAccount?.name
@@ -459,7 +462,7 @@ object SlengineSessionStore {
             applyManualDraft(snap)
             _state.update { it.copy(diagnosticText = analysis.diagnosticSummary) }
         }
-        "Erkannt: ${snap.mapName} · ${snap.bluePicks.size}B/${snap.redPicks.size}R Picks · ${snap.bans.size} Bans"
+        if (mapRes == null) tx("Map nicht erkannt. Tippe oben auf die Map und wähle sie aus.", "Map not recognized. Tap the map above to choose it.") else ""
     }
 
     /** Team + brawler whose rating is being loaded (main thread only). */
@@ -541,9 +544,9 @@ object SlengineSessionStore {
                 val msg = e.message.orEmpty()
                 val text = when {
                     e is SlesdraftsApp.PausedException || SlesdraftsApp.isPaused ->
-                        if (_state.value.settings.english) L("Slengine paused · retrying in 5 min.") else "Slengine pausiert · neuer Versuch in 5 Min."
-                    "403" in msg -> "Bewertung gesperrt (Server antwortet 403)"
-                    else -> "Bewertung nicht erreichbar"
+                        tx("Slengine pausiert · neuer Versuch in 5 Min.", "Slengine paused · retrying in 5 min.")
+                    "403" in msg -> tx("Slengine lehnt gerade ab (403)", "Slengine refused the request (403)")
+                    else -> tx("Keine Verbindung zur Slengine", "No connection to the Slengine")
                 }
                 _state.update { it.copy(isEvaluating = false, evaluationError = text) }
             }
@@ -570,7 +573,7 @@ object SlengineSessionStore {
 
     private fun loadSettings(): SlengineSettings {
         val prefs = appContext.getSharedPreferences("slengine_settings", Context.MODE_PRIVATE)
-        val raw = prefs.getString("json", null) ?: return SlengineSettings()
+        val raw = prefs.getString("json", null) ?: return SlengineSettings().withLanguage(SlesLang.deviceLanguage())
         return try {
             val o = JSONObject(raw)
             val favs = mutableListOf<String>()

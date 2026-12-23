@@ -1,5 +1,6 @@
 package com.slesdrafts.slengine.engine
 
+import com.slesdrafts.slengine.model.tx
 import android.content.Context
 import com.slesdrafts.slengine.model.BrawlerCatalog
 import com.slesdrafts.slengine.model.ConnectedAccount
@@ -101,17 +102,17 @@ class AccountEloService(private val context: Context) {
             .filter { it in 'A'..'Z' || it in '0'..'9' }
         val valid = "0289PYLQGRJCUV"
         if (cleaned.length !in 3..14 || !cleaned.all { it in valid }) {
-            return@withContext Result.failure(IllegalArgumentException("Ungültiger Spieler-Tag (z. B. #2PP8Y9QR)."))
+            return@withContext Result.failure(IllegalArgumentException(tx("Diesen Tag gibt es nicht. Ein Tag sieht so aus: #2PP8Y9QR", "This tag does not exist. A tag looks like this: #2PP8Y9QR")))
         }
 
         val url = "https://slesdrafts.com/.netlify/functions/bs-player?tag=$cleaned"
-        var lastErr: Exception = IllegalStateException("Spieler konnte nicht geladen werden.")
+        var lastErr: Exception = IllegalStateException(tx("Profil konnte nicht geladen werden.", "The profile could not be loaded."))
         for (attempt in 0 until 2) {
             try {
                 val req = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
                 client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                    val text = resp.body?.string() ?: throw IllegalStateException("Leere Antwort")
+                    if (!resp.isSuccessful) throw IllegalStateException(tx("Profil konnte nicht geladen werden.", "The profile could not be loaded.") + " (${resp.code})")
+                    val text = resp.body?.string() ?: throw IllegalStateException(tx("Profil konnte nicht geladen werden.", "The profile could not be loaded."))
                     val root = JSONObject(text)
                     val player = root.optJSONObject("player") ?: root
                     val name = player.optString("name").ifEmpty { "#$cleaned" }
@@ -160,7 +161,8 @@ class AccountEloService(private val context: Context) {
                     return@withContext Result.success(account)
                 }
             } catch (e: Exception) {
-                lastErr = e
+                // Network and parser errors carry technical English text; keep the readable message for those.
+                if (e is IllegalStateException) lastErr = e
                 if (attempt == 0) delay(300L)
             }
         }
@@ -175,7 +177,7 @@ class AccountEloService(private val context: Context) {
     ) {
         val acc = activeAccount ?: return
         stopPolling()
-        matchStatusText = "Suche Lobby-Elo im Battlelog …"
+        matchStatusText = tx("lädt Lobby-Elo …", "loading lobby Elo …")
         onUpdated(eloEstimate, matchStatusText)
 
         val nowMs = System.currentTimeMillis()
@@ -198,14 +200,14 @@ class AccountEloService(private val context: Context) {
     private fun apply(answer: LobbyElo.Answer) {
         val score = answer.setScore
         if (answer.stakes != null) {
-            eloEstimate = EloEstimate(answer.stakes, isExactLobby = true, sourceLabel = "Exakte Lobby-Elo")
+            eloEstimate = EloEstimate(answer.stakes, isExactLobby = true, sourceLabel = tx("Exakte Lobby-Elo", "Exact lobby Elo"))
             matchStatusText = when {
                 score == null -> "Lobby-Elo (Ø ${answer.ourAverage} vs ${answer.enemyAverage})"
-                answer.setFinished -> "Satz beendet ($score)"
-                else -> "Lobby-Elo live · Stand $score"
+                answer.setFinished -> tx("Satz beendet", "Set finished") + " ($score)"
+                else -> "Live · $score"
             }
         } else if (score != null) {
-            matchStatusText = "Stand $score erkannt · lade Lobby-Elos …"
+            matchStatusText = "$score · " + tx("lädt Lobby-Elo …", "loading lobby Elo …")
         }
     }
 
@@ -229,7 +231,7 @@ class AccountEloService(private val context: Context) {
         if (lobbyEloEstimate != null) return
         val myElo = activeAccount?.rankedElo ?: fallbackRankElo
         val stakes = LobbyElo.stakes(listOf(myElo), listOf(myElo), myElo)
-        val label = if (activeAccount?.rankedElo != null) "Account-Elo ($myElo)" else "Rang-Schätzung (~$myElo)"
+        val label = if (activeAccount?.rankedElo != null) "Account-Elo ($myElo)" else tx("Schätzung", "Estimate") + " (~$myElo)"
         eloEstimate = EloEstimate(stakes, isExactLobby = false, sourceLabel = label)
     }
 
