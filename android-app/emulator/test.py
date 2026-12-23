@@ -81,6 +81,11 @@ def overlay():
     return any(PKG in l and "MainActivity" not in l for l in sh("dumpsys window windows | grep -E 'Window #'").splitlines())
 
 
+def windows():
+    """How many floating windows of the app are open."""
+    return sum(1 for l in sh("dumpsys window windows | grep -E 'Window #'").splitlines() if PKG in l and "MainActivity" not in l)
+
+
 def install(*a):
     adb("install", *a)
     time.sleep(10)  # Android stops the package once more shortly after an install
@@ -251,6 +256,32 @@ def _():
     found = [k for k in ("Mandy", "Max", "Barley", "Najia", "Berry") if find(k, 4)]
     if len(found) < 5:
         raise SystemExit(f"After covering only {found} of 5 picks are left")
+
+
+@part("other looks")  # every look while Live is running: its windows are there and still read the draft
+def _():
+    sh("wm size 923x2000; wm density 370")
+    lost = []
+    for look in ("Broadcast", "Cards", "Island", "Dock", "Side rail", "In game", "Classic"):
+        app()
+        tap("Settings")
+        for _ in range(8):
+            if find(look, 1):
+                break
+            sh("input swipe 460 1500 460 900 300")
+            time.sleep(1)
+        tap(look, 3)
+        screen("phone-pick-gemgrab-gemfort-hover.jpg", 9)
+        shot("look-" + look.lower().replace(" ", "-"))
+        n = windows()
+        print(look, "windows:", n)
+        if n < 1 or (look in ("Broadcast", "Dock", "Island", "Side rail", "In game") and n < 2):
+            lost.append(f"{look} ({n} windows)")
+    app()
+    tap("Draft")
+    need("Gem Fort", 10)
+    if lost:
+        raise SystemExit("Windows missing: " + ", ".join(lost))
 
 
 @part("stop live")

@@ -294,6 +294,29 @@ enum class SlengineStyle(val apiValue: String, val labelDe: String, val labelEn:
 /** On/off per factor in server order: map, counter, synergy, pick order, bans, last pick risk. */
 const val ALL_FACTORS = "111111"
 
+/** Look of the floating window; [SPIEL] = small labels at the picks themselves. */
+enum class OverlayStyle(val id: String, val labelDe: String, val labelEn: String) {
+    KLASSISCH("klassisch", "Klassisch", "Classic"),
+    UEBERTRAGUNG("uebertragung", "Übertragung", "Broadcast"),
+    KARTEN("karten", "Karten", "Cards"),
+    INSEL("insel", "Insel", "Island"),
+    SOCKEL("sockel", "Sockel", "Dock"),
+    FUGE("fuge", "Seitenleiste", "Side rail"),
+    SPIEL("spiel", "Im Spiel", "In game");
+
+    val next get() = entries[(ordinal + 1) % entries.size]
+
+    /** Where the size is stored (`slengine_hud`): every look has its own. */
+    val scaleKey get() = if (this == KLASSISCH) "hud_scale" else "hud_scale_$id"
+    val defaultScale get() = if (this == KLASSISCH) 0.82f else 1f
+
+    companion object {
+        const val MIN_SCALE = 0.55f
+        const val MAX_SCALE = 1.35f
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: KLASSISCH
+    }
+}
+
 data class SlengineSettings(
     val factors: String = ALL_FACTORS,
     val style: SlengineStyle = SlengineStyle.ZAHLEN,
@@ -310,7 +333,8 @@ data class SlengineSettings(
     /** Floating window: full-body figures instead of the flat icons at the suggestion. */
     val overlayFigures: Boolean = false,
     /** Floating window: short message with the rating after every pick. */
-    val pickMessage: Boolean = true
+    val pickMessage: Boolean = true,
+    val overlayStyle: OverlayStyle = OverlayStyle.KLASSISCH
 ) {
     val language: String get() = if (!english) "de" else if (lang != "de" && SlesLang.all.any { it.first == lang }) lang else "en"
 

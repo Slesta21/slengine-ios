@@ -1,5 +1,6 @@
 package com.slesdrafts.slengine.service
 
+import com.slesdrafts.slengine.model.OverlayStyle
 import com.slesdrafts.slengine.model.tx
 import com.slesdrafts.slengine.model.L
 import android.animation.Animator
@@ -398,7 +399,7 @@ class LiveOverlayService : Service() {
         // The capture is already at analysis size (LiveCaptureSize); never scale it down again.
         if (!frameBuffer.loadFromBitmap(bitmap, max(captureW, captureH))) return
         val (lockedPicks, lockedBans) = tracker.confirmedExclusions
-        analyzer.setOcclusion(hudNormRect)
+        analyzer.setOcclusion(hudNormRects)
         val analysis = analyzer.analyze(frameBuffer, lockedPicks, lockedBans)
 
         if (analysis.isTransientFlash) {
@@ -496,7 +497,7 @@ class LiveOverlayService : Service() {
     private val logState = Runnable {
         val now = SystemClock.elapsedRealtime()
         android.util.Log.i("SlengineLive", "state: last picture ${now - lastImageMs} ms, last read ${now - lastFrameMs} ms, busy=$isProcessingFrame, " +
-            "noDraft=$nonDraftStreak, areas=${draftAreas != null}, window=${hudNormRect != null}, open=${openPlaces.picks}/${openPlaces.bans}, notice=${coveredPlace()?.kind}")
+            "noDraft=$nonDraftStreak, areas=${draftAreas != null}, window=${hudNormRects.size}, open=${openPlaces.picks}/${openPlaces.bans}, notice=${coveredPlace()?.kind}")
     }
     // Main thread only from here on.
     private var draftAreas: DraftAreas? = null
@@ -511,6 +512,7 @@ class LiveOverlayService : Service() {
         mainHandler.post {
             if (hudView == null) return@post
             draftAreas = areas
+            hudView?.setAreas(areas)
             openPlaces = open
             unreadablePick = unreadable
             // Never placed by hand on this screen format: make room without being asked.
@@ -521,8 +523,8 @@ class LiveOverlayService : Service() {
 
     private fun coveredPlace(): HudNotice? {
         val a = draftAreas ?: return null
-        val r = hudNormRect ?: return null
-        return OverlayPlacement.notice(NormRect(r.left.toDouble(), r.top.toDouble(), r.width().toDouble(), r.height().toDouble()), a, openPlaces)
+        if (hudNormRects.isEmpty()) return null
+        return OverlayPlacement.notice(hudNormRects, a, openPlaces)
     }
 
     /** Also runs while the window is dragged, so the notice reacts at once. */
@@ -541,7 +543,7 @@ class LiveOverlayService : Service() {
         val v = hudView ?: return
         val p = hudParams ?: return
         val a = draftAreas ?: return
-        if (v.isMinimized) return
+        if (v.isMinimized || v.wholeScreen) return
         val s = screenSize()
         val sw = s.x.toDouble()
         val sh = s.y.toDouble()
@@ -588,26 +590,62 @@ class LiveOverlayService : Service() {
     }
 
     private fun placeOverlay(x: Int, y: Int) {
-        val wm = windowManager ?: return
         val v = hudView ?: return
         val p = hudParams ?: return
         p.x = x
         p.y = y
-        try {
-            wm.updateViewLayout(v, p)
-        } catch (_: Exception) {
-        }
+        applyWindows()
         publishHudRect()
+    }
+
+    private val partParams = ArrayList<WindowManager.LayoutParams>()
+
+    /** Brings the real windows to [hudParams]: one for the classic card, several for looks that are no rectangle. */
+    private fun applyWindows() {
+        val wm = windowManager ?: return
+        val v = hudView ?: return
+        val p = hudParams ?: return
+        if (v.wholeScreen) {
+            p.x = 0
+            p.y = 0
+        }
+        val parts = v.parts()
+        val views = ArrayList<View>().apply { add(v); v.others?.let(::addAll) }
+        while (views.size > parts.size) {
+            val old = views.removeAt(views.size - 1)
+            partParams.removeAt(views.size)
+            runCatching { wm.removeView(old) }
+        }
+        parts.forEachIndexed { i, r ->
+            val lp = partParams.getOrNull(i) ?: WindowManager.LayoutParams().also { it.copyFrom(p); partParams.add(it) }
+            val fresh = i >= views.size
+            val same = !fresh && lp.x == p.x + r.left && lp.y == p.y + r.top && lp.width == r.width() && lp.height == r.height()
+            lp.x = p.x + r.left
+            lp.y = p.y + r.top
+            lp.width = r.width()
+            lp.height = r.height()
+            if (fresh) {
+                val part = HudPart(v, i)
+                part.visibility = v.visibility
+                views.add(part)
+                runCatching { wm.addView(part, lp) }
+            } else if (!same) runCatching { wm.updateViewLayout(views[i], lp) }
+        }
+        v.others = views.drop(1).map { it as HudPart }
+        v.invalidate()
     }
 
     // The window comes back where the player left it, separately for upright and sideways.
     private val hudPrefs by lazy { getSharedPreferences("slengine_hud", Context.MODE_PRIVATE) }
 
-    private fun posKey(axis: String): String = screenSize().let { if (it.x > it.y) "pos_wide_$axis" else "pos_tall_$axis" }
+    private fun posKey(axis: String): String {
+        val look = SlengineSessionStore.state.value.settings.overlayStyle.let { if (it == OverlayStyle.KLASSISCH) "" else it.id + "_" }
+        return screenSize().let { if (it.x > it.y) "pos_wide_$look$axis" else "pos_tall_$look$axis" }
+    }
 
     private fun savePosition() {
         val p = hudParams ?: return
-        if (hudView?.isMinimized != false) return
+        if (hudView?.isMinimized != false || hudView?.wholeScreen == true) return
         val s = screenSize()
         hudPrefs.edit()
             .putFloat(posKey("x"), p.x / max(1f, (s.x - p.width).toFloat()))
@@ -620,7 +658,18 @@ class LiveOverlayService : Service() {
         val s = screenSize()
         val freeX = max(0, s.x - w)
         val freeY = max(0, s.y - h)
-        if (!hudPrefs.contains(posKey("x"))) return max(0, freeX - dp(HUD_MARGIN_DP)) to min(freeY, dp(HUD_MARGIN_DP))
+        if (!hudPrefs.contains(posKey("x"))) {
+            val m = dp(HUD_MARGIN_DP)
+            return when (SlengineSessionStore.state.value.settings.overlayStyle) {
+                OverlayStyle.KLASSISCH, OverlayStyle.INSEL -> max(0, freeX - m) to min(freeY, m)
+                OverlayStyle.UEBERTRAGUNG -> freeX to freeY
+                // The gap between the picks and the list of brawlers
+                OverlayStyle.FUGE -> min(freeX, (s.y * 0.762f).roundToInt()) to (freeY * 0.9f).roundToInt()
+                OverlayStyle.SOCKEL -> max(0, freeX - m) to freeY
+                OverlayStyle.KARTEN -> max(0, freeX - m) to max(0, freeY - m)
+                OverlayStyle.SPIEL -> 0 to 0
+            }
+        }
         return (hudPrefs.getFloat(posKey("x"), 1f) * freeX).roundToInt().coerceIn(0, freeX) to
             (hudPrefs.getFloat(posKey("y"), 0f) * freeY).roundToInt().coerceIn(0, freeY)
     }
@@ -651,8 +700,11 @@ class LiveOverlayService : Service() {
                     v.setMinimized(true)
                 } else savePosition()
             },
-            onMoveAside = { moveAside() }
+            onMoveAside = { moveAside() },
+            onNextStyle = { SlengineSessionStore.updateSettings { it.copy(overlayStyle = it.overlayStyle.next) } },
+            onStyleChanged = { changeLook() }
         )
+        view.updateState(SlengineSessionStore.state.value)
         val (w, h) = view.desiredSizePx()
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -676,9 +728,13 @@ class LiveOverlayService : Service() {
             }
         }
 
-        windowManager?.addView(view, params)
         hudView = view
         hudParams = params
+        val first = WindowManager.LayoutParams().apply { copyFrom(params) }
+        partParams.clear()
+        partParams.add(first)
+        windowManager?.addView(view, first)
+        applyWindows()
         publishHudRect()
 
         stateCollectJob?.cancel()
@@ -686,6 +742,7 @@ class LiveOverlayService : Service() {
             launch {
                 appInFront.collect {
                     hudView?.visibility = if (it) View.GONE else View.VISIBLE
+                    hudView?.others?.forEach { part -> part.visibility = if (it) View.GONE else View.VISIBLE }
                     publishHudRect()
                 }
             }
@@ -696,11 +753,25 @@ class LiveOverlayService : Service() {
         }
     }
 
+    /** Another look: to its own place. */
+    private fun changeLook() {
+        val v = hudView ?: return
+        val p = hudParams ?: return
+        val (w, h) = v.desiredSizePx()
+        moveAnimator?.cancel()
+        val (x, y) = startPosition(w, h)
+        p.width = w
+        p.height = h
+        p.x = x
+        p.y = y
+        applyWindows()
+        publishHudRect()
+    }
+
     private var restoreX = -1
 
     /** After a rotation: to the place saved for this format (or the right edge when collapsed). */
     private fun reanchorOverlayAfterRotation() {
-        val wm = windowManager ?: return
         val v = hudView ?: return
         val p = hudParams ?: return
         val (w, h) = v.desiredSizePx()
@@ -713,10 +784,7 @@ class LiveOverlayService : Service() {
         p.x = if (v.isMinimized) max(0, dm.x - w) else startX
         p.y = if (v.isMinimized) p.y.coerceIn(0, max(0, dm.y - h)) else startY
         restoreX = -1
-        try {
-            wm.updateViewLayout(v, p)
-        } catch (_: Exception) {
-        }
+        applyWindows()
         publishHudRect()
     }
 
@@ -740,12 +808,12 @@ class LiveOverlayService : Service() {
     private fun screenW(): Int = screenSize().x
 
     /** Where the HUD sits, normalized to the screen = to the capture. Recognition skips that area. */
-    @Volatile private var hudNormRect: RectF? = null
+    @Volatile private var hudNormRects: List<NormRect> = emptyList()
 
     private fun publishHudRect() {
         val p = hudParams
         if (p == null || hudView?.visibility != View.VISIBLE) {
-            hudNormRect = null
+            hudNormRects = emptyList()
             return
         }
         val s = screenSize()
@@ -756,7 +824,9 @@ class LiveOverlayService : Service() {
         mainHandler.postDelayed(redrawAfterMove, 320L)
         mainHandler.removeCallbacks(logState)
         mainHandler.postDelayed(logState, 2_000L)
-        hudNormRect = RectF(p.x / sw, p.y / sh, (p.x + p.width) / sw, (p.y + p.height) / sh)
+        hudNormRects = hudView!!.parts().map { r ->
+            NormRect((p.x + r.left) / sw.toDouble(), (p.y + r.top) / sh.toDouble(), r.width() / sw.toDouble(), r.height() / sh.toDouble())
+        }
         refreshNotice()
     }
 
@@ -764,7 +834,6 @@ class LiveOverlayService : Service() {
 
     /** Pins the collapsed tab to the right edge; expanding returns to where the card was. */
     private fun onHudMinimizedChanged(minimized: Boolean) {
-        val wm = windowManager ?: return
         val v = hudView ?: return
         val p = hudParams ?: return
         val dm = screenSize()
@@ -776,41 +845,35 @@ class LiveOverlayService : Service() {
             p.x = (if (restoreX >= 0) restoreX else fallback).coerceIn(0, max(0, dm.x - p.width))
         }
         p.y = p.y.coerceIn(0, max(0, dm.y - p.height))
-        try {
-            wm.updateViewLayout(v, p)
-        } catch (_: Exception) {
-        }
+        applyWindows()
         publishHudRect()
     }
 
     private fun dragOverlayBy(dx: Int, dy: Int) {
-        val wm = windowManager ?: return
         val v = hudView ?: return
         val p = hudParams ?: return
         val dm = screenSize()
         moveAnimator?.cancel()
         p.x = if (v.isMinimized) max(0, dm.x - p.width) else (p.x + dx).coerceIn(0, max(0, dm.x - p.width))
         p.y = (p.y + dy).coerceIn(0, max(0, dm.y - p.height))
-        try {
-            wm.updateViewLayout(v, p)
-        } catch (_: Exception) {
-        }
+        applyWindows()
         publishHudRect()
     }
 
     private fun resizeOverlay(w: Int, h: Int) {
-        val wm = windowManager ?: return
         val v = hudView ?: return
         val p = hudParams ?: return
+        val dm = screenSize()
+        if (SlengineSessionStore.state.value.settings.overlayStyle != OverlayStyle.KLASSISCH && !v.isMinimized) {
+            // The looks grow away from the edge they stand at.
+            if (p.x + p.width / 2 > dm.x / 2) p.x += p.width - w
+            if (p.y + p.height / 2 > dm.y / 2) p.y += p.height - h
+        }
         p.width = w
         p.height = h
-        val dm = screenSize()
         p.x = if (v.isMinimized) max(0, dm.x - w) else p.x.coerceIn(0, max(0, dm.x - w))
         p.y = p.y.coerceIn(0, max(0, dm.y - h))
-        try {
-            wm.updateViewLayout(v, p)
-        } catch (_: Exception) {
-        }
+        applyWindows()
         publishHudRect()
     }
 
@@ -834,13 +897,16 @@ class LiveOverlayService : Service() {
         mainHandler.removeCallbacks(logState)
         draftAreas = null
         hudView?.let { v ->
+            v.others?.forEach { part -> runCatching { windowManager?.removeView(part) } }
+            v.others = null
             try {
                 windowManager?.removeView(v)
             } catch (_: Exception) {
             }
         }
         hudView = null
-        hudNormRect = null
+        hudNormRects = emptyList()
+        partParams.clear()
         hudParams = null
 
         releaseProjection()

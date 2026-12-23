@@ -25,10 +25,12 @@ object OverlayPlacement {
         return if (x <= 0 || y <= 0) 0.0 else x * y
     }
 
-    private fun covers(window: NormRect, area: NormRect) = overlap(window, area) > COVERED * area.width * area.height
+    private fun covers(windows: List<NormRect>, area: NormRect) = windows.sumOf { overlap(it, area) } > COVERED * area.width * area.height
 
     /** The most important covered place that still has to be read, or null. */
-    fun notice(window: NormRect, areas: DraftAreas, open: DraftStateTracker.Open): HudNotice? {
+    fun notice(window: NormRect, areas: DraftAreas, open: DraftStateTracker.Open) = notice(listOf(window), areas, open)
+
+    fun notice(window: List<NormRect>, areas: DraftAreas, open: DraftStateTracker.Open): HudNotice? {
         if (open.map && covers(window, areas.map)) return HudNotice(HudNotice.Kind.MAP)
         val picks = open.picks.count { i -> areas.picks[i].any { covers(window, it) } }
         if (picks > 0) return HudNotice(HudNotice.Kind.PICK, picks)

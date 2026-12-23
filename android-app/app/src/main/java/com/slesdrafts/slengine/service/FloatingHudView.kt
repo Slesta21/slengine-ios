@@ -25,6 +25,8 @@ import com.slesdrafts.slengine.model.BrawlerCatalog
 import com.slesdrafts.slengine.model.DraftPhase
 import com.slesdrafts.slengine.model.MapCatalog
 import com.slesdrafts.slengine.model.OverlayHudState
+import com.slesdrafts.slengine.model.OverlayStyle
+import com.slesdrafts.slengine.model.PickGrade
 import com.slesdrafts.slengine.model.PickHistoryEntry
 import com.slesdrafts.slengine.model.TeamColor
 import java.util.Collections
@@ -52,12 +54,162 @@ class FloatingHudView(
     private val onDragEnded: (totalDx: Float) -> Unit = {},
     /** "Move" on the notice about a covered pick, ban or map name. */
     private val onMoveAside: () -> Unit = {},
+    private val onNextStyle: () -> Unit = {},
+    /** Another look was chosen: it has a place and size of its own. */
+    private val onStyleChanged: () -> Unit = {},
 ) : View(context) {
+
+    // ── Selectable looks ([HudStyles]); the classic card is drawn in this class ──
+
+    internal class Actions(val p11: () -> Unit, val favorites: () -> Unit, val nextStyle: () -> Unit, val moveAside: () -> Unit)
+    internal val actions = Actions(onToggleP11, onToggleFav, onNextStyle, onMoveAside)
+    internal val prefs = context.getSharedPreferences("slengine_hud", Context.MODE_PRIVATE)
+    internal val styles by lazy { HudStyles(this) }
+    private val styled get() = !isMinimized && state.settings.overlayStyle != OverlayStyle.KLASSISCH
+    internal fun bitmap(id: String): Bitmap? = bitmapCache.get(id)
+    /** The windows showing the other parts of the picture. */
+    internal var others: List<HudPart>? = null
+    /** The look covers the screen and stays where it is. */
+    val wholeScreen: Boolean get() = styled && styles.wholeScreen
+
+    /** Pixels per layout unit of a look: as large as chosen, but never wider or higher than the screen allows. */
+    private fun unit(scale: Float = uiScale): Float {
+        if (styles.wholeScreen) return density * scale
+        val (w, h) = styles.size()
+        val s = screenPx()
+        return min(density * scale, min(s.x * 0.94f / w, s.y * 0.86f / h))
+    }
+
+    /** What is visible of the whole area, one window each, in px from its upper left corner. */
+    fun parts(): List<android.graphics.Rect> {
+        val (w, h) = desiredSizePx()
+        if (!styled) return listOf(android.graphics.Rect(0, 0, w, h))
+        val k = unit()
+        return styles.parts(w / k, h / k).map {
+            android.graphics.Rect((it.left * k).toInt(), (it.top * k).toInt(), min(w, Math.ceil((it.right * k).toDouble()).toInt()), min(h, Math.ceil((it.bottom * k).toDouble()).toInt()))
+        }
+    }
+
+    private var laidOut: Any? = null
+
+    /** Tells the service when the windows have to change. */
+    internal fun relayout() {
+        if (isMinimized) return
+        val now = desiredSizePx() to parts()
+        if (now == laidOut) return
+        laidOut = now
+        onSizeChangedNeeded(now.first.first, now.first.second)
+    }
+
+    internal fun drawPart(canvas: Canvas, index: Int) {
+        if (!styled) return
+        val part = parts().getOrNull(index) ?: return
+        val (w, h) = desiredSizePx()
+        val k = unit()
+        canvas.save()
+        canvas.translate(-part.left.toFloat(), -part.top.toFloat())
+        canvas.scale(k, k)
+        styles.draw(canvas, w / k, h / k)
+        canvas.restore()
+    }
+
+    internal fun touchPart(event: MotionEvent, index: Int): Boolean {
+        val part = parts().getOrNull(index) ?: return false
+        val main = parts()[0]
+        val e = MotionEvent.obtain(event)
+        e.offsetLocation((part.left - main.left).toFloat(), (part.top - main.top).toFloat())
+        return try { onTouchEvent(e) } finally { e.recycle() }
+    }
+
+    override fun invalidate() {
+        super.invalidate()
+        others?.forEach { it.invalidate() }
+    }
+
+    fun setAreas(a: com.slesdrafts.slengine.vision.core.DraftAreas?) {
+        val old = styles.areas
+        if (a == null && old == null) return
+        if (a != null && old != null && a.picks.indices.all { i -> val p = a.picks[i][0]; val q = old.picks[i][0]; abs(p.x - q.x) < .004 && abs(p.y - q.y) < .004 && abs(p.width - q.width) < .004 }) return
+        styles.areas = a
+        if (!wholeScreen) return
+        relayout()
+        invalidate()
+    }
+
+    internal fun pressClose() = if (closeArmed) onStopRequested() else armClose()
+    internal fun endMessage() { removeCallbacks(dropFreshGrade); dropFreshGrade.run() }
+
+    /** Fades the message about a pick in and out; returns the current opacity (0…255). */
+    internal fun keepFading(): Int {
+        val t = android.os.SystemClock.uptimeMillis() - freshSince
+        val alpha = minOf(t / 180f, (FRESH_MS - t) / 220f).coerceIn(0f, 1f)
+        if (alpha < 1f) postOnAnimation(redraw) else { removeCallbacks(redraw); postDelayed(redraw, (FRESH_MS - 220L - t).coerceAtLeast(16L)) }
+        return (alpha * 255).toInt()
+    }
+    private val redraw = Runnable { invalidate() }
+
+    internal fun hovered(): Pair<String, Pair<PickGrade, Double>>? {
+        val snap = state.snapshot ?: return null
+        val rating = choiceRating() ?: return null
+        val key = (if (state.evaluation?.activeTeam == TeamColor.RED) snap.hoveringRed else snap.hoveringBlue) ?: return null
+        return key to rating
+    }
+
+    internal fun verdict(set: Int): String = when {
+        set >= 60 -> tx("Klar vorn", "Clearly ahead")
+        set >= 54 -> tx("Leicht vorn", "Slightly ahead")
+        set > 46 -> tx("Ausgeglichen", "Even")
+        set > 40 -> tx("Leicht hinten", "Slightly behind")
+        else -> tx("Klar hinten", "Clearly behind")
+    }
+
+    /** "Erwartet +12", null without a known Elo. */
+    internal fun expectedElo(): String? {
+        val v = state.eloEstimate?.expectedElo(state.evaluation?.blueWinChance ?: return null) ?: return null
+        return tx("Erwartet ", "Expected ").trim() + " " + (if (v > 0) "+$v" else if (v < 0) "\u2212${-v}" else "\u00B10")
+    }
+
+    /** Title, second line and "is calculating" while there is no suggestion. */
+    internal fun waiting(): Triple<String, String, Boolean> {
+        val eng = state.settings.english
+        val snap = state.snapshot
+        val eval = state.evaluation
+        val sameTurn = eval != null && snap != null && eval.mapKey == snap.mapKey && (snap.phase == DraftPhase.BAN || eval.activeTeam == snap.currentTurnTeam)
+        val mapName = snap?.let { MapCatalog.displayName(it.mapKey, it.mapName) }?.takeIf { it.isNotEmpty() }
+        val filteredEmpty = sameTurn && snap?.phase != DraftPhase.BAN && (state.settings.onlyPower11 || state.settings.onlyFavorites)
+        val calculating = snap != null && mapName != null && state.evaluationError == null && !filteredEmpty
+        val paused = com.slesdrafts.slengine.engine.SlesdraftsApp.isPaused
+        val title = when {
+            paused -> if (eng) L("Slengine paused") else "Slengine pausiert"
+            state.evaluationError != null && mapName != null -> mapName
+            filteredEmpty -> if (eng) L("No P11/favourite fits") else "Kein P11/Favorit passt"
+            calculating -> if (eng) L("$mapName · Calculating …") else "$mapName · Rechne …"
+            snap != null -> if (eng) L("Draft detected · Reading map …") else "Draft erkannt · Lese Map …"
+            else -> if (eng) L("Waiting for Brawl Stars …") else "Warte auf Brawl Stars …"
+        }
+        val sub = if (paused) (if (eng) L("Retrying in 5 min.") else "Neuer Versuch in 5 Min.") else state.evaluationError ?: state.statusText
+        return Triple(title, sub, calculating)
+    }
+
+    private val sizeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
+        val st = state.settings.overlayStyle
+        if (key == st.scaleKey) applyScale(p.getFloat(key, st.defaultScale))
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        prefs.registerOnSharedPreferenceChangeListener(sizeListener)
+    }
+
+    override fun onDetachedFromWindow() {
+        prefs.unregisterOnSharedPreferenceChangeListener(sizeListener)
+        super.onDetachedFromWindow()
+    }
 
     private val bitmapCache = object : LruCache<String, Bitmap>(120) {}
     private val inFlight = Collections.synchronizedSet(HashSet<String>())
 
-    private var state: OverlayHudState = OverlayHudState()
+    internal var state: OverlayHudState = OverlayHudState()
     var isMinimized: Boolean = false
         private set
 
@@ -74,7 +226,8 @@ class FloatingHudView(
     private val btnCloseRect = RectF()
     private val btnMoveRect = RectF()
     /** Closing ends Live (the screen recording has to be allowed again), so it takes a second tap. */
-    private var closeArmed = false
+    internal var closeArmed = false
+        private set
     private val disarmClose = Runnable { closeArmed = false; invalidate() }
 
     // Drag gesture tracking
@@ -86,9 +239,8 @@ class FloatingHudView(
     private var isDragging = false
 
     // ── User-adjustable size (pinch the card, or drag the grip in its bottom-right corner) ──
-    private val prefs = context.getSharedPreferences("slengine_hud", Context.MODE_PRIVATE)
     /** 1.0 = the original card; default a bit smaller (users found the card too big on phones). */
-    private var uiScale = prefs.getFloat(KEY_SCALE, DEFAULT_SCALE).coerceIn(MIN_SCALE, MAX_SCALE)
+    private var uiScale = prefs.getFloat(OverlayStyle.KLASSISCH.scaleKey, OverlayStyle.KLASSISCH.defaultScale).coerceIn(MIN_SCALE, MAX_SCALE)
     private var isResizing = false
     private var isPinching = false
     private val scaleDetector = android.view.ScaleGestureDetector(context, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -123,19 +275,22 @@ class FloatingHudView(
     }
 
     private fun persistScale() {
-        prefs.edit().putFloat(KEY_SCALE, uiScale).apply()
+        prefs.edit().putFloat(state.settings.overlayStyle.scaleKey, uiScale).apply()
     }
 
-    /** Real screen width (the service's `resources.displayMetrics` can be stale, see LiveOverlayService). */
-    private fun screenWidthPx(): Int {
+    private fun screenWidthPx(): Int = screenPx().x
+
+    /** Real screen size (the service's `resources.displayMetrics` can be stale, see LiveOverlayService). */
+    private fun screenPx(): android.graphics.Point {
+        val own = resources.displayMetrics
         return try {
             val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
             val dm = android.util.DisplayMetrics()
             @Suppress("DEPRECATION")
             wm.defaultDisplay.getRealMetrics(dm)
-            if (dm.widthPixels > 0) dm.widthPixels else resources.displayMetrics.widthPixels
+            if (dm.widthPixels > 0) android.graphics.Point(dm.widthPixels, dm.heightPixels) else android.graphics.Point(own.widthPixels, own.heightPixels)
         } catch (_: Exception) {
-            resources.displayMetrics.widthPixels
+            android.graphics.Point(own.widthPixels, own.heightPixels)
         }
     }
 
@@ -165,9 +320,10 @@ class FloatingHudView(
     private val tmpRect = RectF()
 
     /** The pick rated just now: a short message on the row of its team (short window: in the header). */
-    private var freshGrade: PickHistoryEntry? = null
+    internal var freshGrade: PickHistoryEntry? = null
+        private set
     private var freshSince = 0L
-    private val dropFreshGrade = Runnable { freshGrade = null; invalidate() }
+    private val dropFreshGrade = Runnable { freshGrade = null; if (styled) relayout(); invalidate() }
 
     fun updateState(newState: OverlayHudState) {
         val known = state.pickHistory.map { it.team to it.brawlerKey }.toSet()
@@ -181,13 +337,21 @@ class FloatingHudView(
             postDelayed(dropFreshGrade, FRESH_MS)
         } else if (newState.pickHistory.isEmpty()) freshGrade = null
         val compactChanged = (state.settings.compactOverlay != newState.settings.compactOverlay)
+        val styleChanged = state.settings.overlayStyle != newState.settings.overlayStyle
         state = newState
+        if (styleChanged) {
+            val st = newState.settings.overlayStyle
+            uiScale = prefs.getFloat(st.scaleKey, st.defaultScale).coerceIn(MIN_SCALE, MAX_SCALE)
+            laidOut = null
+            if (!isMinimized) onStyleChanged()
+        }
         contentDescription = spokenSummary()
         prefetchNeededImages(newState)
         if (compactChanged && !isMinimized) {
             val (w, h) = desiredSizePx()
             onSizeChangedNeeded(w, h)
         }
+        if (styled) relayout()
         invalidate()
     }
 
@@ -196,6 +360,12 @@ class FloatingHudView(
         if (isMinimized) {
             // Slim tab flush with the right screen edge, like a stashed iPad PiP window.
             return (STASH_W_DP * density).toInt() to (STASH_H_DP * density).toInt()
+        }
+        if (state.settings.overlayStyle != OverlayStyle.KLASSISCH) {
+            if (styles.wholeScreen) return screenPx().let { it.x to it.y }
+            val k = unit(scale)
+            val (w, h) = styles.size()
+            return (w * k).toInt() to (h * k).toInt()
         }
         val maxW = (screenWidthPx() * 0.94f).toInt()
         return if (state.settings.compactOverlay) {
@@ -209,6 +379,7 @@ class FloatingHudView(
     fun setMinimized(minimized: Boolean) {
         if (isMinimized == minimized) return
         isMinimized = minimized
+        laidOut = null
         // Position first (remembers where the card was), then the new size.
         onMinimizedChanged(minimized)
         val (w, h) = desiredSizePx()
@@ -235,7 +406,7 @@ class FloatingHudView(
             prefetchUrl("map:${snap.mapKey}", MapCatalog.imageUrl(snap.mapKey))
         }
         if (eval != null) {
-            if (s.settings.overlayFigures) {
+            if (s.settings.overlayFigures && s.settings.overlayStyle == OverlayStyle.KLASSISCH) {
                 val top = eval.picks.firstOrNull()
                 listOfNotNull(top?.key, top?.partnerKey, eval.bans.firstOrNull()?.key).forEach(::prefetchFigure)
             }
@@ -289,7 +460,7 @@ class FloatingHudView(
                 lastRawY = event.rawY
                 isDragging = false
                 isPinching = false
-                isResizing = !isMinimized && resizeGripRect.contains(event.x, event.y)
+                isResizing = !isMinimized && !styled && resizeGripRect.contains(event.x, event.y)
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -315,7 +486,7 @@ class FloatingHudView(
                 if (!isDragging && (abs(event.rawX - downRawX) > touchSlop || abs(event.rawY - downRawY) > touchSlop)) {
                     isDragging = true
                 }
-                if (isDragging) {
+                if (isDragging && !wholeScreen) {
                     // The edge tab only slides up and down its edge.
                     onDragBy(if (isMinimized) 0 else dx.toInt(), dy.toInt())
                     lastRawX = event.rawX
@@ -336,7 +507,7 @@ class FloatingHudView(
                     isPinching = false
                     return true
                 }
-                if (!isDragging) {
+                if (!isDragging || wholeScreen) {
                     handleTap(event.x, event.y)
                 } else {
                     onDragEnded(event.rawX - downRawX)
@@ -350,6 +521,13 @@ class FloatingHudView(
     private fun handleTap(x: Float, y: Float) {
         if (isMinimized) {
             toggleMinimize()
+            return
+        }
+        if (styled) {
+            val main = parts()[0]
+            val k = unit()
+            performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            styles.tap((x + main.left) / k, (y + main.top) / k)
             return
         }
         // The buttons look small but react to the whole header height and half the gap beside them.
@@ -380,7 +558,7 @@ class FloatingHudView(
 
     // ── Notice: something hides a place of the draft ──
 
-    private fun noticeTitle(n: HudNotice): String = when (n.kind) {
+    internal fun noticeTitle(n: HudNotice): String = when (n.kind) {
         HudNotice.Kind.PICK -> if (n.count == 1) tx("Du verdeckst gerade einen Pick", "You're covering a pick")
             else tx("Du verdeckst gerade ${n.count} Picks", "You're covering ${n.count} picks")
         HudNotice.Kind.BAN -> if (n.count == 1) tx("Du verdeckst gerade einen Ban", "You're covering a ban")
@@ -389,7 +567,7 @@ class FloatingHudView(
         HudNotice.Kind.UNREADABLE -> tx("Ein Pick ist nicht lesbar", "A pick can't be read")
     }
 
-    private fun noticeHint(n: HudNotice): String = when {
+    internal fun noticeHint(n: HudNotice): String = when {
         !n.canMove -> tx("Liegt etwas darüber?", "Is something on top of it?")
         n.blocking -> tx("Die Vorschläge stimmen so nicht", "Suggestions are off like this")
         else -> tx("Tippen: Fenster rückt zur Seite", "Tap to move the window aside")
@@ -460,6 +638,11 @@ class FloatingHudView(
 
         if (isMinimized) {
             drawMinimizedBubble(canvas, w, h)
+            return
+        }
+
+        if (styled) {
+            drawPart(canvas, 0)
             return
         }
 
@@ -752,7 +935,7 @@ class FloatingHudView(
     private val cElevated = Color.parseColor("#FF181818")
 
     /** iOS `SlengineAnalytics.formatPoints`: "+2,3" / "−1,0" / "±0,0" (points = chance × 100). */
-    private fun formatPoints(value: Double): String {
+    internal fun formatPoints(value: Double): String {
         val rounded = Math.round(value * 1000.0) / 10.0
         val sign = if (rounded > 0.05) "+" else if (rounded < -0.05) "\u2212" else "\u00B1"
         val absV = kotlin.math.abs(rounded)
@@ -790,18 +973,7 @@ class FloatingHudView(
 
         if (bans.isEmpty() && picks.isEmpty()) {
             card(canvas, hero, u(18f), cElevated, cHairline)
-            val mapName = snap?.let { MapCatalog.displayName(it.mapKey, it.mapName) }?.takeIf { it.isNotEmpty() }
-            val filteredEmpty = sameTurn && !isBanPhase && (state.settings.onlyPower11 || state.settings.onlyFavorites)
-            val calculating = snap != null && mapName != null && state.evaluationError == null && !filteredEmpty
-            val paused = com.slesdrafts.slengine.engine.SlesdraftsApp.isPaused
-            val title = when {
-                paused -> if (eng) L("Slengine paused") else "Slengine pausiert"
-                state.evaluationError != null && mapName != null -> mapName
-                filteredEmpty -> if (eng) L("No P11/favourite fits") else "Kein P11/Favorit passt"
-                calculating -> if (eng) L("$mapName · Calculating …") else "$mapName · Rechne …"
-                snap != null -> if (eng) L("Draft detected · Reading map …") else "Draft erkannt · Lese Map …"
-                else -> if (eng) L("Waiting for Brawl Stars …") else "Warte auf Brawl Stars …"
-            }
+            val (title, sub, calculating) = waiting()
             var tx = hero.left + u(16f)
             if (calculating) {
                 drawCheck(canvas, RectF(tx, hero.top + u(39f), tx + u(20f), hero.top + u(59f)), cGreen)
@@ -811,7 +983,6 @@ class FloatingHudView(
             textPaint.color = if (calculating) cGreen else cWhite
             textPaint.textSize = u(21f)
             canvas.drawText(ellipsize(title, hero.right - tx - u(16f)), tx, hero.top + u(57f), textPaint)
-            val sub = if (paused) (if (eng) L("Retrying in 5 min.") else "Neuer Versuch in 5 Min.") else state.evaluationError ?: state.statusText
             textPaint.color = if (state.evaluationError != null) cRed else cLightMuted
             fitTextSize(sub, hero.width() - u(32f), u(18f), u(15f))
             canvas.drawText(ellipsize(sub, hero.width() - u(32f)), hero.left + u(16f), hero.top + u(92f), textPaint)
@@ -1594,9 +1765,7 @@ class FloatingHudView(
         private const val FRESH_MS = 3_200L
         const val STASH_W_DP = 22f
         const val STASH_H_DP = 64f
-        private const val KEY_SCALE = "hud_scale"
-        private const val DEFAULT_SCALE = 0.82f
-        const val MIN_SCALE = 0.55f
-        private const val MAX_SCALE = 1.35f
+        const val MIN_SCALE = OverlayStyle.MIN_SCALE
+        const val MAX_SCALE = OverlayStyle.MAX_SCALE
     }
 }

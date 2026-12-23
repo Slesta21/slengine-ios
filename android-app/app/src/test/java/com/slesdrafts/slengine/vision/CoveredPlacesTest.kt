@@ -32,8 +32,9 @@ class CoveredPlacesTest {
     private var areas: DraftAreas? = null
 
     /** One live frame with the window at [hud]. */
-    private fun frame(file: String, hud: NormRect?): DraftSnapshot? {
+    private fun frame(file: String, hud: NormRect?, bar: Double = 0.0): DraftSnapshot? {
         val f = TestAssets.liveFrame(file)
+        if (bar > 0) f.pixels.fill(0xFF000000.toInt(), (f.height * (1 - bar)).toInt() * f.width, f.height * f.width)
         if (hud != null) for (y in 0 until f.height) for (x in 0 until f.width) {
             val nx = x.toDouble() / f.width; val ny = y.toDouble() / f.height
             if (nx >= hud.x && nx < hud.x + hud.width && ny >= hud.y && ny < hud.y + hud.height)
@@ -68,6 +69,20 @@ class CoveredPlacesTest {
             // Nothing is missing there any more, so the window says nothing.
             if (slot !in tracker.open.picks) assertNull(OverlayPlacement.notice(hud, areas!!, tracker.open))
         }
+    }
+
+    /** Android 10 with its button bar at the bottom: the full window over nearly the whole red field (emulator run). */
+    @Test
+    fun windowOverTheRedFieldWithButtonBar() {
+        var s: DraftSnapshot? = null
+        repeat(5) { s = frame(TABLET, null, 0.069) }
+        val before = picks(s)
+        val hud = NormRect(46 / 2000.0, 704 / 1396.0, 849 / 2000.0, 500 / 1396.0)
+        repeat(30) {
+            s = frame(TABLET, hud, 0.069)
+            assertNotNull("frame $it", areas)
+        }
+        assertEquals(before, picks(s))
     }
 
     @Test

@@ -115,23 +115,19 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
      * overlay window, so MediaProjection captures it on top of the game; probes and slots under it are skipped
      * instead of being read as "not blue / not red" or as a brawler.
      */
-    @Volatile var occlusion: NormRect? = null
+    @Volatile var occlusions: List<NormRect> = emptyList()
 
-    private var occX0 = 0
-    private var occY0 = 0
-    private var occX1 = -1
-    private var occY1 = -1
+    var occlusion: NormRect?
+        get() = occlusions.firstOrNull()
+        set(v) { occlusions = listOfNotNull(v) }
+
+    /** Left, top, right, bottom (inclusive) in px of the frame. */
+    private var occ: Array<IntArray> = emptyArray()
 
     private fun updateOcclusion(w: Int, h: Int) {
-        val o = occlusion
-        if (o == null || o.width <= 0.0 || o.height <= 0.0) {
-            occX0 = 0; occY0 = 0; occX1 = -1; occY1 = -1
-            return
-        }
-        occX0 = floor(o.x * w).toInt() - 1
-        occY0 = floor(o.y * h).toInt() - 1
-        occX1 = ceil((o.x + o.width) * w).toInt() + 1
-        occY1 = ceil((o.y + o.height) * h).toInt() + 1
+        occ = occlusions.filter { it.width > 0.0 && it.height > 0.0 }.map { o ->
+            intArrayOf(floor(o.x * w).toInt() - 1, floor(o.y * h).toInt() - 1, ceil((o.x + o.width) * w).toInt() + 1, ceil((o.y + o.height) * h).toInt() + 1)
+        }.toTypedArray()
     }
 
     /**
@@ -174,16 +170,18 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         return red to if (total < 60) (if (hidden) 1.0 else 0.0) else blue.toDouble() / total
     }
 
-    private fun isHidden(x: Int, y: Int): Boolean = x in occX0..occX1 && y in occY0..occY1
+    private fun isHidden(x: Int, y: Int): Boolean {
+        for (o in occ) if (x in o[0]..o[2] && y in o[1]..o[3]) return true
+        return false
+    }
 
-    /** Share of the pixel box [x0,x1)×[y0,y1) under the HUD. */
+    /** Share of the pixel box [x0,x1)×[y0,y1) under the HUD (its windows hardly overlap). */
     private fun hiddenFraction(x0: Double, y0: Double, x1: Double, y1: Double): Double {
-        if (occX1 < occX0) return 0.0
         val a = max(0.0, x1 - x0) * max(0.0, y1 - y0)
         if (a <= 0.0) return 0.0
-        val ix = max(0.0, min(x1, occX1 + 1.0) - max(x0, occX0.toDouble()))
-        val iy = max(0.0, min(y1, occY1 + 1.0) - max(y0, occY0.toDouble()))
-        return ix * iy / a
+        var sum = 0.0
+        for (o in occ) sum += max(0.0, min(x1, o[2] + 1.0) - max(x0, o[0].toDouble())) * max(0.0, min(y1, o[3] + 1.0) - max(y0, o[1].toDouble()))
+        return min(1.0, sum / a)
     }
 
     fun resetCache() {
@@ -254,7 +252,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             } else {
                 val candidate = GameRect(norm.x * w, norm.y * h, norm.width * w, norm.height * h, cachedIsWidePhone, false)
                 val currentProbes = countProbesAndEdges(frame, candidate)
-                if (currentProbes >= max(8, cachedProbeCount - 3)) {
+                if (currentProbes >= max(8, cachedProbeCount - 3) || stillThereUnderHud(frame, candidate, currentProbes)) {
                     consecutiveProbeFailures = 0
                     gameRect = candidate
                 } else {
@@ -664,6 +662,19 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         return n
     }
 
+    /** Probes under the HUD say nothing: the known draft stays while most of the visible ones fit. */
+    private fun stillThereUnderHud(frame: RgbaFrame, rect: GameRect, matching: Int): Boolean {
+        var visible = 0
+        var hidden = 0
+        for (p in PROBEN + KANTEN) {
+            val x = rnd(rect.x + p.x / REF_W * rect.w)
+            val y = rnd(rect.y + p.y / REF_H * rect.h)
+            if (x < 0 || y < 0 || x >= frame.width || y >= frame.height) continue
+            if (isHidden(x, y)) hidden++ else visible++
+        }
+        return hidden > 0 && matching >= 4 && matching * 10 >= visible * 7
+    }
+
     /** `rotBlockGenau` (Build 652). */
     private fun rotBlockGenau(frame: RgbaFrame, r: GameRect): GameRect? {
         val w = frame.width
@@ -835,14 +846,17 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         }
         fun seen(q: DoubleArray) = mittel(q[0], q[1])[0] >= 0.0
 
-        var rotN = RED_POINTS.count { q -> val c = mittel(q[0], q[1]); teamRot(c[0], c[1], c[2]) }
-        if (rotN < 2) {
-            val phoneRotN = PHONE_RED_POINTS.count { q -> val c = mittel(q[0], q[1]); teamRot(c[0], c[1], c[2]) }
-            rotN = max(rotN, phoneRotN)
+        // Android deviation: points under the HUD cannot vote, so the bar of 2 drops to what is visible (min 1).
+        // Tablet and phone points are judged apart: a phone point that is visible on a tablet never is red.
+        fun needed(points: Array<DoubleArray>) = max(1, min(2, points.count(::seen)))
+        fun reds(points: Array<DoubleArray>) = points.count { q -> val c = mittel(q[0], q[1]); teamRot(c[0], c[1], c[2]) }
+        var rotN = reds(RED_POINTS)
+        var redNeeded = needed(RED_POINTS)
+        if (rotN < redNeeded) {
+            val phone = reds(PHONE_RED_POINTS)
+            if (phone >= needed(PHONE_RED_POINTS)) { rotN = phone; redNeeded = phone } else rotN = max(rotN, phone)
         }
         val blauN = BLUE_POINTS.count { q -> val c = mittel(q[0], q[1]); teamBlau(c[0], c[1], c[2]) }
-        // Android deviation: points under the HUD cannot vote, so the bar of 2 drops to what is visible (min 1).
-        val redNeeded = max(1, min(2, max(RED_POINTS.count(::seen), PHONE_RED_POINTS.count(::seen))))
         val blueNeeded = max(1, min(2, BLUE_POINTS.count(::seen)))
 
         val mapColors = MAP_COLOR_POINTS.map { mittel(it[0], it[1]) }
@@ -889,7 +903,8 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         }
 
         // The HUD may cover the right end of the box: read up to its edge (a cut name only scores lower).
-        val nameEnd = if (hiddenFraction(X(908.0), Y(66.0), X(1330.0), Y(114.0)) > 0.0) occX0 - 1.0 else X(1330.0)
+        val nameEnd = occ.filter { it[0] < X(1330.0) && it[2] + 1.0 > X(908.0) && it[1] < Y(114.0) && it[3] + 1.0 > Y(66.0) }
+            .minOfOrNull { it[0] - 1.0 } ?: X(1330.0)
         val mapNameText = SoftText.fromFrame(frame, X(908.0), nameEnd, Y(66.0), Y(114.0))
 
         val curCatalogVer = matcher.catalogVersion

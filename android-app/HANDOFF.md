@@ -205,3 +205,11 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   kurzen Meldung nach einem Pick (`drawPickMessage`). Beides wählbar: Einstellungen → Schwebendes Fenster (`overlayFigures`, `pickMessage`). Wahl vor dem Bestätigen: gestrichelter Rahmen mit Note. iOS hat das noch nicht.
 - **Drehen:** altes Bildziel erst nach 1 s schließen; kommt danach kein Bild, wird es neu verbunden (`checkCapture`, Android 10).
 - **Gemeinsamer Bildersatz:** `src/test/resources/screens/soll.json` enthält die Soll-Werte je Screenshot, iOS prüft damit in `ios-screenshots.yml`. Neue Bilder dort mit eintragen.
+
+- **Sieben Fenster-Stile (24.12.):** `OverlayStyle` (Klassisch = Standard, Übertragung, Karten, Insel, Sockel, Seitenleiste `FUGE`, Im Spiel). Klassisch zeichnet
+  `FloatingHudView` selbst, alle anderen `service/HudStyles.kt`. Durchsichtige Fensterflächen fangen Tipper ab, darum besteht ein Stil aus mehreren Fenstern
+  (`parts()`, `HudPart`), die dasselbe Bild versetzt zeigen; `LiveOverlayService.applyWindows()` ist die einzige Stelle, die Fenster setzt. `hudParams` ist nur
+  das gedachte Rechteck. Größe und Platz werden je Stil gemerkt (`scaleKey`, `posKey`): zwei Finger, Menü −/+, Regler in den Einstellungen. „Im Spiel“ legt Schilder
+  nur auf Stellen, die die Erkennung nicht braucht. Bilder je Stil und Zustand: `HudStylesTest` mit `SLES_SHOTS` (Hintergrund `SLES_BACKDROP`). iOS hat die Stile noch nicht.
+- **Fenster über dem roten Feld (Android 10 mit Knopfleiste):** Tablet- und Handy-Messpunkte werden getrennt gezählt, verdeckte Messpunkte verwerfen das gemerkte
+  Spielfeld nicht mehr (`stillThereUnderHud`). Wird Live erst gestartet, wenn das Fenster schon fast das ganze rote Feld verdeckt, findet die Suche den Draft weiterhin nicht.
