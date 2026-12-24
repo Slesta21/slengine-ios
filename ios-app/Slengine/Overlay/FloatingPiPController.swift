@@ -177,7 +177,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
             if let freshKey = newlyGraded.first, let freshGrade = payload.pickGrades[freshKey] {
                 gradeToastKey = freshKey
                 gradeToastGrade = freshGrade
-                gradeToastDelta = payload.pickDeltas[freshKey]
+                gradeToastDelta = payload.shownDeltas[freshKey]
                 triggerGradeToastAnimation()
             }
             knownGradedKeys = currentGradeKeys
@@ -624,7 +624,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
             bans: blueBans,
             grades: payload.pickGrades,
             ranks: payload.pickRanks,
-            deltas: payload.pickDeltas,
+            deltas: payload.shownDeltas,
             betterKeys: payload.pickBetterKeys,
             mySlotIndex: payload.myBlueSlot,
             lobby: activeLobbyPlayers.filter { $0.isOurs },
@@ -650,7 +650,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
             bans: redBans,
             grades: payload.pickGrades,
             ranks: payload.pickRanks,
-            deltas: payload.pickDeltas,
+            deltas: payload.shownDeltas,
             betterKeys: payload.pickBetterKeys,
             lobby: activeLobbyPlayers.filter { !$0.isOurs },
             eng: eng
@@ -882,7 +882,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 )
 
                 let gain = shortPoints(gainText(for: item, payload: payload))
-                let pctColor: UIColor = gain.hasPrefix("+") ? cGreen : (gain.hasPrefix("−") ? cRed : cWhite)
+                let pctColor: UIColor = gapColor(gain, green: cGreen, red: cRed, plain: cWhite)
                 let valText = payload.topPickIsBan ? "+\(item.winPercent)" : gain
                 drawFittedNumber(valText, in: CGRect(x: rowRect.maxX - 78, y: rowRect.midY - 13, width: 66, height: 26),
                                  maxSize: 22, minSize: 14, color: payload.topPickIsBan ? cYellow : pctColor, align: rightAlign)
@@ -1711,7 +1711,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 let box = CGRect(x: pad + CGFloat(i) * (cw + gap), y: botRect.minY, width: cw, height: botRect.height)
                 drawRoundedCard(box, radius: 13, fill: cSurface, stroke: cHairline)
                 let gain = shortPoints(gainText(for: item, payload: payload))
-                let col = gain.hasPrefix("+") ? cGreen : (gain.hasPrefix("−") ? cRed : cWhite)
+                let col = gapColor(gain, green: cGreen, red: cRed, plain: cWhite)
                 let val = payload.topPickIsBan ? "+\(item.winPercent)" : gain
                 if !payload.topPickIsBan, let pKey = item.partnerKey, let pName = item.partnerName {
                     drawBrawlerPortrait(key: item.key, in: CGRect(x: box.minX + 8, y: box.minY + 10, width: 34, height: 34), cornerRadius: 8, borderColor: cHairline, fallbackBg: cElevated, fallbackText: cLightMuted)
@@ -1799,6 +1799,13 @@ final class FloatingPiPController: NSObject, ObservableObject {
         if let d = item.deltaText { return d }
         let before = payload.activeTeam == "rot" ? (1.0 - payload.blueWinChance) : payload.blueWinChance
         return SlengineAnalytics.formatPoints(Double(item.winPercent) / 100.0 - before, english: payload.english ?? false)
+    }
+
+    /// Points of a suggestion: red only when it is clearly behind the best one (3 points, as on the website).
+    private func gapColor(_ gain: String, green: UIColor, red: UIColor, plain: UIColor) -> UIColor {
+        if gain.hasPrefix("+") { return green }
+        guard gain.hasPrefix("−"), let v = Double(gain.dropFirst().replacingOccurrences(of: ",", with: ".")) else { return plain }
+        return v >= 3 ? red : plain
     }
 
     /// "+14,2" → "+14" once the value has two digits, so it never gets cut off ("+9,4" stays).

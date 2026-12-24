@@ -14,7 +14,6 @@ import com.slesdrafts.slengine.model.MapCatalog
 import com.slesdrafts.slengine.model.OverlayHudState
 import com.slesdrafts.slengine.model.PickHistoryEntry
 import com.slesdrafts.slengine.model.SlengineSettings
-import com.slesdrafts.slengine.model.SlengineStyle
 import com.slesdrafts.slengine.model.TeamColor
 import com.slesdrafts.slengine.vision.ArgbFrameBuffer
 import com.slesdrafts.slengine.vision.DraftFrameAnalyzer
@@ -540,7 +539,7 @@ object SlengineSessionStore {
         val curSettings = _state.value.settings
         val p11Keys = _state.value.account?.ownedP11Keys ?: emptySet()
         val favKeys = curSettings.favoriteBrawlerKeys.map { BrawlerCatalog.canonicalKey(it) }.toSet()
-        val sig = "${snapshot.changeSignature}|${curSettings.style}|${curSettings.onlyPower11}|${curSettings.onlyFavorites}|${favKeys.size}|${p11Keys.size}|${curSettings.rankBlue}|${curSettings.rankRed}|${curSettings.model}|${curSettings.factors}|${curSettings.english}"
+        val sig = "${snapshot.changeSignature}|${curSettings.onlyPower11}|${curSettings.onlyFavorites}|${favKeys.size}|${p11Keys.size}|${curSettings.rankBlue}|${curSettings.rankRed}|${curSettings.model}|${curSettings.factors}|${curSettings.english}"
         // Same draft: skip, unless the last request failed more than 8 s ago (retry without hammering).
         val retryFailed = _state.value.evaluationError != null && System.currentTimeMillis() - lastEvalFailMs > 8_000L
         if (!force && sig == lastEvalSignature && !retryFailed) return
@@ -572,7 +571,6 @@ object SlengineSessionStore {
     private fun saveSettings(s: SlengineSettings) {
         val prefs = appContext.getSharedPreferences("slengine_settings", Context.MODE_PRIVATE)
         val obj = JSONObject().apply {
-            put("style", s.style.apiValue)
             put("model", s.model)
             put("factors", s.factors)
             put("rankBlue", s.rankBlue)
@@ -601,7 +599,6 @@ object SlengineSessionStore {
                 for (i in 0 until arr.length()) favs.add(arr.optString(i))
             }
             SlengineSettings(
-                style = SlengineStyle.fromApi(o.optString("style", "normal")),
                 model = o.optString("model", "kombi"),
                 factors = o.optString("factors", "").takeIf { it.matches(Regex("[01]{6}")) } ?: com.slesdrafts.slengine.model.ALL_FACTORS,
                 rankBlue = o.optInt("rankBlue", 0),

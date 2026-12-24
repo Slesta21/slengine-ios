@@ -151,7 +151,6 @@ object SlengineApiClient {
     ): SlengineEvaluation = withContext(Dispatchers.IO) {
         val cacheKey = buildString {
             append(draft.changeSignature)
-            append("|").append(settings.style.apiValue)
             append("|").append(settings.model).append(settings.factors).append(settings.language)
             append("|").append(settings.rankBlue).append(":").append(settings.rankRed)
             append("|").append(settings.language)
@@ -197,7 +196,7 @@ object SlengineApiClient {
         if (settings.rankBlue > 0) q("ra", settings.rankBlue.toString())
         if (settings.rankRed > 0) q("rb", settings.rankRed.toString())
         q("modell", if (settings.model == "pro") "pro" else "ranked")
-        q("stil", settings.style.apiValue)
+        q("stil", "zahlen")
         q("fak", settings.factors)
         q("n", "40")
         q("voll", "1")

@@ -18,6 +18,7 @@ import com.slesdrafts.slengine.model.DraftPhase
 import com.slesdrafts.slengine.model.DraftSnapshot
 import com.slesdrafts.slengine.model.EloEstimate
 import com.slesdrafts.slengine.model.OverlayHudState
+import com.slesdrafts.slengine.model.OverlayStyle
 import com.slesdrafts.slengine.model.PickGrade
 import com.slesdrafts.slengine.model.PickHistoryEntry
 import com.slesdrafts.slengine.model.SlengineEvaluation
@@ -29,6 +30,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
+import androidx.compose.foundation.layout.fillMaxSize
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -193,6 +195,26 @@ class MainScreenShotTest {
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun historyPage() = shot("verlauf", OverlayHudState(snapshot = draft(0, 0, 0), savedDrafts = saved()), "Letzte Drafts", tab = Tab.History)
     @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun settingsPage() = shot("einstellungen", OverlayHudState(snapshot = draft(0, 0, 0), account = account), "Einstellungen", tab = Tab.Settings)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun mePage() = shot("account", OverlayHudState(snapshot = draft(0, 0, 0), account = account), "Masters", tab = Tab.Me)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun historyEmpty() = shot("verlauf-leer", OverlayHudState(), "Beispiel testen", tab = Tab.History)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun languageSheet() = shot("sprache", OverlayHudState(), "Українська", Panel.Language, tab = Tab.Settings)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun manualPage() = draft(2, 2).let { shot("hand", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4)), "Von Hand", manual = true) }
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayClassic() = overlay(OverlayStyle.KLASSISCH)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayBroadcast() = overlay(OverlayStyle.UEBERTRAGUNG)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayCards() = overlay(OverlayStyle.KARTEN)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayIsland() = overlay(OverlayStyle.INSEL)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayDock() = overlay(OverlayStyle.SOCKEL)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayRail() = overlay(OverlayStyle.FUGE)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayInGame() = overlay(OverlayStyle.SPIEL)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayTurned() {
+        rule.setContent { SlengineTheme { OverlayPreview(SlengineSettings(), OverlayStyle.KARTEN, null, androidx.compose.ui.Modifier.fillMaxSize(), true) } }
+        rule.waitForIdle()
+        val out = System.getenv("SLES_SHOTS") ?: return
+        val view = rule.activity.window.decorView
+        val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
+        File(out, "overlay-gross.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+    private fun overlay(s: OverlayStyle) = shot("overlay-${s.id}", OverlayHudState(settings = SlengineSettings(overlayStyle = s, tapThrough = s == OverlayStyle.INSEL)), "Dein Overlay", tab = Tab.Overlay)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun mapSheet() = shot("map", OverlayHudState(snapshot = draft(0, 0, 0)), "Map wählen", Panel.Map)
     @Test @Config(qualifiers = "w320dp-h1500dp-xhdpi") fun narrow() {
         val d = draft(2, 2)

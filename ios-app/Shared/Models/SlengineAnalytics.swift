@@ -79,6 +79,8 @@ struct PickHistoryEntry: Identifiable, Codable, Hashable {
 
     var id: String { "\(team.rawValue)|\(brawlerKey)" }
 
+    var shownDelta: Double { SlengineAnalytics.shownDelta(deltaFromBefore, loss: loss) }
+
     /// Shows better alternative icon when `loss >= 0.03` (Build 630/640).
     var notableBetterKey: String? {
         guard loss >= 0.03, let alt = bestAlternativeKey, alt != brawlerKey else { return nil }
@@ -133,6 +135,9 @@ struct Bo3SetDistribution: Equatable {
 
 enum SlengineAnalytics {
     /// Exact port of `lvPkt` from `live-ui.js` (e.g. "+4,2" or "−2,1").
+    /// One rule for every number at a pick (website `lvPktW`): from 3 points behind the best pick, the gap is shown.
+    static func shownDelta(_ delta: Double, loss: Double) -> Double { loss >= 0.03 ? -loss : delta }
+
     static func formatPoints(_ value: Double, english: Bool = false) -> String {
         let rounded = (value * 1000.0).rounded() / 10.0
         let sign = rounded > 0.05 ? "+" : (rounded < -0.05 ? "−" : "±")
@@ -253,7 +258,7 @@ struct SlengineSettings: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        style = (try? c.decodeIfPresent(SlengineStyle.self, forKey: .style)) ?? .zahlen
+        style = .zahlen // No longer a setting; an older choice must not stick.
         model = (try? c.decodeIfPresent(SlengineModelKind.self, forKey: .model)) ?? .ranked
         factors = (try? c.decodeIfPresent(SlengineFactors.self, forKey: .factors)) ?? SlengineFactors()
         rankBlue = (try? c.decodeIfPresent(Int.self, forKey: .rankBlue)) ?? 0

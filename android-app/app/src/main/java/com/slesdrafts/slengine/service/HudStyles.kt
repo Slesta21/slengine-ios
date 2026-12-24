@@ -157,11 +157,12 @@ internal class HudStyles(private val hud: FloatingHudView) {
         val before = if (enemy) 1.0 - eval.blueWinChance else eval.blueWinChance
         val duo = snap!!.isDoublePickTurn
         val moves = eval.picks.take(3).map {
-            val v = it.shownChance - before
+            val v = com.slesdrafts.slengine.model.pointsOf(eval.picks, it, before)
+            val alt = it !== eval.picks.first()
             val g = hud.formatPoints(v)
             HudMove(
                 it.key, it.displayName, if (duo) it.partnerKey?.takeIf(String::isNotEmpty) else null, if (duo && !it.partnerKey.isNullOrEmpty()) it.partnerName else null,
-                g, v * 100, if (enemy) red else if (g.startsWith("+")) green else if (g.startsWith("\u2212")) red else white,
+                g, v * 100, if (alt) (if (v <= -0.03) red else white) else if (enemy) red else if (g.startsWith("+")) green else if (g.startsWith("\u2212")) red else white,
                 if (enemy) 100 - it.winPercent else it.winPercent, it.replies, it.reasons.firstOrNull() ?: "",
             )
         }
@@ -493,7 +494,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             x += s + 6f
         }
         val name = BrawlerCatalog.displayName(h.brawlerKey)
-        val rating = gradeText(h.grade) + " " + hud.formatPoints(h.deltaPoints / 100.0)
+        val rating = gradeText(h.grade) + " " + hud.formatPoints(h.shownPoints / 100.0)
         val color = h.grade.colorHex.toInt()
         val better = h.betterKey?.let(BrawlerCatalog::displayName)
         val room = r.right - 10f - x
@@ -590,7 +591,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         when {
             msg != null && m.mode != HudModel.Mode.DONE -> {
                 icon(msg.brawlerKey, square(b / 2, iy, s), ring = if (msg.team == TeamColor.BLUE) blue else red)
-                if (!dock) label(hud.formatPoints(msg.deltaPoints / 100.0), b / 2, b - 8f)
+                if (!dock) label(hud.formatPoints(msg.shownPoints / 100.0), b / 2, b - 8f)
             }
             m.mode == HudModel.Mode.DONE -> {
                 percent(m.blue, b / 2, if (dock) 30f else 34f, if (dock) 40f else 34f, blue, Paint.Align.CENTER)
@@ -1122,7 +1123,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         text(label, at(172f, 169f) + 17f, 169f, 21f, ink, room = lw - 32f)
         plate(164f + lw, end - 166f - lw, y0, 38f, bg)
         text(name, at(174f + lw, 169f), 169f, 17f, white, room = min(end, 520f) - 184f - lw, low = .6f)
-        text(hud.formatPoints(h.deltaPoints / 100.0), at(172f, 238f), 238f, 80f, h.grade.colorHex.toInt(), room = min(end, 480f) - 190f, low = .5f)
+        text(hud.formatPoints(h.shownPoints / 100.0), at(172f, 238f), 238f, 80f, h.grade.colorHex.toInt(), room = min(end, 480f) - 190f, low = .5f)
         if (better != null) {
             head(better, 402f, 300f, y0, 112f, .2f, 165f)
             plate(402f, 300f, 262f, 26f, white)
@@ -1174,7 +1175,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             text(name, at(px + w / 2, 191f), 191f, 11f, ink, Paint.Align.CENTER, w - 8f, .6f)
             val h = byKey[BrawlerCatalog.canonicalKey(k)]
             if (h != null) {
-                val value = hud.formatPoints(h.deltaPoints / 100.0)
+                val value = hud.formatPoints(h.shownPoints / 100.0)
                 val vw = width(value, 16f) + 16f
                 val vx = at(px + w / 2, 207f) - vw / 2
                 gradeIcon(h.grade, vx + 6f, 207f, 12f, ink)
@@ -1236,7 +1237,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
                 else place(RectF(p.centerX() - flat / 2, p.top - 21f, p.centerX() + flat / 2, p.top - 2f))) ?: return
             part(r) {
                 box(it, 6f, bg)
-                val v = hud.formatPoints(e.deltaPoints / 100.0)
+                val v = hud.formatPoints(e.shownPoints / 100.0)
                 val col = e.grade.colorHex.toInt()
                 if (it.height() > it.width()) {
                     gradeIcon(e.grade, it.centerX(), it.top + 12f, 12f)

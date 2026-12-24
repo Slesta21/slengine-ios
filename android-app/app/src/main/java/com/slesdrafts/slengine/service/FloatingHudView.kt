@@ -151,8 +151,14 @@ class FloatingHudView(
         return try { onTouchEvent(e) } finally { e.recycle() }
     }
 
+    /** The preview in the app draws this view itself, on a screen of a fixed size. */
+    internal var previewScreen: android.graphics.Point? = null
+    internal var onRedraw: (() -> Unit)? = null
+    internal fun previewScale(v: Float) = applyScale(v)
+
     override fun invalidate() {
         super.invalidate()
+        onRedraw?.invoke()
         others?.forEach { it.invalidate() }
     }
 
@@ -313,6 +319,7 @@ class FloatingHudView(
 
     /** Real screen size (the service's `resources.displayMetrics` can be stale, see LiveOverlayService). */
     private fun screenPx(): android.graphics.Point {
+        previewScreen?.let { return it }
         val own = resources.displayMetrics
         return try {
             val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
@@ -855,7 +862,7 @@ class FloatingHudView(
                 textPaint.color = cWhite
             }
             val sub = if (closeArmed) tx("Nochmal tippen beendet Live", "Tap again to stop Live") else if (fresh != null) {
-                BrawlerCatalog.displayName(fresh.brawlerKey) + " · " + fresh.grade.label(eng) + " " + formatPoints(fresh.deltaPoints / 100.0) +
+                BrawlerCatalog.displayName(fresh.brawlerKey) + " · " + fresh.grade.label(eng) + " " + formatPoints(fresh.shownPoints / 100.0) +
                     (fresh.betterKey?.let { (if (eng) L(" · better: ") else " · besser: ") + BrawlerCatalog.displayName(it) } ?: "")
             } else buildString {
                 append((MapCatalog.mapForKey(snap.mapKey)?.modeDisplayName ?: snap.modeKey))
@@ -1128,8 +1135,9 @@ class FloatingHudView(
             bans.drop(1).take(altCount).map { Alt(it.key, it.displayName, null, null, "", cYellow, it.reason, emptyList()) }
         } else {
             picks.drop(1).take(altCount).map {
-                val g = formatPoints(it.shownChance - teamBefore)
-                val col = if (g.startsWith("+")) cGreen else if (g.startsWith("\u2212")) cRed else cWhite
+                val v = com.slesdrafts.slengine.model.pointsOf(picks, it, teamBefore)
+                val g = formatPoints(v)
+                val col = if (v <= -0.03) cRed else cWhite
                 Alt(it.key, it.displayName, if (snap!!.isDoublePickTurn) it.partnerKey else null, it.partnerName, g, col, it.reasons.firstOrNull() ?: "", it.replies)
             }
         }
@@ -1335,8 +1343,9 @@ class FloatingHudView(
         val delta: Double
         if (idx >= 0) {
             val rec = picks[idx]
-            grade = com.slesdrafts.slengine.model.PickGrade.classify((best.winChance - rec.winChance).coerceAtLeast(0.0), lead, idx + 1, !isRed && canon in state.comfortKeys)
-            delta = rec.shownChance - teamBefore
+            val loss = (best.winChance - rec.winChance).coerceAtLeast(0.0)
+            grade = com.slesdrafts.slengine.model.PickGrade.classify(loss, lead, idx + 1, !isRed && canon in state.comfortKeys)
+            delta = com.slesdrafts.slengine.model.shownPoints((rec.shownChance - teamBefore) * 100.0, loss) / 100.0
         } else if (picks.size >= 12) {
             val estLoss = max(0.06, best.winChance - picks.last().winChance + 0.02)
             grade = com.slesdrafts.slengine.model.PickGrade.classify(estLoss, lead, 25, !isRed && canon in state.comfortKeys)
@@ -1529,7 +1538,7 @@ class FloatingHudView(
                 // Chess-grade pill straddling bottom edge!
                 val entry = historyByKey[k]
                 if (entry != null) {
-                    drawGradePill(canvas, sRect, entry.grade, entry.deltaPoints / 100.0)
+                    drawGradePill(canvas, sRect, entry.grade, entry.shownPoints / 100.0)
                     // A weak pick: the brawler that would have been best, in the corner.
                     entry.betterKey?.let { better ->
                         val br = pickSize * 0.21f
@@ -1611,7 +1620,7 @@ class FloatingHudView(
         y += dp(18f)
         val ic = dp(12f)
         drawGradeIcon(canvas, h.grade, RectF(x, y - dp(10.5f), x + ic, y + dp(1.5f)))
-        val text = h.grade.label(eng) + "  " + formatPoints(h.deltaPoints / 100.0)
+        val text = h.grade.label(eng) + "  " + formatPoints(h.shownPoints / 100.0)
         textPaint.color = h.grade.colorHex.toInt()
         fitTextSize(text, room - ic - dp(5f), dp(12.5f), dp(9f))
         canvas.drawText(text, x + ic + dp(5f), y, textPaint)

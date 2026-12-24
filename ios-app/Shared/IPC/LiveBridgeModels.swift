@@ -89,6 +89,13 @@ struct LiveBridgePayload: Codable, Equatable {
     var myBlueSlot: Int? = nil
     var onlyFavoritesActive: Bool? = nil
     var isMyTurnNow: Bool? = nil
+    /// How much each pick was weaker than the best one (0…1).
+    var pickLosses: [String: Double]? = nil
+
+    /// The number at a rated pick: a clearly weaker one shows what the better pick was worth, never a plus.
+    var shownDeltas: [String: Double] {
+        pickDeltas.reduce(into: [:]) { $0[$1.key] = SlengineAnalytics.shownDelta($1.value, loss: pickLosses?[$1.key] ?? 0) }
+    }
 
     /// All brawler keys referenced anywhere in this payload (for instant portrait prefetching).
     var allReferencedBrawlerKeys: [String] {
@@ -278,7 +285,8 @@ struct LiveBridgePayload: Codable, Equatable {
             dangerCostText: sameMap ? previous?.dangerCostText : nil,
             myBlueSlot: draft.myBlueSlot ?? (sameMap ? previous?.myBlueSlot : nil),
             onlyFavoritesActive: previous?.onlyFavoritesActive,
-            isMyTurnNow: draft.myBlueSlot != nil ? draft.isMyOwnPickTurn : nil
+            isMyTurnNow: draft.myBlueSlot != nil ? draft.isMyOwnPickTurn : nil,
+            pickLosses: sameMap ? previous?.pickLosses : nil
         )
     }
 
@@ -311,12 +319,14 @@ struct LiveBridgePayload: Codable, Equatable {
         var grades: [String: PickGrade] = [:]
         var ranks: [String: Int] = [:]
         var deltas: [String: Double] = [:]
+        var losses: [String: Double] = [:]
         var betters: [String: String] = [:]
         for entry in history {
             let k = BrawlerCatalog.canonicalKey(entry.brawlerKey)
             grades[k] = entry.grade
             if entry.rank > 0 { ranks[k] = entry.rank }
             deltas[k] = entry.deltaFromBefore
+            losses[k] = entry.loss
             if let b = entry.notableBetterKey {
                 betters[k] = b
             }
@@ -409,13 +419,13 @@ struct LiveBridgePayload: Codable, Equatable {
                 expectedElo: expectedElo,
                 myBlueSlot: draft.myBlueSlot,
                 onlyFavoritesActive: onlyFavoritesActive,
-                isMyTurnNow: false
+                isMyTurnNow: false,
+                pickLosses: losses
             )
         }
 
         let top = validPicks.first
         let line = (top?.expectedLine ?? []).prefix(4).map { LiveLineStep(side: $0.side, key: $0.key) }
-        let teamChanceBefore = (evaluation.activeTeam == .red) ? (1.0 - evaluation.blueWinChance) : evaluation.blueWinChance
         let alts = Array(validPicks.dropFirst().prefix(4)).map { rec -> LiveAlternativeItem in
             let altPartnerKey = evaluation.isDoublePick ? rec.partnerKey : nil
             let altPartnerName = altPartnerKey.map { BrawlerCatalog.displayName(for: $0) }
@@ -427,7 +437,7 @@ struct LiveBridgePayload: Codable, Equatable {
                 counterGain: rec.counterRankGain,
                 partnerKey: altPartnerKey,
                 partnerName: altPartnerName,
-                deltaText: SlengineAnalytics.formatPoints(rec.shownChance - teamChanceBefore, english: english)
+                deltaText: SlengineAnalytics.formatPoints(min(0, rec.winChance - (top?.winChance ?? rec.winChance)), english: english)
             )
         }
 
@@ -530,7 +540,8 @@ struct LiveBridgePayload: Codable, Equatable {
             expectedElo: expectedElo,
             myBlueSlot: draft.myBlueSlot,
             onlyFavoritesActive: onlyFavoritesActive,
-            isMyTurnNow: draft.myBlueSlot != nil ? draft.isMyOwnPickTurn : nil
+            isMyTurnNow: draft.myBlueSlot != nil ? draft.isMyOwnPickTurn : nil,
+            pickLosses: losses
         )
     }
 
@@ -639,7 +650,7 @@ struct LiveBridgePayload: Codable, Equatable {
             let rec = evaluation.recommendations[idx]
             let loss = max(0.0, best.winChance - rec.winChance)
             let grade = PickGrade.classify(loss: loss, rank: idx + 1, gap: gap)
-            let delta = rec.shownChance - teamBefore
+            let delta = SlengineAnalytics.shownDelta(rec.shownChance - teamBefore, loss: loss)
             return HoverPreGrade(
                 brawlerKey: canon,
                 grade: grade,

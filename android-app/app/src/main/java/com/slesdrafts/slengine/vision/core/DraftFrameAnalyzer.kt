@@ -262,7 +262,10 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             }
         }
 
+        if (gameRect != null) gameRect = realign(frame, gameRect)
         if (gameRect == null) {
+            realignIn = REALIGN_EVERY
+            shifted = null
             gameRect = findGameRect(frame)
             if (gameRect != null) {
                 cacheRect(gameRect, w, h, frame)
@@ -274,10 +277,19 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                 baselineDraftLuma = null
             }
         }
-        val r = gameRect ?: return EMPTY_RESULT
+        var r = gameRect ?: rememberedRect(frame)?.also { cacheRect(it, w, h, frame) } ?: return EMPTY_RESULT
 
-        val result = readDraft(normalizeColors(frame, r), r, lockedPicksBySlot, lockedBanKeys)
+        var result = readDraft(normalizeColors(frame, r), r, lockedPicksBySlot, lockedBanKeys)
+        // With our window over two red boxes the search can also end up at a wrong place.
+        if (!result.isDraftScreen) rememberedRect(frame)?.let { known ->
+            val again = readDraft(normalizeColors(frame, known), known, lockedPicksBySlot, lockedBanKeys)
+            if (!again.isDraftScreen) return@let
+            result = again
+            r = known
+            cacheRect(known, w, h, frame)
+        }
         if (result.isDraftScreen) {
+            remember(r, w, h)
             val gameLuma = if (activeCropRect != null) luma.first else measureFrameBrightness(frame, cachedNormalizedRect).first
             if (gameLuma < 155.0) {
                 val b = baselineDraftLuma
@@ -317,6 +329,57 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         cachedIsWidePhone = r.isWidePhone
         cachedProbeCount = countProbesAndEdges(frame, r)
         consecutiveProbeFailures = 0
+    }
+
+    /** Where drafts were read on this phone. Our own window may hide so much of the next one that no search finds it. */
+    private class Place(val w: Int, val h: Int, val rect: NormRect, val wide: Boolean) { var seen = 0 }
+    private val places = ArrayList<Place>()
+
+    private fun near(a: NormRect, b: NormRect, limit: Double) =
+        kotlin.math.abs(a.x - b.x) < limit && kotlin.math.abs(a.y - b.y) < limit && kotlin.math.abs(a.width - b.width) < limit
+
+    private fun remember(r: GameRect, w: Int, h: Int) {
+        val n = r.normalized(w, h)
+        val p = places.firstOrNull { it.w == w && it.h == h && near(it.rect, n, 0.002) }
+            ?: Place(w, h, n, r.isWidePhone).also { if (places.size >= 8) places.remove(places.minBy { p -> p.seen }); places.add(it) }
+        p.seen++
+    }
+
+    private fun isRemembered(r: GameRect, w: Int, h: Int) =
+        r.normalized(w, h).let { n -> places.any { it.w == w && it.h == h && it.seen >= 3 && near(it.rect, n, 0.002) } }
+
+    private fun rememberedRect(frame: RgbaFrame): GameRect? {
+        val w = frame.width
+        val h = frame.height
+        return places.filter { it.w == w && it.h == h && it.seen >= 3 }.sortedByDescending { it.seen }
+            .map { GameRect(it.rect.x * w, it.rect.y * h, it.rect.width * w, it.rect.height * h, it.wide, false) }
+            .firstOrNull { stillThereUnderHud(frame, it, countProbesAndEdges(frame, it)) }
+    }
+
+    private var realignIn = REALIGN_EVERY
+    private var shifted: NormRect? = null
+
+    /**
+     * A place found while the game was still sliding in fits just well enough to be kept. So the draft is searched
+     * again now and then; two searches in a row with the same other place replace it.
+     */
+    private fun realign(frame: RgbaFrame, r: GameRect): GameRect {
+        if (--realignIn > 0) return r
+        realignIn = REALIGN_EVERY
+        val w = frame.width
+        val h = frame.height
+        val found = FreeFrameFinder.find(frame, ::isHidden)
+        val n = found?.normalized(w, h)
+        val before = shifted
+        shifted = null
+        if (n == null || near(n, r.normalized(w, h), 0.003) || countProbesAndEdges(frame, found) < countProbesAndEdges(frame, r)) return r
+        if (before == null || !near(before, n, 0.002)) {
+            shifted = n
+            realignIn = 1
+            return r
+        }
+        cacheRect(found, w, h, frame)
+        return found
     }
 
     private fun flashResult(diag: String) = FrameAnalysisResult(
@@ -858,6 +921,8 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         }
         val blauN = BLUE_POINTS.count { q -> val c = mittel(q[0], q[1]); teamBlau(c[0], c[1], c[2]) }
         val blueNeeded = max(1, min(2, BLUE_POINTS.count(::seen)))
+        // The whole red block lies under our window: at a place where drafts were read before, the blue rows are enough.
+        if (rotN == 0 && blauN >= 4 && RED_POINTS.none(::seen) && PHONE_RED_POINTS.none(::seen) && isRemembered(r, w, h)) redNeeded = 0
 
         val mapColors = MAP_COLOR_POINTS.map { mittel(it[0], it[1]) }
         val modeHint = detectModeFromColors(mapColors)
@@ -1579,6 +1644,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             "0.004,0.004,0.083,0.022,0.022,0.108,0.022,0.022,0.108,0.019,0.019,0.104,0.022,0.022,0.108,0.022,0.022,0.108,-0.034,-0.036,0.028,-0.063,-0.066,-0.014,-0.073,-0.077,-0.029,-0.073,-0.077,-0.029",
             "-0.048,-0.052,0.007,0.022,0.022,0.109,0.022,0.022,0.108,0.022,0.022,0.108,0.022,0.022,0.108,0.002,0.001,0.079,-0.041,-0.044,0.016,-0.013,-0.015,0.058,-0.073,-0.077,-0.029,-0.073,-0.077,-0.029",
         ).joinToString(",").split(",").map { it.toFloat() }.toFloatArray()
+        private const val REALIGN_EVERY = 10
 
         private val EMPTY_RESULT = FrameAnalysisResult(
             gameRect = null, isDraftScreen = false, isBanPhase = false, isPickPhase = false,

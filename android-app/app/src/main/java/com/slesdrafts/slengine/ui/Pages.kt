@@ -41,14 +41,12 @@ import androidx.compose.ui.unit.sp
 import com.slesdrafts.slengine.engine.SavedDraft
 import com.slesdrafts.slengine.engine.SlesdraftsApp
 import com.slesdrafts.slengine.engine.Updates
-import com.slesdrafts.slengine.model.OverlayStyle
 import com.slesdrafts.slengine.model.ConnectedAccount
 import com.slesdrafts.slengine.model.L
 import com.slesdrafts.slengine.model.MapCatalog
 import com.slesdrafts.slengine.model.OverlayHudState
 import com.slesdrafts.slengine.model.RankedRank
 import com.slesdrafts.slengine.model.SlengineSettings
-import com.slesdrafts.slengine.model.SlengineStyle
 import com.slesdrafts.slengine.model.SlesLang
 import com.slesdrafts.slengine.model.TeamColor
 import com.slesdrafts.slengine.model.teamAccuracy
@@ -59,11 +57,11 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 
 @Composable
-private fun Page(content: LazyListScope.() -> Unit) =
+internal fun Page(content: LazyListScope.() -> Unit) =
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 18.dp, 12.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
 
 @Composable
-private fun PageTitle(text: String, sub: String? = null) {
+internal fun PageTitle(text: String, sub: String? = null) {
     Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(text, fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-1.2).sp, fontWeight = FontWeight.Bold)
         if (sub != null) Text(sub, color = SlesColors.TextSecondary, fontSize = 15.sp, lineHeight = 21.sp)
@@ -71,11 +69,20 @@ private fun PageTitle(text: String, sub: String? = null) {
 }
 
 @Composable
-fun HistoryPage(drafts: List<SavedDraft>, onOpen: (SavedDraft) -> Unit, onDelete: (Long) -> Unit) {
+fun HistoryPage(drafts: List<SavedDraft>, onExample: () -> Unit, onOpen: (SavedDraft) -> Unit, onDelete: (Long) -> Unit) {
     val en = LocalEnglish.current
     val lang = LocalLang.current
     Page {
         item("title") { PageTitle(t("Letzte Drafts", "Recent drafts"), if (drafts.isEmpty()) t("Fertige Drafts landen hier.", "Finished drafts are saved here.") else null) }
+        if (drafts.isEmpty()) item("empty") { ActionButton(t("Beispiel testen", "Try example"), Modifier.fillMaxWidth(), Glyph.Play, onClick = onExample) }
+        else item("sum") {
+            val acc = drafts.mapNotNull { teamAccuracy(it.history, TeamColor.BLUE) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Stat("Drafts", drafts.size.toString(), Modifier.weight(1f))
+                Stat(t("Genauigkeit", "accuracy").replaceFirstChar { it.uppercase() }, if (acc.isEmpty()) "–" else "${Math.round(acc.average())} %", Modifier.weight(1f))
+                Stat(t("Vorn", "Ahead"), "${drafts.count { it.bluePercent > 50 }}/${drafts.size}", Modifier.weight(1f))
+            }
+        }
         items(drafts, key = { it.timeMs }) { d ->
             Card(Modifier.clickable { onOpen(d) }, padding = 14.dp) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -194,53 +201,22 @@ private fun Stat(label: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-fun SettingsPage(state: OverlayHudState, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onOpenUrl: (String) -> Unit) {
+fun SettingsPage(
+    state: OverlayHudState, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onOpenUrl: (String) -> Unit,
+    onProfile: () -> Unit, onOverlay: () -> Unit, onLanguage: () -> Unit
+) {
     val settings = state.settings
     val en = settings.english
     var more by rememberSaveable { mutableStateOf(false) }
     Page {
         item("title") { PageTitle(t("Einstellungen", "Settings")) }
-        item("lang") {
-            Card(padding = 14.dp) {
-                GroupTitle(t("Sprache", "Language"))
-                SlesLang.all.chunked(3).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        row.forEach { (code, name) -> Pill(name, settings.language == code, Modifier.weight(1f)) { onUpdate { it.withLanguage(code) } } }
-                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
-            }
-        }
-        item("style") {
-            Card(padding = 14.dp) {
-                GroupTitle(t("Stil", "Style"))
-                SlengineStyle.entries.chunked(3).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        row.forEach { s -> Pill(if (en) L(s.labelEn) else s.labelDe, settings.style == s, Modifier.weight(1f)) { onUpdate { it.copy(style = s) } } }
-                    }
-                }
-                GroupTitle(t("Spieldaten", "Game data"))
-                Segmented(listOf("Ranked + Pro", "Pro"), if (settings.model == "pro") 1 else 0, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(model = if (i == 1) "pro" else "kombi") } }
-            }
-        }
-        item("overlay") {
-            Card(padding = 14.dp, gap = 4.dp) {
-                GroupTitle(t("Schwebendes Fenster", "Floating window"))
-                OverlayStylePicker(settings.overlayStyle) { v -> onUpdate { it.copy(overlayStyle = v) } }
-                OverlaySize(settings.overlayStyle)
-                if (settings.overlayStyle == OverlayStyle.KLASSISCH) {
-                    Text(t("Bilder beim Vorschlag", "Pictures at the suggestion"), fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
-                    Segmented(listOf(t("Flache Icons", "Flat icons"), t("3D-Figuren", "3D figures")), if (settings.overlayFigures) 1 else 0, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(overlayFigures = i == 1) } }
-                }
-                ToggleRow(t("Meldung nach jedem Pick", "Message after each pick"), settings.pickMessage) { v -> onUpdate { it.copy(pickMessage = v) } }
-                ToggleRow(t("Durchtippen", "Tap through"), settings.tapThrough) { v -> onUpdate { it.copy(tapThrough = v) } }
-                Text(t("Tipper gehen durch das Fenster ins Spiel. Zum Bedienen auf das Schloss am Fenster tippen.", "Taps go through the window into the game. To use the window, tap its lock."),
-                    color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 4.dp))
-                if (settings.overlayStyle == OverlayStyle.KLASSISCH) ToggleRow(t("Kompakt anzeigen", "Show compact"), settings.compactOverlay) { v -> onUpdate { it.copy(compactOverlay = v) } }
-                Text(
-                    if (settings.overlayStyle == OverlayStyle.SPIEL) t("Kleine Schilder direkt an den Picks. Der runde Knopf öffnet das Menü.", "Small labels right at the picks. The round button opens the menu.")
-                    else t("Im Spiel: mit einem Finger verschieben, mit zwei Fingern Größe ändern, an den rechten Rand wischen zum Weglegen.", "In the game: move it with one finger, resize it with two, swipe it to the right edge to put it aside."),
-                    color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+        item("you") {
+            Card(padding = 0.dp, gap = 0.dp) {
+                LinkRow(t("Profil und Favoriten", "Profile and favorites"), state.account?.name ?: t("Noch nicht verbunden", "Not connected yet"), onProfile)
+                Hairline()
+                LinkRow(t("Overlay", "Overlay"), t(settings.overlayStyle.labelDe, settings.overlayStyle.labelEn), onOverlay)
+                Hairline()
+                LinkRow(t("Sprache", "Language"), SlesLang.all.firstOrNull { it.first == settings.language }?.second ?: "English", onLanguage)
             }
         }
         item("more") {
@@ -248,17 +224,42 @@ fun SettingsPage(state: OverlayHudState, onUpdate: ((SlengineSettings) -> Slengi
                 Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable { more = !more }, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         GroupTitle(t("Genauer einstellen", "Fine-tune"))
-                        Text(t("Was zählt und Team-Ränge", "What counts and team ranks"), color = SlesColors.TextSecondary, fontSize = 13.sp)
+                        Text(t("Spieldaten, was zählt, Ränge", "Game data, what counts, ranks"), color = SlesColors.TextSecondary, fontSize = 13.sp)
                     }
                     GlyphIcon(Glyph.Down, 18.dp, SlesColors.TextSecondary, Modifier.rotate(if (more) 180f else 0f))
                 }
                 if (more) {
+                    Text(t("Spieldaten", "Game data"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Segmented(listOf("Ranked + Pro", "Pro"), if (settings.model == "pro") 1 else 0, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(model = if (i == 1) "pro" else "kombi") } }
                     val names = if (en) listOf("Map strength", "Counters", "Synergies", "Pick order", "Bans", "Last-pick risk").map { L(it) }
                     else listOf("Map-Stärke", "Counter", "Synergien", "Pick-Reihenfolge", "Bans", "Last-Pick-Risiko")
                     Column { names.forEachIndexed { i, n -> ToggleRow(n, settings.factors[i] == '1') { v -> onUpdate { it.copy(factors = it.factors.replaceRange(i, i + 1, if (v) "1" else "0")) } } } }
                     Hairline()
                     RankRow(t("Unser Rang", "Our rank"), SlesColors.Blue, settings.rankBlue) { v -> onUpdate { it.copy(rankBlue = v) } }
                     RankRow(t("Rang der Gegner", "Enemy rank"), SlesColors.Red, settings.rankRed) { v -> onUpdate { it.copy(rankRed = v) } }
+                }
+            }
+        }
+        item("relay") { RelayCard() }
+        item("help") {
+            var open by rememberSaveable { mutableStateOf(false) }
+            val context = androidx.compose.ui.platform.LocalContext.current
+            Card(padding = 14.dp) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        GroupTitle(t("Klappt nicht?", "Not working?"))
+                        Text(t("Fenster fehlt oder verschwindet", "Window is missing or disappears"), color = SlesColors.TextSecondary, fontSize = 13.sp)
+                    }
+                    GlyphIcon(Glyph.Down, 18.dp, SlesColors.TextSecondary, Modifier.rotate(if (open) 180f else 0f))
+                }
+                if (open) {
+                    HelpItem(t("Erlaubnis ist grau", "Permission is greyed out"), t("App-Info öffnen, oben rechts auf die drei Punkte tippen und eingeschränkte Einstellungen zulassen. Danach die Erlaubnis noch einmal einschalten.", "Open the app info, tap the three dots at the top right and allow restricted settings. Then turn the permission on again."))
+                    HelpItem(t("Fenster verschwindet im Spiel", "Window disappears in the game"), t("Dein Handy beendet die App zum Stromsparen. In der App-Info unter Akku auf „Nicht eingeschränkt“ stellen.", "Your phone stops the app to save power. In the app info, set the battery usage to “Unrestricted”."))
+                    HelpItem(t("Draft wird nicht erkannt", "Draft is not detected"), t("Beim Start den ganzen Bildschirm freigeben, nicht nur eine App. Das Fenster darf Picks kurz verdecken, aber nicht dauerhaft.", "Share the whole screen when starting, not a single app. The window may cover picks briefly, but not all the time."))
+                    Hairline()
+                    Text(t("App-Info öffnen", "Open app info"), fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth().clickable {
+                        runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    }.padding(vertical = 12.dp))
                 }
             }
         }
@@ -283,6 +284,12 @@ fun SettingsPage(state: OverlayHudState, onUpdate: ((SlengineSettings) -> Slengi
 
 @Composable
 private fun GroupTitle(text: String) = Text(text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+
+@Composable
+private fun HelpItem(title: String, text: String) = Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+    Text(text, color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+}
 
 @Composable
 private fun LinkRow(title: String, sub: String, onClick: () -> Unit) {
@@ -315,3 +322,18 @@ private fun RankRow(label: String, color: Color, value: Int, onChange: (Int) -> 
         }
     }
 }
+
+@Composable
+fun LanguageSheet(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onDismiss: () -> Unit) =
+    Sheet(t("Sprache", "Language"), onDismiss) {
+        LazyColumn(Modifier.fillMaxWidth()) {
+            items(SlesLang.all) { (code, name) ->
+                val on = settings.language == code
+                Row(Modifier.fillMaxWidth().clickable { onUpdate { it.withLanguage(code) }; onDismiss() }.heightIn(min = 50.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, Modifier.weight(1f), fontSize = 16.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
+                    if (on) GlyphIcon(Glyph.Check, 18.dp)
+                }
+                Hairline()
+            }
+        }
+    }

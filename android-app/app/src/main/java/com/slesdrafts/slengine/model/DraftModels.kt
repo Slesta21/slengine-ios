@@ -160,7 +160,20 @@ data class PickHistoryEntry(
     val betterKey: String?,
     val loss: Double = 0.0,
     val blueChanceAfter: Double = 0.5
-)
+) {
+    /** What stands next to the grade: how far the chance jumped, or for a clearly weaker pick how much the better one was worth. */
+    val shownPoints: Double get() = shownPoints(deltaPoints, loss)
+}
+
+/** One rule for every number at a pick (website `lvPktW`): a weak pick never shows a plus. [delta] in points, [loss] as chance. */
+fun shownPoints(delta: Double, loss: Double): Double = if (loss >= 0.03) -loss * 100.0 else delta
+
+/** First suggestion: how far the chance jumps. The others: how much weaker they are, so numbers and order always agree. */
+fun pointsOf(picks: List<PickRecommendation>, pick: PickRecommendation, before: Double): Double {
+    val best = picks.firstOrNull() ?: return pick.shownChance - before
+    return if (pick === best || pick.key == best.key && pick.partnerKey == best.partnerKey) pick.shownChance - before
+    else minOf(0.0, pick.winChance - best.winChance)
+}
 
 /** `lvGenau`: 0..100 per team, null without a rated pick. */
 fun teamAccuracy(history: List<PickHistoryEntry>, team: TeamColor): Int? {
@@ -274,23 +287,6 @@ object Bo3 {
     }
 }
 
-/** iOS `SlengineStyle` (website styles); old Android values are mapped on load. */
-enum class SlengineStyle(val apiValue: String, val labelDe: String, val labelEn: String) {
-    ZAHLEN("zahlen", "Gewinnen", "Win"),
-    SICHER("sicher", "Sicher", "Safe"),
-    KONTER("konter", "Counter", "Counter"),
-    TEAM("team", "Teamplay", "Teamplay"),
-    META("meta", "Meta", "Meta"),
-    AUTO("auto", "Auto", "Auto");
-
-    companion object {
-        fun fromApi(raw: String?): SlengineStyle = when (raw) {
-            "aggressiv" -> KONTER
-            else -> entries.firstOrNull { it.apiValue == raw } ?: ZAHLEN
-        }
-    }
-}
-
 /** On/off per factor in server order: map, counter, synergy, pick order, bans, last pick risk. */
 const val ALL_FACTORS = "111111"
 
@@ -319,7 +315,6 @@ enum class OverlayStyle(val id: String, val labelDe: String, val labelEn: String
 
 data class SlengineSettings(
     val factors: String = ALL_FACTORS,
-    val style: SlengineStyle = SlengineStyle.ZAHLEN,
     val model: String = "kombi",
     val rankBlue: Int = 0, // 0 = Any, 1..7 = Bronze..Pro
     val rankRed: Int = 0,

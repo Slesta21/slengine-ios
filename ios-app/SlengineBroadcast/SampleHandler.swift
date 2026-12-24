@@ -565,7 +565,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
                         expectedElo: prev.expectedElo,
                         myBlueSlot: snapshot.myBlueSlot ?? prev.myBlueSlot,
                         onlyFavoritesActive: prev.onlyFavoritesActive,
-                        isMyTurnNow: snapshot.myBlueSlot != nil ? snapshot.isMyOwnPickTurn : prev.isMyTurnNow
+                        isMyTurnNow: snapshot.myBlueSlot != nil ? snapshot.isMyOwnPickTurn : prev.isMyTurnNow,
+                        pickLosses: prev.pickLosses
                     )
                 } else if let prev = lastSentPayload, (now - lastLiveResyncTimestamp) >= liveResyncInterval {
                     // Periodic resync heartbeat: guarantees the main app & PiP HUD recover automatically if any localhost packet dropped!

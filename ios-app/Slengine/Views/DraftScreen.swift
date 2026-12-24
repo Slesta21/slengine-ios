@@ -452,7 +452,7 @@ struct TeamRow: View {
                     BrawlerTile(key: key, border: mine ? SlesdraftsTheme.textPrimary : SlesdraftsTheme.hairline, borderWidth: mine ? 2 : 1)
                         .overlay(alignment: .bottom) {
                             if let h = viewModel.historyEntry(for: key) {
-                                gradePill(h.grade, SlengineAnalytics.formatPoints(h.deltaFromBefore, english: en))
+                                gradePill(h.grade, SlengineAnalytics.formatPoints(h.shownDelta, english: en))
                             }
                         }
                 } else if let hover {
@@ -755,7 +755,7 @@ struct PickRow: View {
 
     var body: some View {
         let pair = eval.isDoublePick && pick.partnerKey != nil
-        let gain = pick.shownChance - before
+        let gain = min(0, pick.winChance - (eval.recommendations.first?.winChance ?? pick.winChance)) // gap to the best pick
         Button(action: onTap) {
             HStack(spacing: 10) {
                 Text("\(number)").font(.sles(12)).foregroundStyle(SlesdraftsTheme.textMuted).frame(width: 12, alignment: .leading)
@@ -766,7 +766,7 @@ struct PickRow: View {
                 }
                 Spacer(minLength: 0)
                 NextStep(pick: pick, size: 24)
-                Text(SlengineAnalytics.formatPoints(gain, english: en)).font(.sles(16, .bold)).foregroundStyle(SlesdraftsTheme.sign(gain)).fixedSize()
+                Text(SlengineAnalytics.formatPoints(gain, english: en)).font(.sles(16, .bold)).foregroundStyle(gain <= -0.03 ? SlesdraftsTheme.red : SlesdraftsTheme.textPrimary).fixedSize()
             }
             .padding(.vertical, 10)
             .contentShape(Rectangle())
@@ -861,9 +861,9 @@ struct ReportCard: View {
             }
             Spacer(minLength: 0)
             PickGradeVectorIcon(grade: h.grade, size: 20)
-            Text(SlengineAnalytics.formatPoints(h.deltaFromBefore, english: en))
+            Text(SlengineAnalytics.formatPoints(h.shownDelta, english: en))
                 .font(.sles(15, .bold))
-                .foregroundStyle(SlesdraftsTheme.sign(h.deltaFromBefore))
+                .foregroundStyle(SlesdraftsTheme.sign(h.shownDelta))
                 .fixedSize()
         }
         .padding(.vertical, 9)

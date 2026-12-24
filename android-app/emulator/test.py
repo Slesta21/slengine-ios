@@ -161,11 +161,12 @@ def _():
     shot("start")
     if find("Allow", 1):
         raise SystemExit("The app asks for a right before anything was tapped")
-    for tab, text in (("History", "Recent drafts"), ("Me", "Your profile"), ("Settings", "Language")):
+    for tab, text in (("Overlay", "Your overlay"), ("History", "Recent drafts"), ("Settings", "Language")):
         tap(tab)
         need(text)
         shot(tab.lower())
-    tap("Deutsch"); need("Einstellungen"); tap("English")
+    tap("Language"); tap("Deutsch"); need("Einstellungen"); tap("Sprache"); tap("English")
+    tap("Connect"); need("Your profile"); shot("me")
     tap("Draft")
 
 
@@ -264,13 +265,8 @@ def _():
     lost = []
     for look in ("Broadcast", "Cards", "Island", "Dock", "Side rail", "In game", "Classic"):
         app()
-        tap("Settings")
-        for _ in range(8):
-            if find(look, 1):
-                break
-            sh("input swipe 460 1500 460 900 300")
-            time.sleep(1)
-        tap(look, 3)
+        tap("Overlay")
+        tap(look)
         screen("phone-pick-gemgrab-gemfort-hover.jpg", 9)
         shot("look-" + look.lower().replace(" ", "-"))
         n = windows()
@@ -291,7 +287,7 @@ def _():
 
     def switch():
         app()
-        tap("Settings")
+        tap("Overlay")
         for _ in range(8):
             if find("Tap through", 1):
                 break

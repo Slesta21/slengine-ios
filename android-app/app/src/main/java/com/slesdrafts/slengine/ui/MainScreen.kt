@@ -81,9 +81,10 @@ import com.slesdrafts.slengine.model.teamAccuracy
 private data class Slot(val team: TeamColor, val index: Int, val ban: Boolean)
 
 /** Sheets on top of the pages. */
-enum class Panel { None, Map, Favorites, Comfort }
+enum class Panel { None, Map, Favorites, Comfort, Language }
 
-enum class Tab { Draft, History, Me, Settings }
+/** "Me" has no place in the bar: the button at the top right opens it. */
+enum class Tab(val inBar: Boolean = true) { Draft, Overlay, History, Settings, Me(false) }
 
 /** Buttons that need the activity. */
 class MainActions(
@@ -122,10 +123,11 @@ fun MainContent(
             Hairline()
             Box(Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth()) {
                 when (tab) {
-                    Tab.Draft -> DraftPage(state, hasOverlayPermission, screenshotFeedback, actions, manual, { manual = it }, { panel = Panel.Map }) { slot = it }
-                    Tab.History -> HistoryPage(state.savedDrafts, { store.openSaved(it); tab = Tab.Draft }, store::deleteSaved)
+                    Tab.Draft -> DraftPage(state, hasOverlayPermission, screenshotFeedback, actions, manual, { manual = it }, { panel = Panel.Map }, { tab = Tab.Overlay }) { slot = it }
+                    Tab.Overlay -> OverlayPage(state.settings, store::updateSettings)
+                    Tab.History -> HistoryPage(state.savedDrafts, { manual = true; store.applyManualDraft(EXAMPLE); tab = Tab.Draft }, { store.openSaved(it); tab = Tab.Draft }, store::deleteSaved)
                     Tab.Me -> MePage(state, store::connectAccount, store::disconnectAccount, store::updateSettings, { panel = Panel.Favorites }) { panel = Panel.Comfort }
-                    Tab.Settings -> SettingsPage(state, store::updateSettings, actions.onOpenUrl)
+                    Tab.Settings -> SettingsPage(state, store::updateSettings, actions.onOpenUrl, { tab = Tab.Me }, { tab = Tab.Overlay }) { panel = Panel.Language }
                 }
             }
             if (typing) Spacer(Modifier.height(0.dp)) else BottomBar(tab) { tab = it }
@@ -135,6 +137,7 @@ fun MainContent(
         val close = { panel = Panel.None }
         when (panel) {
             Panel.None -> {}
+            Panel.Language -> LanguageSheet(state.settings, store::updateSettings, close)
             Panel.Map -> MapSheet(snap?.mapKey, { store.selectMap(it); if (!state.isLiveActive) { manual = true; store.setBanPhase(true) }; close() }, close)
             Panel.Favorites -> {
                 val favs = state.settings.favoriteBrawlerKeys.map(BrawlerCatalog::canonicalKey).toSet()
@@ -164,7 +167,7 @@ fun MainContent(
 @Composable
 private fun DraftPage(
     state: OverlayHudState, hasOverlayPermission: Boolean, feedback: String?, actions: MainActions,
-    manual: Boolean, setManual: (Boolean) -> Unit, onMap: () -> Unit, onSlot: (Slot) -> Unit
+    manual: Boolean, setManual: (Boolean) -> Unit, onMap: () -> Unit, onOverlay: () -> Unit, onSlot: (Slot) -> Unit
 ) {
     val store = SlengineSessionStore
     var query by rememberSaveable { mutableStateOf("") }
@@ -180,13 +183,13 @@ private fun DraftPage(
         if (snap == null || (!hasDraft && !manual)) {
             if (state.isLiveActive) item("wait") { LiveWaiting(state, actions) }
             else item("start") { StartHero(state, hasOverlayPermission, feedback, actions, ::startManual) }
+            item("look") { OverlayRow(state.settings, onOverlay) }
             state.updateUrl?.let { url -> item("update") { UpdateRow(state.updateName, url, actions.onOpenUrl) } }
             if (!state.isLiveActive) item("example") { Example { setManual(true); store.applyManualDraft(EXAMPLE) } }
-            item("relay") { RelayCard() }
             return@LazyColumn
         }
         item("tools") {
-            DraftTools(state, actions, onNew = { store.resetDraft(); if (!state.isLiveActive) startManual() }) { setManual(false); query = ""; store.resetDraft() }
+            DraftTools(state, onNew = { store.resetDraft(); if (!state.isLiveActive) startManual() }) { setManual(false); query = ""; store.resetDraft() }
         }
         item("stage") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -300,10 +303,11 @@ private fun BottomBar(tab: Tab, onSelect: (Tab) -> Unit) {
     Column(Modifier.fillMaxWidth().background(SlesColors.Surface).navigationBarsPadding()) {
         Hairline()
         Row(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 6.dp)) {
-            for (x in Tab.entries) {
-                val on = x == tab
+            for (x in Tab.entries.filter { it.inBar }) {
+                val on = x == tab || (tab == Tab.Me && x == Tab.Settings)
                 val (icon, label) = when (x) {
                     Tab.Draft -> Glyph.Swords to t("Draften", "Draft")
+                    Tab.Overlay -> Glyph.Layers to t("Overlay", "Overlay")
                     Tab.History -> Glyph.History to t("Verlauf", "History")
                     Tab.Me -> Glyph.Person to t("Ich", "Me")
                     Tab.Settings -> Glyph.Sliders to t("Einstellungen", "Settings")
@@ -404,16 +408,12 @@ private fun Feedback(state: OverlayHudState, feedback: String?) {
 }
 
 @Composable
-private fun DraftTools(state: OverlayHudState, actions: MainActions, onNew: () -> Unit, onClose: () -> Unit) {
+private fun DraftTools(state: OverlayHudState, onNew: () -> Unit, onClose: () -> Unit) {
     val live = state.isLiveActive
     Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         if (LocalConfiguration.current.screenWidthDp < 360) Spacer(Modifier.weight(1f))
         else Text(if (live) "Live" else t("Von Hand", "Manual"), fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        SquareButton(Glyph.Camera, "Screenshot", onClick = actions.onPickScreenshot)
-        if (!live) {
-            SquareButton(Glyph.Play, t("Live starten", "Start live"), onClick = actions.onStartLive)
-            SquareButton(Glyph.Undo, t("Rückgängig", "Undo")) { SlengineSessionStore.undo() }
-        }
+        if (!live) SquareButton(Glyph.Undo, t("Rückgängig", "Undo")) { SlengineSessionStore.undo() }
         SquareButton(Glyph.Plus, t("Neuer Draft", "New draft"), onClick = onNew)
         if (!live) SquareButton(Glyph.Close, t("Schließen", "Close"), onClick = onClose)
     }
@@ -549,7 +549,7 @@ private fun Suggestions(state: OverlayHudState, snap: DraftSnapshot, eval: Sleng
         if (more.isNotEmpty()) Card(padding = 14.dp, gap = 0.dp) {
             Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(t("Weitere Picks", "More picks"), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
-                Text(t("Reihenfolge rechnet die Antwort mit", "Order includes their reply"), color = SlesColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(t("Abstand zum besten Pick", "Gap to the best pick"), color = SlesColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             more.forEachIndexed { i, p ->
                 if (i > 0) Hairline()
@@ -644,7 +644,7 @@ private fun FooterPart(content: @Composable RowScope.() -> Unit) =
 
 @Composable
 private fun PickRow(n: Int, p: PickRecommendation, before: Double, eval: SlengineEvaluation, onClick: (() -> Unit)?) {
-    val gain = p.shownChance - before
+    val gain = com.slesdrafts.slengine.model.pointsOf(eval.picks, p, before)
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("$n", color = SlesColors.TextMuted, fontSize = 12.sp, modifier = Modifier.width(12.dp))
         Portraits(p, 40, 12)
@@ -653,7 +653,7 @@ private fun PickRow(n: Int, p: PickRecommendation, before: Double, eval: Slengin
             p.reasons.firstOrNull()?.let { Text(it, color = SlesColors.TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         Next(p, eval, 24)
-        Text(formatPoints(gain, LocalEnglish.current), color = signColor(gain), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text(formatPoints(gain, LocalEnglish.current), color = if (gain <= -0.03) SlesColors.Red else SlesColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -732,7 +732,7 @@ private fun ReportCard(history: List<PickHistoryEntry>) {
                     Text(h.grade.label(en) + better, color = SlesColors.TextMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 GradeIcon(h.grade, 20.dp)
-                Text(formatPoints(h.deltaPoints / 100, en), color = signColor(h.deltaPoints), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(formatPoints(h.shownPoints / 100, en), color = signColor(h.shownPoints), fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

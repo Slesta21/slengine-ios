@@ -68,13 +68,6 @@ struct EngineSettingsSheet: View {
                             height: 44
                         ) { settings.model = SlengineModelKind.allCases[$0] }
                     }
-                    section(en ? L("Style") : "Stil") {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                            ForEach(SlengineStyle.allCases) { style in
-                                choice(style.title(english: en), settings.style == style) { settings.style = style }
-                            }
-                        }
-                    }
                     section(en ? L("Suggestions") : "Vorschläge") {
                         toggle(en ? L("Only Power 11") : "Nur Power 11", $settings.onlyPower11)
                         Hairline()
