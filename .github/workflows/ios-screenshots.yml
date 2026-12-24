@@ -46,7 +46,7 @@ jobs:
           xcrun simctl install "$UDID" ios-app/build/sim/Build/Products/Debug-iphonesimulator/Slengine.app
           SIMCTL_CHILD_SLES_DEMO="$GITHUB_WORKSPACE/android-app/app/src/test/resources/ui" SIMCTL_CHILD_SLES_SCREENS="$GITHUB_WORKSPACE/android-app/app/src/test/resources/screens" SIMCTL_CHILD_SLES_SHOTS="$GITHUB_WORKSPACE/shots" \
             xcrun simctl launch "$UDID" com.slesdrafts.slengine
-          for i in $(seq 1 60); do [ -f shots/fertig.txt ] && break; sleep 3; done
+          for i in $(seq 1 100); do [ -f shots/fertig.txt ] && break; sleep 3; done
           ls -la shots; cat shots/erkennung.txt || true
           if grep -q "^FALSCH" shots/erkennung.txt; then exit 1; fi
           if [ ! -f shots/fertig.txt ]; then

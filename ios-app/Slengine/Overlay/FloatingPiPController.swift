@@ -143,16 +143,17 @@ final class FloatingPiPController: NSObject, ObservableObject {
         keepMoving()
     }
 
+    private static let stills = FloatingPiPController()
+
     /// "Classic" as a still picture for the previews in the app.
-    static func classicImage(_ payload: LiveBridgePayload) -> UIImage {
-        let c = FloatingPiPController()
-        let size = c.currentRenderSize
+    static func classicImage(_ payload: LiveBridgePayload, compact: Bool) -> UIImage {
+        let size = CGSize(width: 800, height: compact ? 280 : 456)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
             let r = CGRect(origin: .zero, size: size)
-            if c.isCompactMode { c.drawCompactSlesdraftsOverlay(in: r, payload: payload) } else { c.drawSlesdraftsOverlay(in: r, payload: payload) }
+            if compact { stills.drawCompactSlesdraftsOverlay(in: r, payload: payload) } else { stills.drawSlesdraftsOverlay(in: r, payload: payload) }
         }
     }
 

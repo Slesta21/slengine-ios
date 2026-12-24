@@ -107,9 +107,6 @@ final class SlengineViewModel: ObservableObject {
     // Sheets
     @Published var activeSlotTarget: SlotPickerTarget?
     @Published var showingMapPicker: Bool = false
-    @Published var showingSettings: Bool = false
-    @Published var showingAccountSheet: Bool = false
-    @Published var showingHistorySheet: Bool = false
 
     private var undoStack: [DraftUndoSnapshot] = []
     private var evalTask: Task<Void, Never>?
@@ -597,6 +594,12 @@ final class SlengineViewModel: ObservableObject {
         triggerEvaluation()
     }
 
+    /// Only the look of the window: nothing has to be calculated again.
+    func applyOverlay() {
+        saveSettings()
+        refreshPiPOverlayMetadata()
+    }
+
     func toggleComfortBrawler(_ key: String) {
         archiveStore.toggleComfort(key)
         syncConfigToBroadcast()
@@ -629,7 +632,6 @@ final class SlengineViewModel: ObservableObject {
         for (i, k) in record.bans.prefix(6).enumerated() { newBans[i] = k }
         banSlots = newBans
         pickHistory = record.pickHistory
-        showingHistorySheet = false
         triggerEvaluation()
     }
 

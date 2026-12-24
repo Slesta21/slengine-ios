@@ -5,24 +5,28 @@ import SwiftUI
 
 // MARK: - Start
 
-struct StartCard: View {
+struct StartHero: View {
     @EnvironmentObject private var viewModel: SlengineViewModel
     @Environment(\.slesEnglish) private var en
     let onManual: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(en ? L("Your draft.\nRead live.") : "Dein Draft.\nLive gelesen.")
-                .font(.sles(40, .heavy))
-                .tracking(-1.6)
-                .foregroundStyle(SlesdraftsTheme.textPrimary)
-            Text(en
+            BigTitle(text: en ? L("Your draft.\nRead live.") : "Dein Draft.\nLive gelesen.", size: 44)
+            Lead(text: en
                  ? L("Slengine reads along and shows you the best pick on top of the game.")
                  : "Die Slengine liest mit und zeigt dir über dem Spiel den besten Pick.")
-                .font(.sles(15))
-                .foregroundStyle(SlesdraftsTheme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            LiveButton { ActionLabel(text: en ? L("Start live") : "Live starten", glyph: .play, primary: true, height: 58) }
+            LiveButton {
+                HStack(spacing: 16) {
+                    GlyphIcon(glyph: .play, size: 24, color: .black)
+                    Text(en ? L("Start live") : "Live starten").font(.sles(20, .bold)).tracking(-0.3).foregroundStyle(Color.black)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 24)
+                .frame(height: 66)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(SlesdraftsTheme.textPrimary))
+            }
+            .accessibilityLabel(en ? L("Start live") : "Live starten")
             HStack(spacing: 10) {
                 PhotosPicker(selection: $viewModel.screenshotItem, matching: .images) {
                     ActionLabel(text: "Screenshot", glyph: .camera)
@@ -33,7 +37,84 @@ struct StartCard: View {
             }
             StatusLines()
         }
-        .slesCard(cornerRadius: 22, padding: 18)
+        .padding(.horizontal, 4)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
+    }
+}
+
+private struct BigTitle: View {
+    let text: String
+    let size: CGFloat
+
+    var body: some View {
+        Text(text).font(.sles(size, .bold)).tracking(-size / 22).lineSpacing(-2).foregroundStyle(SlesdraftsTheme.textPrimary).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct Lead: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.sles(16)).foregroundStyle(SlesdraftsTheme.textSecondary).lineSpacing(3).fixedSize(horizontal: false, vertical: true).padding(.bottom, 6)
+    }
+}
+
+/// Live is running, no draft on the screen yet.
+struct LiveWaiting: View {
+    @Environment(\.slesEnglish) private var en
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SlesLogo(size: 52)
+            BigTitle(text: en ? L("Live is on.\nOpen the game.") : "Live läuft.\nAb ins Spiel.", size: 40)
+            Lead(text: en
+                 ? L("As soon as the draft starts, the floating window shows the best pick.")
+                 : "Sobald der Draft beginnt, zeigt das schwebende Fenster den besten Pick.")
+            Button { if let url = URL(string: "brawlstars://") { openURL(url) } } label: {
+                ActionLabel(text: en ? L("Open Brawl Stars") : "Brawl Stars öffnen", glyph: .play, primary: true, height: 58)
+            }
+            .buttonStyle(.plain)
+            LiveButton { ActionLabel(text: en ? L("Stop live") : "Live stoppen", glyph: .stop) }
+            StatusLines()
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
+    }
+}
+
+/// A real position to try out; tapping opens it with the Slengine's numbers.
+struct ExampleStage: View {
+    @EnvironmentObject private var viewModel: SlengineViewModel
+    @Environment(\.slesEnglish) private var en
+    let onOpen: () -> Void
+
+    private static let blue = ["MANDY", "MAX"], red = ["NAJIA", "BERRY"]
+
+    static func open(_ viewModel: SlengineViewModel) {
+        viewModel.resetDraft(bans: false)
+        if let map = MapCatalog.shared.map(forKey: "BELLESROCK") { viewModel.selectedMap = map }
+        viewModel.firstPick = .blue
+        viewModel.phase = .pick
+        viewModel.blueSlots = blue + [nil]
+        viewModel.redSlots = red + [nil]
+        viewModel.triggerEvaluation()
+    }
+
+    var body: some View {
+        let snap = DraftSnapshot(mapKey: "BELLESROCK", mapName: "Belle's Rock", modeKey: "KNOCKOUT", phase: .pick, firstPick: .blue, bluePicks: Self.blue, redPicks: Self.red, bans: [])
+        Button {
+            Self.open(viewModel)
+            onOpen()
+        } label: {
+            DraftStage(
+                snap: snap, blue: StageSide(picks: Self.blue + [nil], bans: []), red: StageSide(picks: Self.red + [nil], bans: []),
+                chance: nil, badge: en ? L("Try example") : "Beispiel testen"
+            )
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -86,76 +167,84 @@ struct StatusLines: View {
 
 // MARK: - Draft card
 
-struct DraftCard: View {
+/// Title of the draft and what can be done with it as a whole.
+struct DraftTools: View {
     @EnvironmentObject private var viewModel: SlengineViewModel
-    @ObservedObject var accountService: AccountEloService
     @Environment(\.slesEnglish) private var en
     @Environment(\.slesNarrow) private var narrow
     let onNew: () -> Void
+    let onClose: () -> Void
 
     var body: some View {
-        let snap = viewModel.currentSnapshot
-        let finished = snap.phase == .finished
-        VStack(spacing: 14) {
-            header(live: viewModel.isSlengineBroadcastActive)
-            StatusLines()
-            if finished, let eval = viewModel.evaluation {
-                SetResult(bo3: eval.bo3, accountService: accountService)
-            } else {
-                ChanceHeader(snap: snap, eval: viewModel.evaluation, history: viewModel.orderedHistory)
+        let live = viewModel.isSlengineBroadcastActive
+        HStack(spacing: 7) {
+            if !narrow {
+                Text(live ? "Live" : (en ? L("Manual") : "Von Hand")).font(.sles(21, .bold)).tracking(-0.4).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1)
             }
-            TeamRow(team: .blue, snap: snap, accountService: accountService)
-            Hairline()
-            TeamRow(team: .red, snap: snap, accountService: accountService)
-            if finished { finishButtons(snap) }
-        }
-        .slesCard(cornerRadius: 22, padding: 14)
-    }
-
-    private func header(live: Bool) -> some View {
-        HStack(spacing: narrow ? 4 : 6) {
-            Button { viewModel.showingMapPicker = true } label: {
-                HStack(spacing: 10) {
-                    MapThumbnailView(mapKey: viewModel.selectedMap.key, modeHex: viewModel.selectedMap.mode?.accentHex ?? 0x3ECF8E, width: 34, height: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(viewModel.selectedMap.name)
-                            .font(.sles(16, .bold))
-                            .tracking(-0.2)
-                            .foregroundStyle(SlesdraftsTheme.textPrimary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                        Caps(text: viewModel.selectedMap.modeDisplayName)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(en ? L("Choose map") : "Map wählen")
-
+            Spacer(minLength: 0)
             if live || viewModel.isMapLockedManually {
-                Button { viewModel.toggleManualMapLock() } label: {
-                    SquareLabel(glyph: .lock, white: viewModel.isMapLockedManually, size: narrow ? 32 : 36)
-                }
+                Button { viewModel.toggleManualMapLock() } label: { SquareLabel(glyph: .lock, white: viewModel.isMapLockedManually) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(en ? L("Lock map") : "Map festhalten")
+            }
+            PhotosPicker(selection: $viewModel.screenshotItem, matching: .images) { SquareLabel(glyph: .camera) }
                 .buttonStyle(.plain)
-                .accessibilityLabel(en ? L("Lock map") : "Map festhalten")
-            }
-            PhotosPicker(selection: $viewModel.screenshotItem, matching: .images) {
-                SquareLabel(glyph: .camera, white: !live, size: narrow ? 32 : 36)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Screenshot")
-            if !live && (!narrow || viewModel.canUndo) {
-                Button { viewModel.undoLastAction() } label: { SquareLabel(glyph: .undo, size: narrow ? 32 : 36).opacity(viewModel.canUndo ? 1 : 0.4) }
+                .accessibilityLabel("Screenshot")
+            if !live {
+                Button { viewModel.undoLastAction() } label: { SquareLabel(glyph: .undo).opacity(viewModel.canUndo ? 1 : 0.4) }
                     .buttonStyle(.plain)
                     .disabled(!viewModel.canUndo)
                     .accessibilityLabel(en ? L("Undo") : "Rückgängig")
             }
-            Button(action: onNew) { SquareLabel(glyph: .reload, size: narrow ? 32 : 36) }
+            Button(action: onNew) { SquareLabel(glyph: .plus) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(en ? L("New draft") : "Neuer Draft")
-            LiveButton { SquareLabel(glyph: live ? .stop : .play, tint: live ? SlesdraftsTheme.red : nil, size: narrow ? 32 : 36) }
-                .accessibilityLabel(live ? (en ? L("Stop live") : "Live stoppen") : (en ? L("Start live") : "Live starten"))
+            if !live {
+                LiveButton { SquareLabel(glyph: .play, white: true) }
+                    .accessibilityLabel(en ? L("Start live") : "Live starten")
+                Button(action: onClose) { SquareLabel(glyph: .close) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(en ? L("Close") : "Schließen")
+            }
+        }
+        .padding(.leading, 4)
+    }
+}
+
+struct DraftCard: View {
+    @EnvironmentObject private var viewModel: SlengineViewModel
+    @ObservedObject var accountService: AccountEloService
+    @Environment(\.slesEnglish) private var en
+    let onNew: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        let snap = viewModel.currentSnapshot
+        let finished = snap.phase == .finished
+        let eval = viewModel.evaluation
+        VStack(spacing: 12) {
+            DraftTools(onNew: onNew, onClose: onClose)
+            StatusLines()
+            DraftStage(
+                snap: snap,
+                blue: StageSide(picks: viewModel.blueSlots, bans: Array(viewModel.banSlots.prefix(3)), hover: viewModel.hoveringBlueKey, hoverGrade: viewModel.hoverBlueGrade, hoverText: viewModel.hoverBlueDeltaText),
+                red: StageSide(picks: viewModel.redSlots, bans: Array(viewModel.banSlots.dropFirst(3)), hover: viewModel.hoveringRedKey, hoverGrade: viewModel.hoverRedGrade, hoverText: viewModel.hoverRedDeltaText),
+                chance: finished ? eval?.bo3.blueSetPercent : eval?.blueWinPercent,
+                history: viewModel.orderedHistory,
+                players: accountService.lobbyPlayers,
+                actions: StageActions(
+                    map: { viewModel.showingMapPicker = true },
+                    firstPick: { if $0 != snap.firstPick { viewModel.setFirstPick($0) } },
+                    slot: { viewModel.activeSlotTarget = $0 }
+                ),
+                menu: { team, i in AnyView(SlotMenu(blue: team == .blue, index: i, archiveStore: viewModel.archiveStore)) }
+            )
+            if finished {
+                if let eval { SetResult(bo3: eval.bo3, accountService: accountService).slesCard(cornerRadius: 20, padding: 16) }
+                finishButtons(snap)
+            } else {
+                TurnLine(snap: snap, eval: eval, history: viewModel.orderedHistory)
+            }
         }
     }
 
@@ -172,55 +261,44 @@ struct DraftCard: View {
     }
 }
 
-struct BigPercent: View {
-    let value: Int
-    let color: Color
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 1) {
-            Text("\(value)").font(.sles(42, .heavy)).tracking(-2).foregroundStyle(color)
-            Text("%").font(.sles(17, .bold)).foregroundStyle(color.opacity(0.6))
-        }
-        .fixedSize()
-    }
-}
-
-struct ChanceHeader: View {
+/// "Pick 5/6 · your turn", the win curve so far, and the switch between bans and picks.
+struct TurnLine: View {
+    @EnvironmentObject private var viewModel: SlengineViewModel
     let snap: DraftSnapshot
     let eval: SlengineEvaluation?
     let history: [PickHistoryEntry]
     @Environment(\.slesEnglish) private var en
 
     var body: some View {
-        let blue = eval?.blueWinPercent ?? 50
         let turn = snap.currentTurnTeam
         let ban = snap.phase == .ban
-        let color = turn == .red && !ban ? SlesdraftsTheme.red : SlesdraftsTheme.green
-        HStack(spacing: 10) {
-            BigPercent(value: blue, color: SlesdraftsTheme.blue)
-            VStack(spacing: 6) {
-                WinCurve(history: history, forecast: forecast)
-                ViewThatFits(in: .horizontal) {
-                    turnLine(ban: ban, turn: turn, color: color, number: true)
-                    turnLine(ban: ban, turn: turn, color: color, number: false)
-                }
+        let live = viewModel.isSlengineBroadcastActive
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ban ? "Ban \(min(6, snap.bans.count + 1))/6" : "Pick \(min(6, snap.totalPicks + 1))/6")
+                    .font(.sles(17, .bold))
+                    .foregroundStyle(ban ? SlesdraftsTheme.textPrimary : (turn == .red ? SlesdraftsTheme.red : SlesdraftsTheme.blue))
+                Text(viewModel.isEvaluating ? (en ? L("Calculating …") : "Rechnet …")
+                     : (ban ? (en ? L("Enter bans") : "Bans eintragen") : (turn == .red ? (en ? L("Enemy turn") : "Gegner dran") : (en ? L("Your turn") : "Ihr seid dran"))))
+                    .font(.sles(13))
+                    .foregroundStyle(SlesdraftsTheme.textSecondary)
             }
-            .frame(maxWidth: .infinity)
-            BigPercent(value: 100 - blue, color: SlesdraftsTheme.red)
+            .lineLimit(1)
+            Spacer(minLength: 0)
+            if ban && !live {
+                step(en ? L("Go to picks") : "Weiter zu den Picks", .pick)
+            } else if snap.totalPicks == 0 && !live {
+                step(en ? L("Enter bans") : "Bans eintragen", .ban)
+            } else if snap.totalPicks > 0 {
+                WinCurve(history: history, forecast: forecast).frame(width: 150)
+            }
         }
+        .padding(.horizontal, 4)
+        .frame(minHeight: 44)
     }
 
-    private func turnLine(ban: Bool, turn: TeamColor?, color: Color, number: Bool) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(ban ? "Bans" : (turn == .red ? (en ? L("Enemy turn") : "Gegner dran") : (en ? L("Your turn") : "Ihr seid dran")))
-                .font(.sles(13, .bold))
-                .foregroundStyle(color)
-            if !ban && number {
-                Text("· Pick \(snap.totalPicks + 1)").font(.sles(13)).foregroundStyle(SlesdraftsTheme.textMuted)
-            }
-        }
-        .fixedSize()
+    private func step(_ text: String, _ phase: DraftPhase) -> some View {
+        Button { viewModel.setPhase(phase) } label: { ActionLabel(text: text, height: 44).fixedSize() }.buttonStyle(.plain)
     }
 
     private var forecast: Double? {
@@ -297,25 +375,8 @@ struct SetResult: View {
     }
 
     var body: some View {
-        let blue = bo3.blueSetPercent
         let top = bo3.mostLikelyIndex
         VStack(spacing: 12) {
-            HStack {
-                BigPercent(value: blue, color: SlesdraftsTheme.blue)
-                Spacer(minLength: 8)
-                Caps(text: en ? L("Set chance") : "Satz-Chance")
-                Spacer(minLength: 8)
-                BigPercent(value: 100 - blue, color: SlesdraftsTheme.red)
-            }
-            GeometryReader { geo in
-                HStack(spacing: 2) {
-                    Rectangle().fill(SlesdraftsTheme.blue).frame(width: max(0, (geo.size.width - 2) * CGFloat(blue) / 100))
-                    Rectangle().fill(SlesdraftsTheme.red)
-                }
-            }
-            .frame(height: 6)
-            .clipShape(Capsule())
-
             (Text("\(verdict) · \(en ? L("most likely") : "am ehesten") ").foregroundStyle(SlesdraftsTheme.textSecondary)
                 + Text(bo3.mostLikelyLabel).font(.sles(14, .bold)).foregroundStyle(top < 2 ? SlesdraftsTheme.blue : SlesdraftsTheme.red))
                 .font(.sles(14))
@@ -329,7 +390,6 @@ struct SetResult: View {
                 }
             }
             if accountService.activeAccount != nil { matchLine }
-            Hairline()
         }
     }
 
@@ -377,167 +437,22 @@ struct SetResult: View {
     }
 }
 
-// MARK: - Team row
-
-struct TeamRow: View {
+/// Long press on a slot.
+struct SlotMenu: View {
     @EnvironmentObject private var viewModel: SlengineViewModel
-    let team: TeamColor
-    let snap: DraftSnapshot
-    @ObservedObject var accountService: AccountEloService
-    @Environment(\.slesEnglish) private var en
-
-    private var blue: Bool { team == .blue }
-    private var slots: [String?] { blue ? viewModel.blueSlots : viewModel.redSlots }
+    let blue: Bool
+    let index: Int
+    @ObservedObject var archiveStore: DraftArchiveStore
 
     var body: some View {
-        let first = snap.firstPick == team
-        HStack(spacing: 8) {
-            Button { viewModel.setFirstPick(first ? (blue ? .red : .blue) : team) } label: {
-                VStack(spacing: 8) {
-                    Text(blue ? (en ? L("BLUE") : "BLAU") : (en ? L("RED") : "ROT"))
-                        .font(.sles(11, .bold))
-                        .tracking(1.4)
-                        .foregroundStyle(blue ? SlesdraftsTheme.blue : SlesdraftsTheme.red)
-                        .fixedSize()
-                        .rotationEffect(.degrees(-90))
-                        .frame(width: 14, height: 42)
-                    Text(first ? "FP" : "LP")
-                        .font(.sles(10, .heavy))
-                        .foregroundStyle(first ? Color.black : SlesdraftsTheme.textMuted)
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(first ? SlesdraftsTheme.textPrimary : Color.clear))
-                }
-                .frame(width: 26)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(en ? L("Swap first pick") : "First Pick tauschen")
-
-            ForEach(0..<3, id: \.self) { i in
-                VStack(spacing: 3) {
-                    slot(i).padding(.bottom, 12)
-                    playerLine(slots[i])
-                }
-                .frame(maxWidth: .infinity)
-            }
-            VStack(spacing: 5) {
-                ForEach(0..<3, id: \.self) { i in ban(i + (blue ? 0 : 3)) }
-            }
-        }
-        // The portraits are as high as they are wide, whatever height the column offers.
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func ban(_ index: Int) -> some View {
-        let key = index < viewModel.banSlots.count ? viewModel.banSlots[index] : nil
-        return Button { viewModel.activeSlotTarget = .ban(index) } label: {
-            if let key {
-                BannedPortrait(key: key, size: 30)
-            } else {
-                DashedBox(corner: 9).frame(width: 30, height: 30)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Ban \(index % 3 + 1)" + (key.map { " " + BrawlerCatalog.displayName(for: $0) } ?? ""))
-    }
-
-    private func slot(_ i: Int) -> some View {
-        let key = slots[i]
-        let mine = blue && viewModel.myBlueSlot == i
-        let filledBefore = slots.prefix(i).allSatisfy { $0 != nil }
-        let hover = key == nil && filledBefore ? (blue ? viewModel.hoveringBlueKey : viewModel.hoveringRedKey) : nil
-        return Button { viewModel.activeSlotTarget = blue ? .bluePick(i) : .redPick(i) } label: {
-            ZStack(alignment: .topLeading) {
-                if let key {
-                    BrawlerTile(key: key, border: mine ? SlesdraftsTheme.textPrimary : SlesdraftsTheme.hairline, borderWidth: mine ? 2 : 1)
-                        .overlay(alignment: .bottom) {
-                            if let h = viewModel.historyEntry(for: key) {
-                                gradePill(h.grade, SlengineAnalytics.formatPoints(h.shownDelta, english: en))
-                            }
-                        }
-                } else if let hover {
-                    BrawlerTile(key: hover, border: SlesdraftsTheme.textPrimary)
-                        .opacity(0.6)
-                        .overlay(alignment: .bottom) {
-                            if let g = blue ? viewModel.hoverBlueGrade : viewModel.hoverRedGrade {
-                                gradePill(g, (blue ? viewModel.hoverBlueDeltaText : viewModel.hoverRedDeltaText) ?? "")
-                            }
-                        }
-                } else {
-                    empty(i)
-                }
-                if mine {
-                    Text(en ? L("YOU") : "DU")
-                        .font(.sles(9.5, .heavy))
-                        .foregroundStyle(Color.black)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(SlesdraftsTheme.textPrimary))
-                        .padding(6)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .contextMenu { menu(i, key) }
-    }
-
-    private func empty(_ i: Int) -> some View {
-        let numbers = snap.pickOrder.indices.filter { snap.pickOrder[$0] == team }
-        let turn = snap.phase == .pick && snap.currentTurnTeam == team
-        let open = turn ? (snap.isDoublePickTurn ? 2 : 1) : 0
-        let emptyBefore = slots.prefix(i).filter { $0 == nil }.count
-        let active = emptyBefore < open
-        return Color.clear
-            .aspectRatio(1, contentMode: .fit)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(active ? SlesdraftsTheme.surfaceElevated : Color.clear))
-            .overlay(DashedBox(color: active ? SlesdraftsTheme.textPrimary : SlesdraftsTheme.hairlineStrong))
-            .overlay {
-                VStack(spacing: 1) {
-                    Text("\((i < numbers.count ? numbers[i] : i) + 1)")
-                        .font(.sles(17, .bold))
-                        .foregroundStyle(active ? SlesdraftsTheme.textPrimary : SlesdraftsTheme.textMuted)
-                    if active { Text(en ? L("now") : "jetzt").font(.sles(11)).foregroundStyle(SlesdraftsTheme.textSecondary) }
-                }
-                // Room for the badge on small slots
-                .padding(.top, blue && viewModel.myBlueSlot == i ? 10 : 0)
-            }
-    }
-
-    private func gradePill(_ grade: PickGrade, _ text: String) -> some View {
-        HStack(spacing: 4) {
-            PickGradeVectorIcon(grade: grade, size: 16)
-            Text(text).font(.sles(12, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1)
-        }
-        .padding(.leading, 4)
-        .padding(.trailing, 6)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(SlesdraftsTheme.surface))
-        .overlay(Capsule().strokeBorder(SlesdraftsTheme.hairlineStrong, lineWidth: 1))
-        .fixedSize()
-        .offset(y: 12)
-    }
-
-    /// Player name and rank, only once the lobby is known.
-    @ViewBuilder private func playerLine(_ key: String?) -> some View {
-        if let key, let player = accountService.lobbyPlayers.first(where: { BrawlerCatalog.canonicalKey($0.brawlerKey) == BrawlerCatalog.canonicalKey(key) }) {
-            HStack(spacing: 3) {
-                if let rank = RankedRank(elo: player.eloBefore), let img = OfficialAssetLoader.shared.image(named: rank.assetName) {
-                    Image(uiImage: img).resizable().scaledToFit().frame(width: 13, height: 13)
-                }
-                Text(player.name).font(.sles(11)).foregroundStyle(SlesdraftsTheme.textSecondary).lineLimit(1)
-            }
-        }
-    }
-
-    @ViewBuilder private func menu(_ i: Int, _ key: String?) -> some View {
+        let en = viewModel.settings.english
+        let slots = blue ? viewModel.blueSlots : viewModel.redSlots
         if blue {
-            let mine = viewModel.myBlueSlot == i
-            Button(mine ? (en ? L("Not my pick") : "Nicht mein Pick") : (en ? L("This is my pick") : "Das ist mein Pick")) { viewModel.toggleManualMyBlueSlot(i) }
+            Button(viewModel.myBlueSlot == index ? (en ? L("Not my pick") : "Nicht mein Pick") : (en ? L("This is my pick") : "Das ist mein Pick")) { viewModel.toggleManualMyBlueSlot(index) }
         }
-        if let key {
-            let comfort = viewModel.archiveStore.isComfort(key)
-            Button(comfort ? (en ? L("Remove from comfort") : "Kein Komfort-Brawler") : (en ? L("Comfort brawlers") : "Komfort-Brawler")) { viewModel.toggleComfortBrawler(key) }
-            Button(en ? L("Clear") : "Leeren", role: .destructive) { viewModel.assignBrawler(nil, to: blue ? .bluePick(i) : .redPick(i)) }
+        if let key = slots[index] {
+            Button(archiveStore.isComfort(key) ? (en ? L("Remove from comfort") : "Kein Komfort-Brawler") : (en ? L("Comfort brawlers") : "Komfort-Brawler")) { viewModel.toggleComfortBrawler(key) }
+            Button(en ? L("Clear") : "Leeren", role: .destructive) { viewModel.assignBrawler(nil, to: blue ? .bluePick(index) : .redPick(index)) }
         }
     }
 }
@@ -553,54 +468,56 @@ struct SuggestionsCard: View {
     private var before: Double { eval.activeTeam == .red ? 1 - eval.blueWinChance : eval.blueWinChance }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 12) {
             if eval.isBanPhase {
                 banTips
             } else if let best = eval.topPick {
-                if let threat = eval.matchups?.topThreatToUs { danger(threat) }
                 filters
-                BestMove(pick: best, before: before, eval: eval) { apply(best) }.padding(.bottom, 6)
+                BestMove(pick: best, before: before, eval: eval, counter: counter(best)) { apply(best) }
                 let rest = Array(eval.recommendations.dropFirst().prefix(5))
-                ForEach(Array(rest.enumerated()), id: \.element.id) { i, p in
-                    if i > 0 { Hairline() }
-                    PickRow(number: i + 2, pick: p, before: before, eval: eval) { apply(p) }
+                if !rest.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 8) {
+                            Text(en ? L("More picks") : "Weitere Picks").font(.sles(15, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+                            Spacer(minLength: 0)
+                            Text(en ? L("Gap to the best pick") : "Abstand zum besten Pick").font(.sles(12)).foregroundStyle(SlesdraftsTheme.textSecondary)
+                        }
+                        .lineLimit(1)
+                        .padding(.bottom, 4)
+                        ForEach(Array(rest.enumerated()), id: \.element.id) { i, p in
+                            if i > 0 { Hairline() }
+                            PickRow(number: i + 2, pick: p, before: before, eval: eval) { apply(p) }
+                        }
+                    }
+                    .slesCard(cornerRadius: 20, padding: 14)
                 }
-                if let m = eval.matchups, !m.cells.isEmpty {
-                    Hairline().padding(.bottom, 12)
-                    MatchupList(matchups: m)
-                }
+                if let m = eval.matchups, !m.cells.isEmpty { MatchupList(matchups: m).slesCard(cornerRadius: 20, padding: 14) }
             } else {
                 Text(en ? L("No suggestions here.") : "Keine Vorschläge für diese Lage.").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .slesCard(cornerRadius: 22, padding: 14)
         .opacity(viewModel.isEvaluating ? 0.75 : 1)
         .animation(.easeOut(duration: 0.15), value: viewModel.isEvaluating)
     }
 
+    /// The strongest counter, only while the other team can still take it.
+    private func counter(_ best: PickRecommendation) -> OpenCounter? {
+        let snap = viewModel.currentSnapshot
+        let later = snap.pickOrder.dropFirst(snap.totalPicks + (snap.isDoublePickTurn ? 2 : 1))
+        guard later.contains(where: { $0 != eval.activeTeam }) else { return nil }
+        if let d = best.lastPickDanger { return OpenCounter(key: d.counterKey, own: best.key, cost: d.cost) }
+        return eval.matchups?.topThreatToUs.map { OpenCounter(key: $0.counterKey, own: $0.ownKey, cost: $0.points / 100) }
+    }
+
+    /// In a live draft the screen decides what is picked, not a tap here.
     private func apply(_ p: PickRecommendation) {
+        if viewModel.isSlengineBroadcastActive { return }
         if eval.isDoublePick, let partner = p.partnerKey {
             viewModel.applyRecommendedPair(p.key, partnerKey: partner)
         } else {
             viewModel.applyRecommendedPick(p.key)
         }
-    }
-
-    private func danger(_ t: MatchupThreat) -> some View {
-        let counter = BrawlerCatalog.displayName(for: t.counterKey)
-        let own = BrawlerCatalog.displayName(for: t.ownKey)
-        return VStack(spacing: 12) {
-            HStack(spacing: 9) {
-                GlyphIcon(glyph: .warn, size: 14, color: SlesdraftsTheme.yellow)
-                (Text(en ? L("\(counter) counters \(own)") : "\(counter) kontert \(own)").font(.sles(13.5, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
-                    + Text("  " + SlengineAnalytics.formatPoints(-abs(t.points) / 100, english: en)).font(.sles(13.5)).foregroundStyle(SlesdraftsTheme.textSecondary))
-                Spacer(minLength: 0)
-                BrawlerPortraitView(brawlerKey: t.counterKey, size: 28, cornerRadius: 9)
-            }
-            Hairline()
-        }
-        .padding(.bottom, 12)
     }
 
     @ViewBuilder private var filters: some View {
@@ -611,33 +528,33 @@ struct SuggestionsCard: View {
                 if hasAccount { SlesPill(text: "Power 11", selected: viewModel.settings.onlyPower11) { viewModel.toggleOnlyPower11() } }
                 if hasFavorites { SlesPill(text: en ? L("Favorites") : "Favoriten", selected: viewModel.settings.onlyFavorites) { viewModel.toggleOnlyFavorites() } }
             }
-            .padding(.bottom, 12)
         }
     }
 
     private var banTips: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Caps(text: en ? L("Good bans") : "Gute Bans")
+        VStack(alignment: .leading, spacing: 10) {
+            Text(en ? L("Good bans") : "Gute Bans").font(.sles(14, .bold)).foregroundStyle(SlesdraftsTheme.textSecondary).padding(.horizontal, 4)
             if eval.banRecommendations.isEmpty {
-                Text(en ? L("No ban tips for this map yet.") : "Für diese Map gibt es noch keine Ban-Tipps.").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(eval.banRecommendations.prefix(8)) { b in
-                            Button { viewModel.applyRecommendedPick(b.key) } label: {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    BrawlerPortraitView(brawlerKey: b.key, size: 84, cornerRadius: 18, borderColor: SlesdraftsTheme.hairline)
-                                    Text(b.displayName).font(.sles(13, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1)
-                                    Text(b.reason).font(.sles(11)).foregroundStyle(SlesdraftsTheme.textMuted).lineLimit(3).multilineTextAlignment(.leading)
-                                }
-                                .frame(width: 84, alignment: .leading)
-                            }
-                            .buttonStyle(.plain)
+                Text(en ? L("No ban tips for this map yet.") : "Für diese Map gibt es noch keine Ban-Tipps.").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary).padding(.horizontal, 4)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(eval.banRecommendations.prefix(6)) { b in
+                    let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    Button { if !viewModel.isSlengineBroadcastActive { viewModel.applyRecommendedPick(b.key) } } label: {
+                        VStack(spacing: 3) {
+                            BrawlerFigure(key: b.key, scale: 0.12, maxHeight: 94).frame(height: 100).clipped()
+                            Text(b.displayName).font(.sles(13.5, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1).minimumScaleFactor(0.8)
+                            Text(b.reason).font(.sles(11.5)).foregroundStyle(SlesdraftsTheme.textSecondary).lineLimit(2, reservesSpace: true).multilineTextAlignment(.center)
                         }
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 10)
+                        .background(SlesdraftsTheme.surface)
+                        .clipShape(shape)
+                        .overlay(shape.strokeBorder(SlesdraftsTheme.hairline, lineWidth: 1))
                     }
+                    .buttonStyle(.plain)
                 }
             }
-            Button { viewModel.setPhase(.pick) } label: { ActionLabel(text: en ? L("Go to picks") : "Weiter zu den Picks") }.buttonStyle(.plain)
         }
     }
 }
@@ -677,71 +594,134 @@ private func pickTitle(_ p: PickRecommendation, pair: Bool) -> String {
     return "\(p.displayName) + \(BrawlerCatalog.displayName(for: partner))"
 }
 
+struct OpenCounter {
+    let key: String
+    let own: String
+    let cost: Double
+}
+
 struct BestMove: View {
     let pick: PickRecommendation
     let before: Double
     let eval: SlengineEvaluation
+    let counter: OpenCounter?
     let onTap: () -> Void
     @Environment(\.slesEnglish) private var en
 
     var body: some View {
         let pair = eval.isDoublePick && pick.partnerKey != nil
         let gain = pick.shownChance - before
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 12) {
-                    PickPortraits(pick: pick, pair: pair, size: pair ? 56 : 64, corner: 16)
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        BrawlerFigure(key: pick.key, scale: pair ? 0.145 : 0.17, maxHeight: 122)
+                        if pair, let partner = pick.partnerKey { BrawlerFigure(key: partner, scale: 0.145, maxHeight: 122) }
+                    }
+                    .frame(width: pair ? 154 : 126, height: 134)
+                    .clipped()
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(spacing: 6) {
                             GlyphIcon(glyph: .crown, size: 13, color: SlesdraftsTheme.yellow)
-                            Caps(text: eval.activeTeam == .red ? (en ? L("Enemy") : "Gegner") : (en ? L("Best move") : "Bester Zug"), color: SlesdraftsTheme.yellow)
+                            Caps(text: eval.activeTeam == .red ? (en ? L("Enemy") : "Gegner") : (en ? L("Best move") : "Bester Zug"), color: SlesdraftsTheme.textSecondary)
                         }
                         Text(pickTitle(pick, pair: pair))
-                            .font(.sles(pair ? 16 : 19, .heavy))
-                            .tracking(-0.4)
+                            .font(.sles(pair ? 17 : 22, .bold))
+                            .tracking(-0.6)
                             .foregroundStyle(SlesdraftsTheme.textPrimary)
-                            .lineLimit(2)
+                            .lineLimit(3)
+                            .minimumScaleFactor(0.75)
                             .multilineTextAlignment(.leading)
+                        if let r = pick.reasons.first {
+                            Text(r.text).font(.sles(13)).foregroundStyle(SlesdraftsTheme.textSecondary).lineLimit(2).multilineTextAlignment(.leading)
+                        }
                     }
+                    .padding(.trailing, 8)
                     Spacer(minLength: 0)
                     VStack(alignment: .trailing, spacing: 3) {
                         Text(SlengineAnalytics.formatPoints(gain, english: en))
-                            .font(.sles(27, .heavy))
-                            .tracking(-1)
+                            .font(.sles(32, .bold))
+                            .tracking(-1.4)
                             .foregroundStyle(SlesdraftsTheme.sign(gain))
-                        Text("\(en ? L("to") : "auf") \(pick.winPercentInt) %").font(.sles(13)).foregroundStyle(SlesdraftsTheme.textMuted)
+                        Text("\(en ? L("to") : "auf") \(pick.winPercentInt) %").font(.sles(13)).foregroundStyle(SlesdraftsTheme.textSecondary)
                     }
+                    .lineLimit(1)
                     .fixedSize()
                 }
-                if !pick.reasons.isEmpty || !pick.nextSteps.isEmpty {
-                    HStack(spacing: 8) {
-                        Text(pick.reasons.prefix(2).map(\.text).joined(separator: " · "))
-                            .font(.sles(13))
-                            .foregroundStyle(SlesdraftsTheme.textSecondary)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        if !pick.nextSteps.isEmpty { Text(en ? L("Then") : "Danach").font(.sles(13)).foregroundStyle(SlesdraftsTheme.textMuted) }
-                        NextStep(pick: pick, size: 26)
-                    }
-                }
-                if let d = pick.lastPickDanger {
-                    note("\(en ? L("Last-pick risk") : "Last-Pick-Risiko"): \(d.counterName) \(SlengineAnalytics.formatPoints(-d.cost, english: en))", SlesdraftsTheme.yellow)
-                }
+                .padding(.trailing, 16)
+                .frame(height: 134)
+                footer
                 if let lost = eval.p11LostWinPoints, let skipped = eval.p11SkippedBestName {
-                    note("\(en ? L("Without filter") : "Ohne Filter"): \(skipped) \(SlengineAnalytics.formatPoints(lost / 100, english: en))", SlesdraftsTheme.textMuted)
+                    Hairline()
+                    Text("\(en ? L("Without filter") : "Ohne Filter"): \(skipped) \(SlengineAnalytics.formatPoints(lost / 100, english: en))")
+                        .font(.sles(13))
+                        .foregroundStyle(SlesdraftsTheme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
                 }
             }
-            .padding(14)
-            .background(shape.fill(SlesdraftsTheme.surfaceElevated))
-            .overlay(shape.strokeBorder(SlesdraftsTheme.yellow.opacity(0.45), lineWidth: 1))
+            .background(SlesdraftsTheme.surfaceElevated)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Color(hex: 0x343437), lineWidth: 1))
             .contentShape(shape)
         }
         .buttonStyle(.plain)
     }
 
-    private func note(_ s: String, _ c: Color) -> some View {
-        Text(s).font(.sles(13)).foregroundStyle(c)
+    /// What the other team most likely takes next, and the strongest counter that is still free.
+    @ViewBuilder private var footer: some View {
+        let red = eval.activeTeam == .red
+        let other = red ? SlesdraftsTheme.blue : SlesdraftsTheme.red
+        let own = red ? SlesdraftsTheme.red : SlesdraftsTheme.blue
+        let reply = pick.reply(to: eval.activeTeam)
+        if reply != nil || counter != nil {
+            Hairline()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 18) {
+                    if let reply { replyPart(reply, red, other) }
+                    if let counter { counterPart(counter, other, own) }
+                    Spacer(minLength: 0)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    if let reply { replyPart(reply, red, other) }
+                    if let counter { counterPart(counter, other, own) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+        }
+    }
+
+    private func replyPart(_ key: String, _ red: Bool, _ other: Color) -> some View {
+        HStack(spacing: 7) {
+            quiet(red ? (en ? L("You next") : "Ihr danach") : (en ? L("Enemy next") : "Gegner danach"))
+            face(key, other)
+            Text(BrawlerCatalog.displayName(for: key)).font(.sles(13, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .frame(height: 28)
+    }
+
+    private func counterPart(_ d: OpenCounter, _ other: Color, _ own: Color) -> some View {
+        HStack(spacing: 7) {
+            face(d.key, other)
+            quiet(en ? L("counters") : "kontert")
+            face(d.own, own)
+            Text(SlengineAnalytics.formatPoints(-abs(d.cost), english: en)).font(.sles(13, .bold)).foregroundStyle(SlesdraftsTheme.red)
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .frame(height: 28)
+    }
+
+    private func quiet(_ s: String) -> some View { Text(s).font(.sles(13)).foregroundStyle(SlesdraftsTheme.textSecondary) }
+
+    private func face(_ key: String, _ color: Color) -> some View {
+        BrawlerPortraitView(brawlerKey: key, size: 28, cornerRadius: 14, borderColor: color, borderWidth: 1.5)
     }
 }
 
@@ -960,39 +940,5 @@ struct RoleFilter: View {
                 }
             }
         }
-    }
-}
-
-// MARK: - Account
-
-struct AccountRow: View {
-    @ObservedObject var accountService: AccountEloService
-    @Environment(\.slesEnglish) private var en
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 10) {
-                if let acc = accountService.activeAccount {
-                    if let img = OfficialAssetLoader.shared.rankIcon(for: acc.rankIconIndex) {
-                        Image(uiImage: img).resizable().interpolation(.high).scaledToFit().frame(width: 30, height: 30)
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(acc.name).font(.sles(15, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1)
-                        if let elo = acc.rankedElo {
-                            Text("\(RankedRank(elo: elo)?.name(english: en) ?? "Ranked") · \(elo.grouped(en))").font(.sles(12.5)).foregroundStyle(SlesdraftsTheme.textMuted)
-                        }
-                    }
-                } else {
-                    Text("Account").font(.sles(15, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
-                    Text(en ? L("not connected") : "nicht verbunden").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textMuted)
-                }
-                Spacer(minLength: 0)
-                GlyphIcon(glyph: .right, size: 16, color: SlesdraftsTheme.textMuted)
-            }
-            .slesCard(cornerRadius: 22, padding: 14)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }

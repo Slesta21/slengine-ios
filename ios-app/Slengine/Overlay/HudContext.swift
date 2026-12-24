@@ -194,18 +194,41 @@ final class HudMotion {
 /// A look as a still picture, for the previews in the app.
 @MainActor
 enum HudPicture {
-    static func image(_ look: OverlayLook, scene: String, english: Bool, message: Bool = false) -> UIImage {
-        let entry = HudScenes.all(english: english).first { $0.0 == scene }!
+    private static let memory = NSCache<NSString, UIImage>()
+
+    static func image(_ look: OverlayLook, scene: String, english: Bool, compact: Bool = false) -> UIImage {
+        let cache = BrawlerPortraitCache.shared
         let keys = HudScenes.keys
-        BrawlerPortraitCache.shared.prefetch(keys: keys)
-        if look.figures || look.style == .broadcast { BrawlerPortraitCache.shared.prefetchFigures(keys: keys) }
-        if look.style == .classic { return FloatingPiPController.classicImage(HudScenes.payload(scene == "rated" || scene == "great" ? "pick" : scene, english: english)) }
-        let size = HudStyles.size(look, entry.1, fresh: entry.2)
+        cache.prefetch(keys: keys)
+        if look.figures || look.style == .broadcast { cache.prefetchFigures(keys: keys) }
+        // Drawn again only when a picture of a brawler has arrived since.
+        let loaded = keys.filter { cache.cachedImage(for: $0) != nil }.count + keys.filter { cache.cachedFigure(for: $0) != nil }.count
+        let name = "\(look)|\(scene)|\(english ? SlesLang.current : "de")|\(compact)|\(loaded)" as NSString
+        if let known = memory.object(forKey: name) { return known }
+        let image = draw(look, scene, english, compact)
+        memory.setObject(image, forKey: name)
+        return image
+    }
+
+    private static func draw(_ look: OverlayLook, _ scene: String, _ english: Bool, _ compact: Bool) -> UIImage {
+        if look.style == .classic {
+            return FloatingPiPController.classicImage(HudScenes.payload(scene == "rated" || scene == "great" ? "pick" : scene, english: english), compact: compact)
+        }
+        let entry = HudScenes.all(english: english).first { $0.0 == scene }!
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
         format.opaque = true
-        return UIGraphicsImageRenderer(size: size, format: format).image { r in
+        return UIGraphicsImageRenderer(size: HudStyles.size(look, entry.1, fresh: entry.2), format: format).image { r in
             HudStyles(HudContext(r.cgContext), look, entry.1, fresh: entry.2).draw()
         }
+    }
+
+    /// The thin strip while the match plays.
+    static func strip(english: Bool) -> UIImage {
+        let entry = HudScenes.all(english: english).first { $0.0 == "done" }!
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: HudStyles.slimSize, format: format).image { HudStyles.drawSlim(HudContext($0.cgContext), entry.1) }
     }
 }

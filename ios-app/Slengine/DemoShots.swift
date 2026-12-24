@@ -59,6 +59,7 @@ enum DemoShots {
 
     static func run() async {
         for k in blue + red + bans + ["THUNDERFROGS", "LOU"] { BrawlerPortraitCache.shared.prefetch(keys: [k]) }
+        BrawlerPortraitCache.shared.prefetchFigures(keys: blue + red + HudScenes.keys)
         BrawlerPortraitCache.shared.prefetchAllBrawlers()
         BrawlerPortraitCache.shared.prefetchAllMaps()
         try? await Task.sleep(nanoseconds: 9_000_000_000)
@@ -98,10 +99,23 @@ enum DemoShots {
         if let e = end.evaluation {
             vm.archiveStore.recordCompletedDraft(snapshot: end.currentSnapshot, evaluation: e, history: history, eloSummary: elo.compactSummary)
         }
-        await shot("blatt-verlauf", DraftHistorySheet(archiveStore: vm.archiveStore, accountService: end.accountService, english: false) { _ in }, sheet)
-        await shot("blatt-account", AccountConnectSheet(accountService: vm.accountService, currentDraft: vm.currentSnapshot, english: false) {}, sheet)
-        await shot("blatt-account-an", AccountConnectSheet(accountService: end.accountService, currentDraft: end.currentSnapshot, english: false) {}, sheet)
-        await shot("blatt-einstellungen", EngineSettingsSheet(settings: .constant(SlengineSettings()), referenceCount: 800, ownedP11Keys: [], onRefreshCatalogs: {}) {}, sheet)
+        let page = CGSize(width: 393, height: 1500)
+        await screen("seite-verlauf", vm, page, tab: .history)
+        await screen("seite-verlauf-leer", model(0, 0, bans: 0, file: nil, english: true), page, tab: .history)
+        await screen("seite-ich", vm, page, tab: .me)
+        await screen("seite-ich-an", end, page, tab: .me)
+        await screen("seite-einstellungen", vm, page, tab: .settings)
+        await page2("seite-einstellungen-auf", SettingsPage(accountService: vm.accountService, wifiRelay: vm.wifiRelay, unfolded: true) { _ in }, vm, CGSize(width: 393, height: 2400))
+        for (i, style) in [OverlayStyle.classic, .cards, .island].enumerated() {
+            let o = model(0, 0, bans: 0, file: nil, english: i == 2)
+            o.settings.overlay.style = style
+            await page2("seite-overlay-\(i)", OverlayPage(pipController: o.pipController, screenshotWatcher: o.screenshotWatcher, part: i), o, page)
+        }
+        let waiting = model(0, 0, bans: 0, file: nil)
+        waiting.isSlengineBroadcastActive = true
+        await screen("live-warten", waiting, page)
+        await shot("hinweis", OwnRiskNotice {}, CGSize(width: 393, height: 852))
+        await shot("hinweis-en", OwnRiskNotice {}.environment(\.slesEnglish, true), CGSize(width: 320, height: 640))
         await shot("blatt-map", MapPickerSheet(maps: vm.availableMaps, selectedMapKey: "BELLESROCK") { _ in }, sheet)
         await shot("blatt-brawler", BrawlerPickerSheet(target: .bluePick(1), currentKey: nil, usedKeys: ["MANDY"], archiveStore: vm.archiveStore, brawlerPowers: [:], onToggleComfort: { _ in }) { _ in }, sheet)
         await windows()
@@ -166,12 +180,17 @@ enum DemoShots {
         try? out.joined(separator: "\n").write(toFile: "\(env["SLES_SHOTS"] ?? "/tmp")/erkennung.txt", atomically: true, encoding: .utf8)
     }
 
-    private static func screen(_ name: String, _ vm: SlengineViewModel, _ size: CGSize) async {
+    private static func screen(_ name: String, _ vm: SlengineViewModel, _ size: CGSize, tab: AppTab = .draft) async {
         let payload = vm.evaluation.map {
             LiveBridgePayload.from(draft: vm.currentSnapshot, evaluation: $0, history: vm.pickHistory, english: vm.settings.english, eloStakes: vm.accountService.lobbyEloEstimate?.values)
         } ?? LiveBridgePayload.pendingEvaluation(from: vm.currentSnapshot)
         _ = vm.pipController.update(payload: payload)
-        await shot(name, ContentView().environmentObject(vm).environment(\.horizontalSizeClass, size.width > 700 ? .regular : .compact), size)
+        await shot(name, ContentView(tab: tab).environmentObject(vm).environment(\.horizontalSizeClass, size.width > 700 ? .regular : .compact), size)
+    }
+
+    private static func page2<V: View>(_ name: String, _ view: V, _ vm: SlengineViewModel, _ size: CGSize) async {
+        let framed = ScrollView { view.padding(12) }.background(SlesdraftsTheme.background).environmentObject(vm).environment(\.slesEnglish, vm.settings.english)
+        await shot(name, framed, size)
     }
 
     private static func shot<V: View>(_ name: String, _ view: V, _ size: CGSize) async {

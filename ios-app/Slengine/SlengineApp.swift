@@ -14,6 +14,7 @@ final class SlengineNotificationDelegate: NSObject, UNUserNotificationCenterDele
 struct SlengineApp: App {
     private let notificationDelegate = SlengineNotificationDelegate()
     @StateObject private var viewModel = SlengineViewModel()
+    @AppStorage(OwnRiskNotice.key) private var acceptedTerms = 0
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -37,6 +38,12 @@ struct SlengineApp: App {
     private var app: some View {
         ContentView()
             .environmentObject(viewModel)
+            .overlay {
+                if acceptedTerms < OwnRiskNotice.version {
+                    OwnRiskNotice { acceptedTerms = OwnRiskNotice.version }
+                        .environment(\.slesEnglish, viewModel.settings.english)
+                }
+            }
             .preferredColorScheme(.dark)
             .task {
                 await viewModel.bootstrap()
