@@ -117,6 +117,22 @@ def overlay_rect():
     return max(found, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
 
 
+FRAMES = f"/sdcard/Android/data/{PKG}/files/test-frames"
+
+
+def keep_frames():
+    """Fetches the pictures the app itself saw when it lost something. Newer Android hides the folder from adb,
+    the emulator lets us look as root."""
+    print("root:", adb("root", check=False).strip())
+    adb("wait-for-device")
+    time.sleep(2)
+    os.makedirs(f"{OUT}/frames", exist_ok=True)
+    there = sh(f"ls /data/media/0/Android/data/{PKG}/files/test-frames", check=False).split()
+    for name in there:
+        adb("pull", f"/data/media/0/Android/data/{PKG}/files/test-frames/{name}", f"{OUT}/frames/{name}", check=False)
+    print("pictures the app kept:", len(there), "fetched:", len(os.listdir(f"{OUT}/frames")))
+
+
 def app():
     sh(f"am start -n {PKG}/.MainActivity >/dev/null")
     time.sleep(2)
@@ -275,6 +291,9 @@ def _():
     memory("beside the draft")
 
 
+sh(f"mkdir -p {FRAMES} && chmod 777 {FRAMES}", check=False)
+
+
 @part("covered pick")  # window dragged onto the open sixth pick: it says so, "Move" makes room, nothing is forgotten
 def _():
     screen("ipad-pick-knockout-flaringphoenix.jpg", 8)
@@ -393,9 +412,6 @@ def _():
 
 @part("again and again")  # turning, switching and dragging many times: the draft is found every time
 def _():
-    frames = f"/sdcard/Android/data/{PKG}/files/test-frames"
-    sh(f"mkdir -p {frames} && chmod 777 {frames}", check=False)
-
     def state():
         l = [x for x in adb("logcat", "-d", "-s", "SlengineLive", check=False).splitlines() if "draft: " in x]
         return l[-1].split("draft: ")[1].strip() if l else "never"
@@ -437,10 +453,7 @@ def _():
         a = overlay_rect()
         sh(f"input swipe {int(a[0] + 60 * unit)} {int(a[1] + 20 * unit)} {x} {y} 900")
         time.sleep(1)
-    # Android 15 does not let adb pull from Android/data, so the pictures are copied out first.
-    sh(f"cp -r {frames} /sdcard/Download/test-frames", check=False)
-    adb("pull", "/sdcard/Download/test-frames", f"{OUT}/frames", check=False)
-    sh(f"rm -rf {frames} /sdcard/Download/test-frames", check=False)
+    keep_frames()
     if bad:
         raise SystemExit("The draft was lost: " + ", ".join(bad))
 

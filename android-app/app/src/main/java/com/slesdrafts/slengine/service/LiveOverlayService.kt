@@ -568,6 +568,11 @@ class LiveOverlayService : Service() {
 
         tracker.mySlot = SlengineSessionStore.state.value.snapshot?.myBlueSlot
         val update = tracker.update(analysis, mapResult)
+        val gone = lockedPicks.keys - tracker.confirmedExclusions.first.keys
+        if (gone.isNotEmpty()) {
+            android.util.Log.i("SlengineLive", "picks taken back: $gone, window moved ${nowMs - lastHudMoveMs} ms ago")
+            keepTestFrame(nowMs)
+        }
         publishAreas(analysis.areas)
         val snap = update ?: run {
             mainHandler.post {
