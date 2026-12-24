@@ -42,6 +42,12 @@ func runHudTests() {
             }
         }
     }
+    for en in [false, true] {
+        let canvas = SVGCanvas()
+        HudStyles.drawSlim(canvas, HudModel.from(HudScenes.payload("done", english: en), english: en, expectedElo: 12))
+        test("strip") { for (a, b) in zip(canvas.texts, canvas.texts.dropFirst()) { expect(a.intersects(b), false, "\(a) \(b)") } }
+        if let folder { try? canvas.document(HudStyles.slimSize).write(toFile: "\(folder)/slim-\(en ? "en" : "de").svg", atomically: true, encoding: .utf8) }
+    }
     test("model") {
         let bans = HudScenes.payload("ban", english: false), pick = HudScenes.payload("pick", english: false)
         expect(HudModel.from(bans, english: false, expectedElo: nil).mode, .ban)

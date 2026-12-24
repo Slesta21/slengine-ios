@@ -21,6 +21,17 @@ final class HudStyles {
         self.enter = enter
     }
 
+    static let slimSize = CGSize(width: 250, height: 38)
+
+    /// The strip during the match: only the result, so that the game stays free.
+    static func drawSlim(_ canvas: HudCanvas, _ m: HudModel) {
+        let p = HudPen(canvas, OverlayLook())
+        p.rect(CGRect(origin: .zero, size: slimSize), HudColor.bg)
+        let w = p.text("\(m.blue)%", 12, 19, 23, HudColor.blue)
+        let e = m.expected.map { p.text($0, slimSize.width - 12, 19, 12, HudColor.muted, .right, room: 90, heavy: false) + 10 } ?? 0
+        p.text(m.title, 12 + w + 10, 19, 15, HudColor.white, room: slimSize.width - w - e - 34)
+    }
+
     /// Size of the window in points of the layout.
     static func size(_ look: OverlayLook, _ m: HudModel, fresh: HudFresh? = nil) -> CGSize {
         switch look.style {

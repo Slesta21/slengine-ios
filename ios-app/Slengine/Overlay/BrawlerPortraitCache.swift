@@ -16,9 +16,10 @@ final class BrawlerPortraitCache: ObservableObject {
     private var missingDiskKeys = Set<String>()
     private let portraitDir: URL?
     private let mapDir: URL?
+    private let figureDir: URL?
 
     private init() {
-        memoryCache.countLimit = 240
+        memoryCache.countLimit = 320
         if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
             let pDir = caches.appendingPathComponent("brawler-portraits", isDirectory: true)
             let mDir = caches.appendingPathComponent("map-thumbs", isDirectory: true)
@@ -26,9 +27,13 @@ final class BrawlerPortraitCache: ObservableObject {
             try? FileManager.default.createDirectory(at: mDir, withIntermediateDirectories: true)
             self.portraitDir = pDir
             self.mapDir = mDir
+            let fDir = caches.appendingPathComponent("brawler-figures", isDirectory: true)
+            try? FileManager.default.createDirectory(at: fDir, withIntermediateDirectories: true)
+            self.figureDir = fDir
         } else {
             self.portraitDir = nil
             self.mapDir = nil
+            self.figureDir = nil
         }
     }
 
@@ -58,6 +63,29 @@ final class BrawlerPortraitCache: ObservableObject {
             guard cachedImage(for: key) == nil, !inFlightKeys.contains(cacheId),
                   let url = BrawlerCatalog.portraitURL(for: key) else { continue }
             download(url: url, cacheId: cacheId, diskURL: portraitDir?.appendingPathComponent("\(key).png"), onLoaded: onLoaded)
+        }
+    }
+
+    // MARK: - Full-body figures
+
+    func cachedFigure(for rawKey: String) -> UIImage? {
+        let key = BrawlerCatalog.canonicalKey(rawKey)
+        let cacheId = "f:\(key)"
+        if let img = memoryCache.object(forKey: cacheId as NSString) { return img }
+        guard !missingDiskKeys.contains(cacheId) else { return nil }
+        if let fileURL = figureDir?.appendingPathComponent("\(key).png"), let data = try? Data(contentsOf: fileURL), let img = UIImage(data: data) {
+            memoryCache.setObject(img, forKey: cacheId as NSString)
+            return img
+        }
+        missingDiskKeys.insert(cacheId)
+        return nil
+    }
+
+    func prefetchFigures(keys: [String], onLoaded: (() -> Void)? = nil) {
+        for key in Set(keys.map({ BrawlerCatalog.canonicalKey($0) })) {
+            let cacheId = "f:\(key)"
+            guard !inFlightKeys.contains(cacheId), cachedFigure(for: key) == nil, let figure = FigureCatalog.of(key) else { continue }
+            download(url: figure.url, cacheId: cacheId, diskURL: figureDir?.appendingPathComponent("\(key).png"), onLoaded: onLoaded)
         }
     }
 

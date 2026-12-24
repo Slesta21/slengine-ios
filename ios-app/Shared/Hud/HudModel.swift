@@ -7,9 +7,6 @@ struct HudFresh: Equatable {
     let grade: PickGrade
     let delta: Double
     let betterKey: String?
-    let blueAfter: Double?
-    /// The own pick of the player.
-    let own: Bool
 }
 
 /// A suggestion as the looks show it.

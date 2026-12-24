@@ -237,6 +237,7 @@ final class SlengineViewModel: ObservableObject {
         pipController.activeLobbyPlayers = accountService.lobbyPlayers
         pipController.refreshEloOverlay(est?.compactSummary, stakes: est?.values, expectedElo: expected)
         pipController.activeEnglish = settings.english
+        pipController.look = settings.overlay
     }
 
     private func clearManualOverrides() {

@@ -1,7 +1,9 @@
 import Foundation
 
-/// States of one draft for the pictures and tests of the window.
+/// States of one draft for the previews in the app and the tests of the window.
 enum HudScenes {
+    static let keys = ["COLT", "PIPER", "BYRON", "SPIKE", "BELLE", "GENE", "ANGELO", "MANDY", "LARRYLAWRIE", "MAX", "NAJIA", "BERRY", "GUS", "PEARL", "TICK", "BROCK"]
+
     static func payload(_ scene: String, english en: Bool) -> LiveBridgePayload {
         var d = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(LiveBridgePayload.statusOnly(isActive: true, text: ""))) as! [String: Any]
         func alt(_ k: String, _ win: Int, _ delta: String, _ reason: String, _ reply: String? = nil, partner: String? = nil) -> [String: Any] {
@@ -84,8 +86,8 @@ enum HudScenes {
             ($0, HudModel.from(payload($0, english: english), english: english, expectedElo: $0 == "done" ? 12 : nil), nil)
         }
         let m = HudModel.from(payload("pick", english: english), english: english, expectedElo: nil)
-        out.append(("rated", m, HudFresh(key: "BERRY", team: .red, grade: .ung, delta: -0.048, betterKey: "LARRYLAWRIE", blueAfter: 0.52, own: false)))
-        out.append(("great", m, HudFresh(key: "MAX", team: .blue, grade: .brill, delta: 0.051, betterKey: nil, blueAfter: 0.52, own: true)))
+        out.append(("rated", m, HudFresh(key: "BERRY", team: .red, grade: .ung, delta: -0.048, betterKey: "LARRYLAWRIE")))
+        out.append(("great", m, HudFresh(key: "MAX", team: .blue, grade: .brill, delta: 0.051, betterKey: nil)))
         return out
     }
 }

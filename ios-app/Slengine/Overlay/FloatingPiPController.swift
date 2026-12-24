@@ -38,6 +38,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
     private var gradeToastKey: String?
     private var gradeToastGrade: PickGrade?
     private var gradeToastDelta: Double?
+    private var gradeToastBetter: String?
     private var knownGradedKeys: Set<String> = []
     private var lastAnimatedMapKey: String?
     private var lastAnimatedPickCount: Int = 0
@@ -53,9 +54,107 @@ final class FloatingPiPController: NSObject, ObservableObject {
     private let sharedColorSpace: CGColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     /// Dynamic HD overlay canvas: Compact-by-default 800×456 Standard or ultra-slim 800×280 Mini.
     var currentRenderSize: CGSize {
-        isCompactMode ? CGSize(width: 800, height: 280) : CGSize(width: 800, height: 456)
+        if slim { return CGSize(width: HudStyles.slimSize.width * 3, height: HudStyles.slimSize.height * 3) }
+        if look.style != .classic {
+            let s = HudStyles.size(look, hudModel, fresh: hudFresh)
+            // Wide windows are shown about as wide as half the screen, the others larger.
+            let k: CGFloat = s.width > 400 ? 2 : 3
+            return CGSize(width: s.width * k, height: s.height * k)
+        }
+        return isCompactMode ? CGSize(width: 800, height: 280) : CGSize(width: 800, height: 456)
     }
     private var isSetupDone = false
+
+    // MARK: Looks besides "Classic"
+
+    /// How the window looks and behaves, from the settings.
+    var look = OverlayLook() {
+        didSet {
+            guard look != oldValue else { return }
+            motion.off = look.reduceMotion
+            if look.style != oldValue.style || look.card != oldValue.card { motion.forget("") }
+            prefetchFigures(currentPayload)
+            renderAndEnqueueFrame()
+        }
+    }
+    private let motion = HudMotion()
+    private var motionTimer: Timer?
+    private var lastPicture: CGImage?
+    private var lastDrawn: (model: HudModel, fresh: HudFresh?, look: OverlayLook)?
+    private var completeSince: CFTimeInterval?
+
+    private var hudModel: HudModel {
+        HudModel.from(currentPayload, english: currentPayload.english ?? activeEnglish, expectedElo: activeExpectedElo)
+    }
+
+    /// The pick that was just rated, for a moment.
+    private var hudFresh: HudFresh? {
+        guard look.pickMessage, gradeToastStart > 0, CACurrentMediaTime() - gradeToastStart < Self.messageTime, let key = gradeToastKey, let grade = gradeToastGrade else { return nil }
+        let blue = currentPayload.bluePicks.contains { BrawlerCatalog.canonicalKey($0) == BrawlerCatalog.canonicalKey(key) }
+        let better = gradeToastBetter.flatMap { BrawlerCatalog.canonicalKey($0) == BrawlerCatalog.canonicalKey(key) ? nil : $0 }
+        return HudFresh(key: key, team: blue ? .blue : .red, grade: grade, delta: gradeToastDelta ?? 0, betterKey: better)
+    }
+    private static let messageTime: CFTimeInterval = 2.6
+
+    /// While the match plays only a strip is left; the next draft brings the whole window back.
+    private var slim: Bool {
+        guard look.slimInMatch, currentPayload.isBroadcastActive, !isHeldAfterBroadcast, let since = completeSince else { return false }
+        return CACurrentMediaTime() - since > 8
+    }
+
+    private func prefetchFigures(_ payload: LiveBridgePayload) {
+        guard look.style != .classic, look.figures || look.style == .broadcast else { return }
+        let keys = payload.allReferencedBrawlerKeys
+        if !keys.isEmpty { BrawlerPortraitCache.shared.prefetchFigures(keys: keys) { [weak self] in self?.renderAndEnqueueFrame() } }
+    }
+
+    /// Draws at full speed while something moves, then stops.
+    private func keepMoving() {
+        guard motionTimer == nil, motion.until > CACurrentMediaTime() else { return }
+        motionTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] timer in
+            Task { @MainActor in
+                guard let self else { timer.invalidate(); return }
+                let done = self.motion.until <= CACurrentMediaTime()
+                if done {
+                    self.motionTimer?.invalidate()
+                    self.motionTimer = nil
+                }
+                self.renderAndEnqueueFrame()
+            }
+        }
+    }
+
+    private func drawLook(_ ctx: CGContext, _ size: CGSize) {
+        let model = hudModel, fresh = hudFresh
+        if let last = lastDrawn, last.model != model || last.fresh != fresh || last.look != look {
+            if model.mode != last.model.mode { motion.forget("outcome") }
+            motion.change(from: lastPicture)
+        }
+        lastDrawn = (model, fresh, look)
+        let s = HudStyles.size(look, model, fresh: fresh)
+        let age = (CACurrentMediaTime() - gradeToastStart) / 0.3
+        let enter = look.reduceMotion || fresh == nil ? 1 : CGFloat(1 - pow(1 - min(1, max(0, age)), 3))
+        ctx.saveGState()
+        ctx.scaleBy(x: size.width / s.width, y: size.height / s.height)
+        HudStyles(HudContext(ctx), look, model, fresh: fresh, enter: enter, roll: motion.roll).draw()
+        ctx.restoreGState()
+        motion.overlay(ctx, size)
+        lastPicture = ctx.makeImage()
+        keepMoving()
+    }
+
+    /// "Classic" as a still picture for the previews in the app.
+    static func classicImage(_ payload: LiveBridgePayload) -> UIImage {
+        let c = FloatingPiPController()
+        let size = c.currentRenderSize
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            let r = CGRect(origin: .zero, size: size)
+            if c.isCompactMode { c.drawCompactSlesdraftsOverlay(in: r, payload: payload) } else { c.drawSlesdraftsOverlay(in: r, payload: payload) }
+        }
+    }
 
     override init() {
         super.init()
@@ -178,12 +277,15 @@ final class FloatingPiPController: NSObject, ObservableObject {
                 gradeToastKey = freshKey
                 gradeToastGrade = freshGrade
                 gradeToastDelta = payload.shownDeltas[freshKey]
+                gradeToastBetter = payload.pickBetterKeys[freshKey]
                 triggerGradeToastAnimation()
             }
             knownGradedKeys = currentGradeKeys
         }
 
         currentPayload = payload
+        completeSince = LiveDraftHold.isComplete(payload) ? (completeSince ?? CACurrentMediaTime()) : nil
+        prefetchFigures(payload)
 
         // Prefetch all brawler portraits AND map thumbnail so every icon renders immediately
         let keys = payload.allReferencedBrawlerKeys
@@ -233,6 +335,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
     /// Runs a smooth 20 FPS CoreGraphics entrance animation for 2.6 seconds (exact `LV.neuT < 2600` duration)
     /// inside the floating PiP video window whenever a new draft is recognized.
     func triggerNewDraftAnimation() {
+        guard look.style == .classic, !look.reduceMotion else { return }
         newDraftAnimStart = CACurrentMediaTime()
         animationTimer?.invalidate()
         animationTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
@@ -253,6 +356,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
 
     /// Crisp 0.55 s micro-animation pulse when the #1 recommendation changes.
     private func triggerPickMicroAnimation() {
+        guard look.style == .classic, !look.reduceMotion else { return }
         pickChangeAnimStart = CACurrentMediaTime()
         startOverlayAnimationLoop()
     }
@@ -261,10 +365,13 @@ final class FloatingPiPController: NSObject, ObservableObject {
     private func triggerGradeToastAnimation() {
         gradeToastStart = CACurrentMediaTime()
         startOverlayAnimationLoop()
+        guard look.style != .classic || look.reduceMotion else { return }
+        // Once more when the message is over.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.messageTime + 0.03) { [weak self] in self?.renderAndEnqueueFrame() }
     }
 
     private func startOverlayAnimationLoop() {
-        guard animationTimer == nil else { return }
+        guard animationTimer == nil, look.style == .classic, !look.reduceMotion else { return }
         // Smooth ~8 FPS breathing/blink cadence (cuts CVPixelBuffer allocation churn by 50% so PiP never stalls!)
         animationTimer = Timer.scheduledTimer(withTimeInterval: 0.125, repeats: true) { [weak self] timer in
             Task { @MainActor in
@@ -418,12 +525,16 @@ final class FloatingPiPController: NSObject, ObservableObject {
         ctx.scaleBy(x: 1, y: -1)
 
         UIGraphicsPushContext(ctx)
-        if isCompactMode {
-            drawCompactSlesdraftsOverlay(in: CGRect(x: 0, y: 0, width: width, height: height), payload: payload)
+        let whole = CGRect(x: 0, y: 0, width: width, height: height)
+        if width == Int(HudStyles.slimSize.width * 3) {
+            ctx.scaleBy(x: 3, y: 3)
+            HudStyles.drawSlim(HudContext(ctx), hudModel)
+        } else if look.style != .classic {
+            drawLook(ctx, whole.size)
         } else {
-            drawSlesdraftsOverlay(in: CGRect(x: 0, y: 0, width: width, height: height), payload: payload)
+            if isCompactMode { drawCompactSlesdraftsOverlay(in: whole, payload: payload) } else { drawSlesdraftsOverlay(in: whole, payload: payload) }
+            if look.pickMessage { drawGradeToastOverlayIfActive(in: whole) }
         }
-        drawGradeToastOverlayIfActive(in: CGRect(x: 0, y: 0, width: width, height: height))
         UIGraphicsPopContext()
 
         return pixelBuffer

@@ -104,8 +104,27 @@ enum DemoShots {
         await shot("blatt-einstellungen", EngineSettingsSheet(settings: .constant(SlengineSettings()), referenceCount: 800, ownedP11Keys: [], onRefreshCatalogs: {}) {}, sheet)
         await shot("blatt-map", MapPickerSheet(maps: vm.availableMaps, selectedMapKey: "BELLESROCK") { _ in }, sheet)
         await shot("blatt-brawler", BrawlerPickerSheet(target: .bluePick(1), currentKey: nil, usedKeys: ["MANDY"], archiveStore: vm.archiveStore, brawlerPowers: [:], onToggleComfort: { _ in }) { _ in }, sheet)
+        await windows()
         await recognition()
         FileManager.default.createFile(atPath: "\(env["SLES_SHOTS"] ?? "/tmp")/fertig.txt", contents: Data("ok".utf8))
+    }
+
+    /// Every look of the floating window, once drawn alone and once through the real window with its message.
+    private static func windows() async {
+        let folder = env["SLES_SHOTS"] ?? "/tmp"
+        BrawlerPortraitCache.shared.prefetch(keys: HudScenes.keys)
+        BrawlerPortraitCache.shared.prefetchFigures(keys: HudScenes.keys)
+        try? await Task.sleep(nanoseconds: 6_000_000_000)
+        for style in OverlayStyle.allCases {
+            for (scene, kind) in [("ban", 0), ("pick", 0), ("duo", 1), ("rated", 0), ("pick", 2), ("done", 0)] {
+                var look = OverlayLook()
+                look.style = style
+                look.figures = kind > 0
+                look.mix = kind == 2
+                look.colors = kind == 2
+                try? HudPicture.image(look, scene: scene, english: kind == 1).pngData()?.write(to: URL(fileURLWithPath: "\(folder)/fenster-\(style.rawValue)-\(scene)-\(kind).png"))
+            }
+        }
     }
 
     /// The same real screenshots Android and the website are tested with (`screens/soll.json`).
