@@ -331,6 +331,8 @@ data class SlengineSettings(
     val pickMessage: Boolean = true,
     /** Floating window: taps go through it into the game, only its small lock can be touched. */
     val tapThrough: Boolean = false,
+    /** Android 14+: Live may record a single app; then our window is not in the picture and hides nothing. */
+    val seeThrough: Boolean = false,
     val overlayStyle: OverlayStyle = OverlayStyle.KLASSISCH
 ) {
     val language: String get() = if (!english) "de" else if (lang != "de" && SlesLang.all.any { it.first == lang }) lang else "en"

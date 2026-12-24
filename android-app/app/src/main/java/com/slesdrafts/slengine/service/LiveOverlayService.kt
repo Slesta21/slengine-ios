@@ -226,6 +226,9 @@ class LiveOverlayService : Service() {
             }
         }, mainHandler)
         mediaProjection = mp
+        // Without the setting only the whole screen can be recorded: our window is always in the picture.
+        inPicture = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && SlengineSessionStore.state.value.settings.seeThrough) WindowInPicture() else null
+        seesThrough = false
         MirrorRelay.server.isIngestActive = true
         rebuildVirtualDisplay()
     }
@@ -409,13 +412,56 @@ class LiveOverlayService : Service() {
         }.onFailure { android.util.Log.w("SlengineLive", "test frame", it) }
     }
 
+    private var inPicture: WindowInPicture? = null
+    /** Only the game is recorded, so our window hides nothing. */
+    @Volatile private var seesThrough = false
+
+    /** Compares this picture with our own window until it is clear whether the window is part of it. */
+    private fun checkOwnWindow() {
+        val check = inPicture ?: return
+        if (check.answer != null) return
+        mainHandler.removeCallbacks(askForPicture)
+        mainHandler.postDelayed(askForPicture, 400L)
+        val at = hudNormRects.firstOrNull() ?: return
+        val w = captureW
+        val h = captureH
+        if (frameBuffer.width != w || frameBuffer.height != h) return
+        val x0 = (at.x * w).roundToInt().coerceIn(0, w - 1)
+        val y0 = (at.y * h).roundToInt().coerceIn(0, h - 1)
+        val cw = (at.width * w).roundToInt().coerceAtMost(w - x0)
+        val ch = (at.height * h).roundToInt().coerceAtMost(h - y0)
+        if (cw < 20 || ch < 20) return
+        val picture = IntArray(cw * ch) { i -> frameBuffer.pixels[(y0 + i / cw) * w + x0 + i % cw] }
+        mainHandler.post {
+            val v = hudView ?: return@post
+            val part = v.parts().firstOrNull() ?: return@post
+            if (inPicture !== check || check.answer != null || hudNormRects.firstOrNull() != at) return@post
+            val b = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(b).apply {
+                scale(cw / part.width().toFloat(), ch / part.height().toFloat())
+                translate(-part.left.toFloat(), -part.top.toFloat())
+                v.draw(this)
+            }
+            val window = IntArray(cw * ch).also { b.getPixels(it, 0, cw, 0, 0, cw, ch) }
+            b.recycle()
+            check.compare(window, picture)
+            val answer = check.answer ?: return@post
+            android.util.Log.i("SlengineLive", "own window in the picture: $answer")
+            if (!answer) {
+                seesThrough = true
+                refreshNotice()
+            }
+        }
+    }
+
     private fun processCapturedBitmap(bitmap: Bitmap, nowMs: Long) {
         // This picture may still show the window at its old place.
-        if (nowMs - lastHudMoveMs < 250L) return
+        if (!seesThrough && nowMs - lastHudMoveMs < 250L) return
         // The capture is already at analysis size (LiveCaptureSize); never scale it down again.
         if (!frameBuffer.loadFromBitmap(bitmap, max(captureW, captureH))) return
         val (lockedPicks, lockedBans) = tracker.confirmedExclusions
-        analyzer.setOcclusion(hudNormRects)
+        checkOwnWindow()
+        analyzer.setOcclusion(if (seesThrough) emptyList() else hudNormRects)
         val analysis = analyzer.analyze(frameBuffer, lockedPicks, lockedBans)
         lastReading = "${analysis.diagnosticSummary} draft=${analysis.isDraftScreen} flash=${analysis.isTransientFlash}"
 
@@ -513,7 +559,11 @@ class LiveOverlayService : Service() {
     @Volatile private var lastHudMoveMs = 0L
     /** Pictures right after a move are skipped; on a still screen this redraw brings the next one. */
     private val redrawAfterMove = Runnable { hudView?.invalidate() }
-    private val askForPicture = Runnable { hudView?.invalidate() }
+    private val askForPicture = Runnable {
+        // If only the game is recorded, redrawing our window brings no picture; connecting the surface again does.
+        if (inPicture?.answer != true && inPicture != null) imageReader?.let { r -> runCatching { virtualDisplay?.surface = null; virtualDisplay?.surface = r.surface } }
+        hudView?.invalidate()
+    }
     /** One line two seconds after the last move, for error reports and the emulator test. */
     private val logState = Runnable {
         val now = SystemClock.elapsedRealtime()
@@ -545,7 +595,7 @@ class LiveOverlayService : Service() {
 
     private fun coveredPlace(): HudNotice? {
         val a = draftAreas ?: return null
-        if (hudNormRects.isEmpty()) return null
+        if (seesThrough || hudNormRects.isEmpty()) return null
         return OverlayPlacement.notice(hudNormRects, a, openPlaces)
     }
 

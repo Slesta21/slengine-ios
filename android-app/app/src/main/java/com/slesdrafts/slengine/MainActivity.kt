@@ -147,9 +147,12 @@ class MainActivity : ComponentActivity() {
 
     private fun askForCapture() {
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        // Android 14+ would offer "a single app" first; the draft needs the whole screen.
+        // Android 14+ can record a single app. Then our window is not in the picture, but the game has to be picked from a list.
         val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+            mpm.createScreenCaptureIntent(
+                if (SlengineSessionStore.state.value.settings.seeThrough) MediaProjectionConfig.createConfigForUserChoice()
+                else MediaProjectionConfig.createConfigForDefaultDisplay()
+            )
         } else mpm.createScreenCaptureIntent()
         screenCaptureLauncher.launch(intent)
     }

@@ -76,6 +76,13 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                 if (style == OverlayStyle.KLASSISCH) Segmented(listOf(t("Flache Icons", "Flat icons"), t("3D-Figuren", "3D figures")), if (settings.overlayFigures) 1 else 0, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(overlayFigures = i == 1) } }
                 ToggleRow(t("Meldung nach jedem Pick", "Message after each pick"), settings.pickMessage) { v -> onUpdate { it.copy(pickMessage = v) } }
                 ToggleRow(t("Durchtippen", "Tap through"), settings.tapThrough) { v -> onUpdate { it.copy(tapThrough = v) } }
+                if (android.os.Build.VERSION.SDK_INT >= 34) {
+                    ToggleRow(t("Durch das Fenster lesen", "Read through the window"), settings.seeThrough) { v -> onUpdate { it.copy(seeThrough = v) } }
+                    if (settings.seeThrough) Text(
+                        t("Beim nächsten Live-Start in Android „Eine App“ und dann Brawl Stars wählen. So verdeckt das Fenster nichts mehr.", "At the next Live start, choose “A single app” in Android, then Brawl Stars. The window then hides nothing."),
+                        color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp,
+                    )
+                }
                 Text(
                     if (settings.tapThrough) t("Tipper gehen durch das Fenster ins Spiel. Zum Bedienen auf das Schloss am Fenster tippen.", "Taps go through the window into the game. To use the window, tap its lock.")
                     else if (style == OverlayStyle.SPIEL) t("Der runde Knopf öffnet im Spiel das Menü.", "In the game, the round button opens the menu.")

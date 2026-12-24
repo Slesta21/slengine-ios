@@ -383,6 +383,65 @@ def _():
         raise SystemExit("The app is not running any more")
 
 
+@part("read through the window")  # Android 14+: only the game is recorded, so the window hides nothing
+def _():
+    if int(sh("getprop ro.build.version.sdk").strip()) < 34:
+        print("not offered on this Android")
+        return
+    sh("wm size 1396x2000; wm density 320")
+    screen("ipad-pick-knockout-flaringphoenix.jpg", 3)
+    app()
+    tap("Overlay")
+    for _ in range(6):
+        if find("Read through the window", 2):
+            break
+        sh("input swipe 600 1500 600 900 300")
+    tap("Read through the window")
+    shot("through-setting")
+    tap("Draft")
+    adb("logcat", "-c", check=False)
+    tap("Start live")
+    time.sleep(3)
+    shot("through-dialog")
+    print("dialog:", texts())
+    if not find("A single app|Share one app|Single app", 3):
+        for entry in ("Entire screen|Share entire screen",):
+            p = find(entry, 3)
+            if p:
+                sh(f"input tap {p[0]} {p[1]}"); time.sleep(2)
+        p = find("A single app|Share one app|Single app", 3)
+        if p is None:
+            print("This Android only records the whole screen:", texts())
+            return
+        sh(f"input tap {p[0]} {p[1]}"); time.sleep(2)
+    tap("Start|Start now|Next|Share screen|Continue")
+    time.sleep(4)
+    shot("through-apps")
+    print("apps:", texts())
+    for _ in range(5):
+        if find("Test screen", 2):
+            break
+        sh("input swipe 700 1700 700 900 300"); time.sleep(1)
+    tap("Test screen")
+    time.sleep(5)
+    screen("ipad-pick-knockout-flaringphoenix.jpg", 6)
+    x0, y0, x1, y1 = overlay_rect()
+    unit = (x1 - x0) / 448
+    # Over the red team and a part of the blue one.
+    sh(f"input swipe {int(x0 + 60 * unit)} {int(y0 + 20 * unit)} {int(75 * unit)} {int(720 + 20 * unit)} 900")
+    time.sleep(12)
+    shot("through-covered")
+    log = adb("logcat", "-d", "-s", "SlengineLive", check=False)
+    print(log[-2500:])
+    if "own window in the picture: false" not in log:
+        raise SystemExit("The app did not notice that its window is not in the picture")
+    app()
+    found = [k for k in ("Mandy", "Max", "Barley", "Najia", "Berry") if find(k, 4)]
+    shot("through-app")
+    if len(found) < 5:
+        raise SystemExit(f"Only {found} of 5 picks were read behind the window")
+
+
 print(adb("logcat", "-d", "-s", "SlengineLive", check=False)[-3000:])
 if failed:
     raise SystemExit("FAILED: " + ", ".join(failed))
