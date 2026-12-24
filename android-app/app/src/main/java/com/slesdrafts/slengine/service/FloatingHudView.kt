@@ -137,8 +137,10 @@ class FloatingHudView(
         val k = unit()
         canvas.save()
         canvas.translate(-part.left.toFloat(), -part.top.toFloat())
-        canvas.scale(k, k)
-        styles.draw(canvas, w / k, h / k)
+        motion.play(canvas, w, h, k) {
+            it.scale(k, k)
+            styles.draw(it, w / k, h / k)
+        }
         canvas.restore()
         if (index == 0) (styles.menuAt ?: ((w / k - 15f) to 15f)).let { placeLock(it.first * k, it.second * k) }
     }
@@ -158,9 +160,14 @@ class FloatingHudView(
 
     override fun invalidate() {
         super.invalidate()
+        started?.dirty = true
         onRedraw?.invoke()
         others?.forEach { it.invalidate() }
     }
+
+    internal val motion: HudMotion = HudMotion(this, { super.invalidate(); others?.forEach { it.invalidate() } }, Runnable { invalidate() })
+    /** Null while the constructor of View runs, which may already ask for a new picture. */
+    private val started: HudMotion? = motion
 
     fun setAreas(a: com.slesdrafts.slengine.vision.core.DraftAreas?) {
         val old = styles.areas
@@ -628,7 +635,7 @@ class FloatingHudView(
         canvas.drawRoundRect(r, dp(8f), dp(8f), fillPaint)
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.color = cInk
-        canvas.drawText(label, r.centerX(), r.centerY() + dp(4f), textPaint)
+        say(canvas, label, r.centerX(), r.centerY() + dp(4f), textPaint)
         return r.left
     }
 
@@ -646,7 +653,7 @@ class FloatingHudView(
         textPaint.color = cWhite
         fitTextSize(title, right - x, dp(12.5f), dp(10f))
         textPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText(ellipsize(title, right - x), x, r.centerY() + textPaint.textSize * 0.36f, textPaint)
+        say(canvas, ellipsize(title, right - x), x, r.centerY() + textPaint.textSize * 0.36f, textPaint)
     }
 
     /** A pick is certainly missing: say so in place of a suggestion that would be wrong. */
@@ -660,10 +667,10 @@ class FloatingHudView(
         textPaint.color = cWhite
         fitTextSize(noticeTitle(n), room, dp(14.5f), dp(10f))
         textPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText(ellipsize(noticeTitle(n), room), cx, top + dp(46f), textPaint)
+        say(canvas, ellipsize(noticeTitle(n), room), cx, top + dp(46f), textPaint)
         textPaint.color = cLightMuted
         fitTextSize(noticeHint(n), room, dp(11f), dp(8.5f))
-        canvas.drawText(ellipsize(noticeHint(n), room), cx, top + dp(63f), textPaint)
+        say(canvas, ellipsize(noticeHint(n), room), cx, top + dp(63f), textPaint)
         textPaint.textSize = dp(11f)
         val bw = textPaint.measureText(tx("Verschieben", "Move")) + dp(20f)
         drawMoveButton(canvas, cx + bw / 2f, top + dp(94f), dp(30f))
@@ -676,7 +683,7 @@ class FloatingHudView(
         if (w <= 0f || h <= 0f) return
 
         if (isMinimized) {
-            drawMinimizedBubble(canvas, w, h)
+            motion.fadeIn(canvas) { drawMinimizedBubble(canvas, w, h) }
             return
         }
 
@@ -684,7 +691,10 @@ class FloatingHudView(
             drawPart(canvas, 0)
             return
         }
+        motion.play(canvas, width, height, dp(1f)) { drawClassic(it, w, h) }
+    }
 
+    private fun drawClassic(canvas: Canvas, w: Float, h: Float) {
         // Main glass card container
         val r = dp(14f)
         tmpRect.set(dp(1f), dp(1f), w - dp(1f), h - dp(1f))
@@ -794,7 +804,7 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.textSize = dp(9.5f)
             textPaint.color = if (active) Color.BLACK else cWhite
-            if (icon == null) canvas.drawText(label, rect.centerX(), rect.centerY() + dp(3.5f), textPaint)
+            if (icon == null) say(canvas, label, rect.centerX(), rect.centerY() + dp(3.5f), textPaint)
             rx -= dp(4f)
         }
 
@@ -833,11 +843,11 @@ class FloatingHudView(
             textPaint.color = cWhite
             fitTextSize(noticeTitle(notice), room, dp(13f), dp(10f))
             textPaint.textAlign = Paint.Align.LEFT
-            canvas.drawText(ellipsize(noticeTitle(notice), room), lx, pad + dp(12f), textPaint)
+            say(canvas, ellipsize(noticeTitle(notice), room), lx, pad + dp(12f), textPaint)
             textPaint.color = cLightMuted
             val hint = if (notice.canMove) tx("Tippen: Fenster rückt zur Seite", "Tap to move the window aside") else noticeHint(notice)
             fitTextSize(hint, room, dp(10.5f), dp(9f))
-            canvas.drawText(ellipsize(hint, room), lx, pad + dp(24f), textPaint)
+            say(canvas, ellipsize(hint, room), lx, pad + dp(24f), textPaint)
             if (notice.canMove) btnMoveRect.set(0f, 0f, rx, pad + dp(30f))
         } else if (snap != null) {
             val mapRect = RectF(lx, pad, lx + dp(22f), pad + dp(26f))
@@ -848,7 +858,7 @@ class FloatingHudView(
             textPaint.color = cWhite
             textPaint.textSize = dp(13f)
             val shownMap = MapCatalog.displayName(snap.mapKey, snap.mapName)
-            canvas.drawText(ellipsize(shownMap, rx - lx - dp(6f)), lx, pad + dp(12f), textPaint)
+            say(canvas, ellipsize(shownMap, rx - lx - dp(6f)), lx, pad + dp(12f), textPaint)
 
             // iOS subline: "Mode · Pick n/6 · Blau FP"
             val eng = state.settings.english
@@ -876,17 +886,17 @@ class FloatingHudView(
                 append(" · ")
                 append(if (snap.firstPick == TeamColor.BLUE) (if (eng) L("Blue FP") else "Blau FP") else (if (eng) L("Red FP") else "Rot FP"))
             }
-            canvas.drawText(ellipsize(sub, rx - lx - dp(6f)), lx, pad + dp(24f), textPaint)
+            say(canvas, ellipsize(sub, rx - lx - dp(6f)), lx, pad + dp(24f), textPaint)
         } else {
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.color = cWhite
             textPaint.textSize = dp(13f)
-            canvas.drawText(ellipsize(if (closeArmed) tx("Nochmal tippen beendet Live", "Tap again to stop Live") else "Slengine Live", rx - lx - dp(6f)), lx, pad + dp(17f), textPaint)
+            say(canvas, ellipsize(if (closeArmed) tx("Nochmal tippen beendet Live", "Tap again to stop Live") else "Slengine Live", rx - lx - dp(6f)), lx, pad + dp(17f), textPaint)
         }
 
         // Winrate progress bar across bottom of header
         val barTop = pad + dp(35f)
-        val bluePct = eval?.bluePercent ?: 50
+        val bluePct = motion.roll("blue", eval?.bluePercent ?: 50)
         val redPct = 100 - bluePct
         val barLeft = pad + dp(33f)
         val barRight = w - pad - dp(33f)
@@ -1031,10 +1041,10 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.color = if (calculating) cGreen else cWhite
             textPaint.textSize = u(21f)
-            canvas.drawText(ellipsize(title, hero.right - tx - u(16f)), tx, hero.top + u(57f), textPaint)
+            say(canvas, ellipsize(title, hero.right - tx - u(16f)), tx, hero.top + u(57f), textPaint)
             textPaint.color = if (state.evaluationError != null) cRed else cLightMuted
             fitTextSize(sub, hero.width() - u(32f), u(18f), u(15f))
-            canvas.drawText(ellipsize(sub, hero.width() - u(32f)), hero.left + u(16f), hero.top + u(92f), textPaint)
+            say(canvas, ellipsize(sub, hero.width() - u(32f)), hero.left + u(16f), hero.top + u(92f), textPaint)
             return
         }
 
@@ -1092,14 +1102,14 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.RIGHT
             textPaint.color = if (gain.startsWith("\u2212")) cRed else if (gain.startsWith("+")) cGreen else cWhite
             textPaint.textSize = u(34f)
-            canvas.drawText(gain, right, hero.top + u(39f), textPaint)
+            say(canvas, gain, right, hero.top + u(39f), textPaint)
             numberLeft = right - textPaint.measureText(gain) - u(10f)
         }
 
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.color = eyeColor
         fitTextSize(eyebrow, numberLeft - textX, u(17f), u(12f))
-        canvas.drawText(ellipsize(eyebrow, numberLeft - textX), textX, hero.top + u(27f), textPaint)
+        say(canvas, ellipsize(eyebrow, numberLeft - textX), textX, hero.top + u(27f), textPaint)
 
         textPaint.color = cWhite
         val room = right - textX
@@ -1107,12 +1117,12 @@ class FloatingHudView(
         if (hasPartner) {
             val names = listOf(topName, "+ ${top!!.partnerName}")
             fitTextSize(names.maxByOrNull { textPaint.measureText(it) }!!, room, u(23f), u(15f))
-            canvas.drawText(ellipsize(names[0], room), textX, hero.top + u(65f), textPaint)
-            canvas.drawText(ellipsize(names[1], room), textX, hero.top + u(90f), textPaint)
+            say(canvas, ellipsize(names[0], room), textX, hero.top + u(65f), textPaint)
+            say(canvas, ellipsize(names[1], room), textX, hero.top + u(90f), textPaint)
             y = hero.top + u(112f)
         } else {
             fitTextSize(topName, room, u(31f), u(19f))
-            canvas.drawText(ellipsize(topName, room), textX, hero.top + u(72f), textPaint)
+            say(canvas, ellipsize(topName, room), textX, hero.top + u(72f), textPaint)
             y = hero.top + u(95f)
         }
 
@@ -1122,7 +1132,7 @@ class FloatingHudView(
         for (line in reasons.filter { it.isNotEmpty() }.take(2)) {
             if (y > footerTop - u(6f)) break
             fitTextSize(line, room, u(17f), u(14f))
-            canvas.drawText(ellipsize(line, room), textX, y, textPaint)
+            say(canvas, ellipsize(line, room), textX, y, textPaint)
             y += u(20f)
         }
         if (hasFooter) drawHeroFooter(canvas, RectF(hero.left, footerTop, hero.right, hero.bottom), replies, activeTeam, counter)
@@ -1150,14 +1160,14 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.color = cSubtle
             textPaint.textSize = u(15f)
-            canvas.drawText("${i + 2}", row.left + u(18f), row.centerY() + u(5.5f), textPaint)
+            say(canvas, "${i + 2}", row.left + u(18f), row.centerY() + u(5.5f), textPaint)
 
             var end = row.right - u(14f)
             if (alt.value.isNotEmpty()) {
                 textPaint.textAlign = Paint.Align.RIGHT
                 textPaint.color = alt.valueColor
                 textPaint.textSize = u(21f)
-                canvas.drawText(alt.value, end, row.centerY() + u(7.5f), textPaint)
+                say(canvas, alt.value, end, row.centerY() + u(7.5f), textPaint)
                 end -= max(u(52f), textPaint.measureText(alt.value)) + u(10f)
             }
             // What the other team answers.
@@ -1185,11 +1195,11 @@ class FloatingHudView(
             val twoLines = second.isNotEmpty() && rowH > u(46f)
             textPaint.color = cWhite
             fitTextSize(alt.name, nameW, u(if (alt.partnerKey != null) 17f else 19f), u(14f))
-            canvas.drawText(ellipsize(alt.name, nameW), nameX, if (twoLines) row.centerY() - u(2f) else row.centerY() + u(6.5f), textPaint)
+            say(canvas, ellipsize(alt.name, nameW), nameX, if (twoLines) row.centerY() - u(2f) else row.centerY() + u(6.5f), textPaint)
             if (twoLines) {
                 if (alt.partnerKey == null) textPaint.color = cLightMuted
                 fitTextSize(second, nameW, u(if (alt.partnerKey != null) 17f else 15.5f), u(13f))
-                canvas.drawText(fitReason(second, nameW), nameX, row.centerY() + u(17f), textPaint)
+                say(canvas, fitReason(second, nameW), nameX, row.centerY() + u(17f), textPaint)
             }
         }
     }
@@ -1222,10 +1232,14 @@ class FloatingHudView(
             drawRoundedBitmap(canvas, bitmapCache.get("b:$k"), box, u(16f), cSurface, name.take(2))
             return
         }
-        val scale = minOf(r.height() / 610f, r.height() / f.height, r.width() * 1.12f / f.width)
-        val w = f.width * scale
-        val h = f.height * scale
-        canvas.drawBitmap(bmp, null, RectF(r.centerX() - w / 2f, r.bottom - h, r.centerX() + w / 2f, r.bottom), imgPaint)
+        motion.image(bmp to f, r.centerX(), r.bottom, dp(1f), solid = false) { (b, f), a, _ ->
+            val scale = minOf(r.height() / 610f, r.height() / f.height, r.width() * 1.12f / f.width)
+            val w = f.width * scale
+            val h = f.height * scale
+            imgPaint.alpha = (a * 255).toInt()
+            canvas.drawBitmap(b, null, RectF(r.centerX() - w / 2f, r.bottom - h, r.centerX() + w / 2f, r.bottom), imgPaint)
+            imgPaint.alpha = 255
+        }
     }
 
     /** Below the pick: what the other team most likely takes next, and the strongest counter that is still free. */
@@ -1259,7 +1273,7 @@ class FloatingHudView(
 
         if (replies.isNotEmpty()) {
             textPaint.color = cLightMuted
-            canvas.drawText(next, left, base, textPaint)
+            say(canvas, next, left, base, textPaint)
             var x = left + textPaint.measureText(next) + gap
             for (k in replies) {
                 drawRound(canvas, k, x + d / 2f, cy, d / 2f, otherColor(activeTeam))
@@ -1270,7 +1284,7 @@ class FloatingHudView(
                 textPaint.textAlign = Paint.Align.LEFT
                 textPaint.color = cWhite
                 textPaint.textSize = size
-                canvas.drawText(ellipsize(replies.joinToString(" + ") { BrawlerCatalog.displayName(it) }, right - x - u(3f)), x + u(3f), base, textPaint)
+                say(canvas, ellipsize(replies.joinToString(" + ") { BrawlerCatalog.displayName(it) }, right - x - u(3f)), x + u(3f), base, textPaint)
             }
         }
         if (counter != null) {
@@ -1286,7 +1300,7 @@ class FloatingHudView(
             textPaint.textSize = size
             textPaint.color = cLightMuted
             if (withWord) {
-                canvas.drawText(word, x, base, textPaint)
+                say(canvas, word, x, base, textPaint)
                 x += textPaint.measureText(word) + gap
             } else {
                 strokePaint.color = cLightMuted
@@ -1304,7 +1318,7 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.textSize = size
             textPaint.color = cRed
-            canvas.drawText(cost, x, base, textPaint)
+            say(canvas, cost, x, base, textPaint)
         }
     }
 
@@ -1392,22 +1406,22 @@ class FloatingHudView(
         textPaint.textSize = u(16f)
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.color = cBlue
-        canvas.drawText(if (eng) L("BLUE") else "BLAU", box.left + padX, top + u(11f), textPaint)
+        say(canvas, if (eng) L("BLUE") else "BLAU", box.left + padX, top + u(11f), textPaint)
         textPaint.textAlign = Paint.Align.RIGHT
         textPaint.color = cRed
-        canvas.drawText(if (eng) L("RED") else "ROT", box.right - padX, top + u(11f), textPaint)
+        say(canvas, if (eng) L("RED") else "ROT", box.right - padX, top + u(11f), textPaint)
 
         textPaint.textSize = u(32f)
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.color = cBlue
-        canvas.drawText("$setBlue%", box.left + padX, top + u(46f), textPaint)
+        say(canvas, "$setBlue%", box.left + padX, top + u(46f), textPaint)
         textPaint.textAlign = Paint.Align.RIGHT
         textPaint.color = cRed
-        canvas.drawText("$setRed%", box.right - padX, top + u(46f), textPaint)
+        say(canvas, "$setRed%", box.right - padX, top + u(46f), textPaint)
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.color = cMuted
         fitTextSize(if (eng) L("SET CHANCE") else "SATZ-CHANCE", innerW - u(150f), u(15f), u(11f))
-        canvas.drawText(if (eng) L("SET CHANCE") else "SATZ-CHANCE", box.centerX(), top + u(40f), textPaint)
+        say(canvas, if (eng) L("SET CHANCE") else "SATZ-CHANCE", box.centerX(), top + u(40f), textPaint)
 
         val barY = top + u(58f)
         val splitW = max(u(10f), innerW * setBlue / 100f)
@@ -1426,7 +1440,7 @@ class FloatingHudView(
         }
         textPaint.color = Color.argb(235, 250, 250, 250)
         fitTextSize(prefix + labels[best].replace(":", " : "), innerW, u(17f), u(12f))
-        canvas.drawText(prefix + labels[best].replace(":", " : "), box.centerX(), barY + u(27f), textPaint)
+        say(canvas, prefix + labels[best].replace(":", " : "), box.centerX(), barY + u(27f), textPaint)
 
         var y = barY + u(45f)
         fun signed(v: Int) = if (v > 0) "+$v" else if (v < 0) "\u2212${-v}" else "\u00B10"
@@ -1446,12 +1460,12 @@ class FloatingHudView(
                 canvas.drawRoundRect(RectF(x, barBottom - h, x + bw, barBottom), u(6f), u(6f), fillPaint)
                 textPaint.color = cWhite
                 textPaint.textSize = u(16f)
-                canvas.drawText("${probs[i]} %", x + bw / 2f, barBottom - h - u(5f), textPaint)
+                say(canvas, "${probs[i]} %", x + bw / 2f, barBottom - h - u(5f), textPaint)
                 textPaint.color = if (i == best) cWhite else cLightMuted
-                canvas.drawText(labels[i], x + bw / 2f, labelY - u(2f), textPaint)
+                say(canvas, labels[i], x + bw / 2f, labelY - u(2f), textPaint)
                 if (stakes != null) {
                     textPaint.color = if (stakes[i] >= 0) cGreen else cRed
-                    canvas.drawText(signed(stakes[i]), x + bw / 2f, bottom - u(2f), textPaint)
+                    say(canvas, signed(stakes[i]), x + bw / 2f, bottom - u(2f), textPaint)
                 }
             }
         }
@@ -1459,7 +1473,7 @@ class FloatingHudView(
         if (expElo != null) {
             textPaint.color = if (expElo >= 0) cGreen else cRed
             textPaint.textSize = u(17f)
-            canvas.drawText((if (eng) L("Expected ") else "Erwartet ") + signed(expElo), box.centerX(), y + u(17f), textPaint)
+            say(canvas, (if (eng) L("Expected ") else "Erwartet ") + signed(expElo), box.centerX(), y + u(17f), textPaint)
         }
     }
 
@@ -1486,12 +1500,12 @@ class FloatingHudView(
         val teamLabel = if (accent == cBlue) (if (eng) L("BLUE") else "BLAU") else (if (eng) L("RED") else "ROT")
         // Longer words in other languages get smaller instead of touching the edge or the first pick.
         textPaint.textSize *= minOf(1f, dp(21f) / textPaint.measureText(teamLabel))
-        canvas.drawText(teamLabel,
+        say(canvas, teamLabel,
             labelX, rect.centerY() - dp(1f), textPaint)
         if (isFirstPick) {
             textPaint.color = cMuted
             textPaint.textSize = dp(9f)
-            canvas.drawText("FP", labelX, rect.centerY() + dp(10f), textPaint)
+            say(canvas, "FP", labelX, rect.centerY() + dp(10f), textPaint)
         }
 
         val contentLeft = rect.left + dp(28f)
@@ -1573,7 +1587,7 @@ class FloatingHudView(
                 textPaint.textAlign = Paint.Align.CENTER
                 textPaint.color = if (open) cWhite else cSubtle
                 textPaint.textSize = dp(if (open) 18f else 13f)
-                canvas.drawText(pickNumber(accent == cBlue, i), sRect.centerX(), sRect.centerY() + textPaint.textSize * 0.36f + (if (isMy) dp(4f) else 0f), textPaint)
+                say(canvas, pickNumber(accent == cBlue, i), sRect.centerX(), sRect.centerY() + textPaint.textSize * 0.36f + (if (isMy) dp(4f) else 0f), textPaint)
             }
         }
 
@@ -1616,20 +1630,20 @@ class FloatingHudView(
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.color = cWhite
         fitTextSize(name, room, dp(18f), dp(12f))
-        canvas.drawText(ellipsize(name, room), x, y, textPaint)
+        say(canvas, ellipsize(name, room), x, y, textPaint)
         y += dp(18f)
         val ic = dp(12f)
         drawGradeIcon(canvas, h.grade, RectF(x, y - dp(10.5f), x + ic, y + dp(1.5f)))
         val text = h.grade.label(eng) + "  " + formatPoints(h.shownPoints / 100.0)
         textPaint.color = h.grade.colorHex.toInt()
         fitTextSize(text, room - ic - dp(5f), dp(12.5f), dp(9f))
-        canvas.drawText(text, x + ic + dp(5f), y, textPaint)
+        say(canvas, text, x + ic + dp(5f), y, textPaint)
         if (better != null) {
             y += dp(23f)
             val label = tx("Besser: ", "Better: ").trim()
             textPaint.color = cLightMuted
             textPaint.textSize = dp(11.5f)
-            canvas.drawText(label, x, y, textPaint)
+            say(canvas, label, x, y, textPaint)
             val rad = dp(10f)
             val cx = x + textPaint.measureText(label) + dp(5f) + rad
             drawRound(canvas, better, cx, y - dp(4f), rad, cGreen)
@@ -1638,7 +1652,7 @@ class FloatingHudView(
             val left = cx + rad + dp(5f)
             val betterName = BrawlerCatalog.displayName(better)
             fitTextSize(betterName, r.right - dp(8f) - left, dp(11.5f), dp(8.5f))
-            canvas.drawText(ellipsize(betterName, r.right - dp(8f) - left), left, y, textPaint)
+            say(canvas, ellipsize(betterName, r.right - dp(8f) - left), left, y, textPaint)
         }
         canvas.restoreToCount(layer)
     }
@@ -1656,7 +1670,7 @@ class FloatingHudView(
         val x0 = r.centerX() - (ic + dp(2.5f) + textPaint.measureText(text)) / 2f
         drawGradeIcon(canvas, grade, RectF(x0, r.centerY() - ic / 2f, x0 + ic, r.centerY() + ic / 2f))
         textPaint.color = cWhite
-        canvas.drawText(text, x0 + ic + dp(2.5f), r.centerY() + textPaint.textSize * 0.36f, textPaint)
+        say(canvas, text, x0 + ic + dp(2.5f), r.centerY() + textPaint.textSize * 0.36f, textPaint)
     }
 
     /** Position in the pick order (1–6) of an open slot. */
@@ -1715,7 +1729,7 @@ class FloatingHudView(
             textPaint.color = if (done) cWhite else cLightMuted
             textPaint.textSize = dp(if (done) 14f else 11f)
             val text = if (done) tx("Satz-Chance", "Set chance") + " ${eval!!.bo3BlueSetPercent}%" else state.evaluationError ?: state.statusText
-            canvas.drawText(ellipsize(text, w - pad * 2f), w / 2f, topY + (h - topY) / 2f, textPaint)
+            say(canvas, ellipsize(text, w - pad * 2f), w / 2f, topY + (h - topY) / 2f, textPaint)
             return
         }
         val best = picks.firstOrNull()
@@ -1741,13 +1755,13 @@ class FloatingHudView(
         textPaint.color = cWhite
         textPaint.textSize = dp(14f)
         val title = if (!best?.partnerName.isNullOrEmpty()) "$topName + ${best!!.partnerName}" else topName
-        canvas.drawText(ellipsize(title, rx - lx - dp(4f)), lx, cy + dp(19f), textPaint)
+        say(canvas, ellipsize(title, rx - lx - dp(4f)), lx, cy + dp(19f), textPaint)
         textPaint.textSize = dp(13f)
         if (best != null) {
             val before = if (eval!!.activeTeam == TeamColor.RED) 1.0 - eval.blueWinChance else eval.blueWinChance
             val g = formatPoints(best.shownChance - before)
             textPaint.color = if (g.startsWith("\u2212")) cRed else cGreen
-            canvas.drawText(g, lx, cy + dp(37f), textPaint)
+            say(canvas, g, lx, cy + dp(37f), textPaint)
             val gw = textPaint.measureText(g)
             textPaint.color = cLightMuted
             textPaint.textSize = dp(10.5f)
@@ -1759,10 +1773,10 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.color = cLightMuted
             textPaint.textSize = dp(10.5f)
-            if (best.replies.isEmpty() && eval.activeTeam == TeamColor.RED) canvas.drawText(ellipsize(tx("Gegner", "Enemy"), rx - lx - gw - dp(10f)), lx + gw + dp(6f), cy + dp(37f), textPaint)
+            if (best.replies.isEmpty() && eval.activeTeam == TeamColor.RED) say(canvas, ellipsize(tx("Gegner", "Enemy"), rx - lx - gw - dp(10f)), lx + gw + dp(6f), cy + dp(37f), textPaint)
         } else {
             textPaint.color = cYellow
-            canvas.drawText(tx("Bester Ban", "Best ban"), lx, cy + dp(37f), textPaint)
+            say(canvas, tx("Bester Ban", "Best ban"), lx, cy + dp(37f), textPaint)
         }
     }
 
@@ -1779,7 +1793,11 @@ class FloatingHudView(
             clipPath.reset()
             clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW)
             canvas.clipPath(clipPath)
-            canvas.drawBitmap(bmp, null, rect, imgPaint)
+            motion.image(bmp, rect.centerX(), rect.centerY(), dp(1f)) { b, a, below ->
+                imgPaint.alpha = (a * 255).toInt()
+                canvas.drawBitmap(b, null, RectF(rect).apply { offset(0f, below * rect.height()) }, imgPaint)
+                imgPaint.alpha = 255
+            }
             canvas.restore()
         } else {
             fillPaint.color = fallbackBg
@@ -1787,9 +1805,11 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.color = cMuted
             textPaint.textSize = rect.height() * 0.34f
-            canvas.drawText(initials.uppercase(), rect.centerX(), rect.centerY() + textPaint.textSize * 0.35f, textPaint)
+            say(canvas, initials.uppercase(), rect.centerX(), rect.centerY() + textPaint.textSize * 0.35f, textPaint)
         }
     }
+
+    private fun say(canvas: Canvas, text: String, x: Float, y: Float, paint: Paint) = motion.text(canvas, text, x, y, paint, dp(1f))
 
     private fun drawTinyBadge(canvas: Canvas, x: Float, y: Float, text: String, bg: Int, fg: Int) {
         val r = RectF(x, y, x + dp(22f), y + dp(14f))
@@ -1798,7 +1818,7 @@ class FloatingHudView(
         textPaint.textAlign = Paint.Align.CENTER
         textPaint.color = fg
         fitTextSize(text, dp(19f), dp(9.5f), dp(6.5f))
-        canvas.drawText(text, r.centerX(), r.centerY() + textPaint.textSize * 0.36f, textPaint)
+        say(canvas, text, r.centerX(), r.centerY() + textPaint.textSize * 0.36f, textPaint)
     }
 
     private fun ellipsize(text: String, maxWidth: Float): String {

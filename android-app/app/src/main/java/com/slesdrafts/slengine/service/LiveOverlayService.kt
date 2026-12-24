@@ -800,6 +800,7 @@ class LiveOverlayService : Service() {
         }
 
         hudView = view
+        view.motion.enter()
         hudParams = params
         val first = WindowManager.LayoutParams().apply { copyFrom(params) }
         partParams.clear()
@@ -812,6 +813,7 @@ class LiveOverlayService : Service() {
         stateCollectJob = serviceScope.launch {
             launch {
                 appInFront.collect {
+                    if (!it && hudView?.visibility == View.GONE) hudView?.motion?.enter()
                     hudView?.visibility = if (it) View.GONE else View.VISIBLE
                     hudView?.others?.forEach { part -> part.visibility = if (it) View.GONE else View.VISIBLE }
                     lock?.visibility = if (it) View.GONE else View.VISIBLE
@@ -831,6 +833,7 @@ class LiveOverlayService : Service() {
         val p = hudParams ?: return
         val (w, h) = v.desiredSizePx()
         moveAnimator?.cancel()
+        v.motion.enter()
         val (x, y) = startPosition(w, h)
         p.width = w
         p.height = h
@@ -916,6 +919,7 @@ class LiveOverlayService : Service() {
             val fallback = dm.x - p.width - dp(HUD_MARGIN_DP)
             p.x = (if (restoreX >= 0) restoreX else fallback).coerceIn(0, max(0, dm.x - p.width))
         }
+        v.motion.enter()
         p.y = p.y.coerceIn(0, max(0, dm.y - p.height))
         applyWindows()
         publishHudRect()

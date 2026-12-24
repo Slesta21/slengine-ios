@@ -271,7 +271,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
     }
 
     /** Text centred on [cy]; shrinks to [low] of its size before it is cut. Returns its width. */
-    private fun text(s: String, x: Float, cy: Float, size: Float, color: Int, align: Paint.Align = Paint.Align.LEFT, room: Float = 999f, low: Float = .72f, face: Typeface = heavy): Float {
+    private fun text(s: String, x: Float, cy: Float, size: Float, color: Int, align: Paint.Align = Paint.Align.LEFT, room: Float = 999f, low: Float = .72f, face: Typeface = heavy, counts: Boolean = false): Float {
         type.typeface = face
         type.color = color
         type.textAlign = align
@@ -283,8 +283,9 @@ internal class HudStyles(private val hud: FloatingHudView) {
             while (t.length > 1 && type.measureText("$t…") > room) t = t.dropLast(1)
             t = t.trimEnd() + "…"
         }
-        c.drawText(t, x, cy + type.textSize * .36f, type)
-        return type.measureText(t)
+        val w = type.measureText(t)
+        if (counts) c.drawText(t, x, cy + type.textSize * .36f, type) else hud.motion.text(c, t, x, cy + type.textSize * .36f, type, 1f)
+        return w
     }
 
     private fun width(s: String, size: Float, face: Typeface = heavy): Float {
@@ -309,8 +310,14 @@ internal class HudStyles(private val hud: FloatingHudView) {
         c.save()
         c.clipPath(clip)
         c.drawColor(el)
-        image.alpha = alpha
-        if (bmp != null) cover(bmp, r, focusY) else text(k.take(2), r.centerX(), r.centerY(), min(r.height(), r.width()) * .34f, muted, Paint.Align.CENTER)
+        if (bmp != null) hud.motion.image(bmp, r.centerX(), r.centerY(), 1f) { b, a, below ->
+            image.alpha = (alpha * a).toInt()
+            val at = RectF(r).apply { offset(0f, below * r.height()) }
+            c.save()
+            if (below > 0f) { c.clipRect(at); c.drawColor(el) }
+            cover(b, at, focusY)
+            c.restore()
+        } else text(k.take(2), r.centerX(), r.centerY(), min(r.height(), r.width()) * .34f, muted, Paint.Align.CENTER)
         image.alpha = 255
         c.restore()
     }
@@ -364,7 +371,11 @@ internal class HudStyles(private val hud: FloatingHudView) {
         for (i in -1..1) c.drawCircle(cx + if (vertical) 0f else i * 6f, cy + if (vertical) i * 6f else 0f, 1.7f, fill)
     }
 
-    private fun percent(v: Int, x: Float, cy: Float, size: Float, color: Int, align: Paint.Align = Paint.Align.LEFT) = text("$v%", x, cy, size, color, align)
+    /** Chances that count up or down to their new value. */
+    private fun blueOf(m: HudModel) = hud.motion.roll("blue", m.blue)
+    private fun chance(v: Int) = hud.motion.roll("chance", v)
+
+    private fun percent(v: Int, x: Float, cy: Float, size: Float, color: Int, align: Paint.Align = Paint.Align.LEFT) = text("$v%", x, cy, size, color, align, counts = true)
 
     // Shared contents
 
@@ -594,7 +605,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
                 if (!dock) label(hud.formatPoints(msg.shownPoints / 100.0), b / 2, b - 8f)
             }
             m.mode == HudModel.Mode.DONE -> {
-                percent(m.blue, b / 2, if (dock) 30f else 34f, if (dock) 40f else 34f, blue, Paint.Align.CENTER)
+                percent(blueOf(m), b / 2, if (dock) 30f else 34f, if (dock) 40f else 34f, blue, Paint.Align.CENTER)
                 text(tx("Satz", "Set"), b / 2, if (dock) 58f else 66f, 12f, muted, Paint.Align.CENTER, b - 10f, face = bold)
             }
             m.mode == HudModel.Mode.WAIT -> glyph(Glyph.Scan, b / 2, h / 2, 30f, if (m.calculating) green else muted)
@@ -638,11 +649,11 @@ internal class HudStyles(private val hud: FloatingHudView) {
                 if (dock || !picked) text(top.gain, gain.centerX() + 2f, cy, if (dock) 33f else 24f, top.color, Paint.Align.CENTER, gw - 10f)
                 else {
                     text(top.gain, gain.centerX() + 2f, cy - 7f, 26f, top.color, Paint.Align.CENTER, gw - 8f)
-                    text(if (top.chance != null) tx("Sieg", "Win") + " ${top.chance}%" else top.reason, gain.centerX() + 2f, cy + 13f, 10.5f, if (top.chance != null) white else top.color, Paint.Align.CENTER, gw - 6f, face = bold)
+                    text(if (top.chance != null) tx("Sieg", "Win") + " ${chance(top.chance)}%" else top.reason, gain.centerX() + 2f, cy + 13f, 10.5f, if (top.chance != null) white else top.color, Paint.Align.CENTER, gw - 6f, face = bold, counts = top.chance != null)
                 }
                 val cols = columns(m, bar.height()).toMutableList()
                 if (dock && top.chance != null) cols.add(0, Col(56f) { r ->
-                    percent(top.chance, r.centerX(), r.top + 16f, 16f, white, Paint.Align.CENTER)
+                    percent(chance(top.chance), r.centerX(), r.top + 16f, 16f, white, Paint.Align.CENTER)
                     text(tx("statt", "from") + " ${m.blue}", r.centerX(), r.top + 32f, 10f, muted, Paint.Align.CENTER, r.width() - 4f, face = bold)
                 })
                 val start = drawColumns(cols, inner, inner.width() - gw - (if (dock) 96f else 0f))
@@ -678,7 +689,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
 
         when (m.mode) {
             HudModel.Mode.DONE -> {
-                percent(m.blue, cx, 24f, 16f, blue, Paint.Align.CENTER)
+                percent(blueOf(m), cx, 24f, 16f, blue, Paint.Align.CENTER)
                 text(tx("Satz", "Set"), cx, 40f, 11f, muted, Paint.Align.CENTER, 37f, face = bold)
                 outcomes().forEachIndexed { i, (l, p) ->
                     val y = 158f + i * 36f
@@ -691,7 +702,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             else -> {
                 val top = m.top
                 if (top.chance != null) {
-                    percent(top.chance, cx, 16f, 15f, white, Paint.Align.CENTER)
+                    percent(chance(top.chance), cx, 16f, 15f, white, Paint.Align.CENTER)
                     text(tx("statt", "from") + " ${m.blue}", cx, 32f, 10f, muted, Paint.Align.CENTER, 38f, face = bold)
                 }
                 if (msg != null) icon(msg.brawlerKey, square(cx, 88f, 37f), ring = if (msg.team == TeamColor.BLUE) blue else red) else if (top.partner != null) top.keys.forEachIndexed { i, k -> icon(k, square(cx, 67f + i * 42f, 37f)) } else icon(top.key, square(cx, 88f, 37f))
@@ -845,7 +856,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             text(hud.formatPoints(hover.second.second), 233f, 24f, 17f, g.colorHex.toInt(), Paint.Align.RIGHT)
             text(BrawlerCatalog.displayName(hover.first), 249f, 44f, 11f, white, Paint.Align.RIGHT, 56f)
         } else m.top.chance?.let {
-            percent(it, 249f, 24f, 25f, if (m.enemy) red else green, Paint.Align.RIGHT)
+            percent(chance(it), 249f, 24f, 25f, if (m.enemy) red else green, Paint.Align.RIGHT)
             text(tx("statt", "from") + " ${m.blue}", 249f, 45f, 11f, muted, Paint.Align.RIGHT, 56f, face = bold)
         }
     }
@@ -876,11 +887,11 @@ internal class HudStyles(private val hud: FloatingHudView) {
             v.keys.forEachIndexed { j, k -> icon(k, RectF(60f + j * (g - 6f), y - g / 2, 60f + j * (g - 6f) + g, y + g / 2), 8f, own) }
             if (reply != null) round(reply, 168f, y, e, foe)
             box(RectF(floatArrayOf(192f, 200f, 206f)[i], y - 16f, 256f, y + 16f), 0f, bg)
-            percent(v.chance ?: m.blue, 250f, y, floatArrayOf(27f, 22f, 18f)[i], if (i == 0) (if (m.enemy) red else green) else white, Paint.Align.RIGHT)
+            percent((v.chance ?: m.blue).let { if (i == 0) chance(it) else it }, 250f, y, floatArrayOf(27f, 22f, 18f)[i], if (i == 0) (if (m.enemy) red else green) else white, Paint.Align.RIGHT)
         }
         val now = RectF(6f, y0 - 19f, 48f, y0 + 19f)
         box(now, 10f, el, line)
-        percent(m.blue, now.centerX(), y0, 15f, white, Paint.Align.CENTER)
+        percent(blueOf(m), now.centerX(), y0, 15f, white, Paint.Align.CENTER)
         text(m.title, 10f, 189f, 11f, m.tagColor, room = 150f)
     }
 
@@ -891,7 +902,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         val xs = floatArrayOf(93f, 156f, 219f)
         val ys = floatArrayOf(76f, 122f, 168f)
         val after = m.moves.firstOrNull()?.chance ?: m.blue
-        percent(after, 8f, 28f, 23f, if (m.enemy) red else green)
+        percent(chance(after), 8f, 28f, 23f, if (m.enemy) red else green)
         fill.color = line
         for (y in floatArrayOf(53.5f, 99.5f, 145.5f)) c.drawRect(8f, y, 249f, y + 1f, fill)
         for (x in floatArrayOf(61.5f, 124.5f, 187.5f)) c.drawRect(x, 53f, x + 1f, 192f, fill)
@@ -935,8 +946,8 @@ internal class HudStyles(private val hud: FloatingHudView) {
     }
 
     private fun result(m: HudModel) {
-        percent(m.blue, 14f, 36f, 42f, blue)
-        percent(100 - m.blue, 244f, 36f, 42f, red, Paint.Align.RIGHT)
+        percent(blueOf(m), 14f, 36f, 42f, blue)
+        percent(100 - blueOf(m), 244f, 36f, 42f, red, Paint.Align.RIGHT)
         text(m.title, 14f, 72f, 17f, white, room = 140f)
         hud.expectedElo()?.let { text(it, 244f, 72f, 12f, muted, Paint.Align.RIGHT, 84f, face = bold) }
         val o = outcomes()
@@ -1048,14 +1059,14 @@ internal class HudStyles(private val hud: FloatingHudView) {
         // Chance now, its way there and where the suggestion leads (dashed)
         plate(0f, 118f, y0, h, bg)
         val cy = y0 + 24f
-        text("${m.blue}", at(9f, cy), cy, 36f, blue)
-        text("${100 - m.blue}", at(110f, cy) - 4f, cy, 22f, red, Paint.Align.RIGHT)
+        text("${blueOf(m)}", at(9f, cy), cy, 36f, blue, counts = true)
+        text("${100 - blueOf(m)}", at(110f, cy) - 4f, cy, 22f, red, Paint.Align.RIGHT, counts = true)
         val history = hud.state.pickHistory.sortedBy { it.pickNumber }
         val next = m.top.chance
         val course = history.map { Math.round(it.blueChanceAfter * 100).toInt() } + listOfNotNull(next)
         if (course.isNotEmpty()) steps(course, history.map { it.team } + (if (m.enemy) TeamColor.RED else TeamColor.BLUE), at(8f, 96f), 84f / course.size, y0 + 50f, y0 + 72f, history.size, slant = slant)
         text(tx("Siegchance", "Win chance"), at(8f, 114f), 114f, 11f, muted, room = if (next != null) 66f else 100f, face = bold)
-        if (next != null) text("$next%", at(112f, 114f) - 4f, 114f, 13f, if (m.enemy) red else blue, Paint.Align.RIGHT)
+        if (next != null) text("${chance(next)}%", at(112f, 114f) - 4f, 114f, 13f, if (m.enemy) red else blue, Paint.Align.RIGHT, counts = true)
 
         // The brawlers with their names
         val top = m.top
@@ -1138,8 +1149,8 @@ internal class HudStyles(private val hud: FloatingHudView) {
         bottom = 304f
         plate(0f, 700f, 0f, 304f, Color.BLACK)
         plate(0f, 700f, 0f, 74f, bg)
-        val a = text("${m.blue}", at(12f, 37f), 37f, 66f, blue)
-        val foe = "${100 - m.blue}"
+        val a = text("${blueOf(m)}", at(12f, 37f), 37f, 66f, blue, counts = true)
+        val foe = "${100 - blueOf(m)}"
         text(foe, 556f, 37f, 66f, red, Paint.Align.RIGHT)
         val tx0 = at(12f, 37f) + a + 18f
         val room = 556f - width(foe, 66f) - 20f - tx0
@@ -1253,13 +1264,13 @@ internal class HudStyles(private val hud: FloatingHudView) {
         val vs = RectF(gx(370f) - 36f, gy(785f) - 13f, gx(370f) + 36f, gy(785f) + 13f)
         if (m.mode != HudModel.Mode.BAN && free(vs)) part(vs) { r ->
             box(r, 5f, Color.BLACK)
-            val split = r.left + 2f + (r.width() - 4f) * m.blue.coerceIn(36, 64) / 100f
+            val split = r.left + 2f + (r.width() - 4f) * blueOf(m).coerceIn(36, 64) / 100f
             fill.color = blue
             c.drawRect(r.left + 2f, r.top + 2f, split - 1f, r.bottom - 2f, fill)
             fill.color = red
             c.drawRect(split + 1f, r.top + 2f, r.right - 2f, r.bottom - 2f, fill)
-            text("${m.blue}", (r.left + 2f + split) / 2, r.centerY(), 14f, ink, Paint.Align.CENTER)
-            text("${100 - m.blue}", (split + r.right - 2f) / 2, r.centerY(), 14f, ink, Paint.Align.CENTER)
+            text("${blueOf(m)}", (r.left + 2f + split) / 2, r.centerY(), 14f, ink, Paint.Align.CENTER, counts = true)
+            text("${100 - blueOf(m)}", (split + r.right - 2f) / 2, r.centerY(), 14f, ink, Paint.Align.CENTER, counts = true)
         }
 
         // The suggestion on the open place of the team that picks
@@ -1308,7 +1319,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             msg != null -> part(RectF(w - 236f, ey - 27f, w - 4f, ey + 27f)) { panel(it); message(it, msg, true) }
             m.mode == HudModel.Mode.DONE -> part(RectF(w - 236f, ey - 27f, w - 4f, ey + 27f)) { r ->
                 panel(r)
-                val n = percent(m.blue, r.left + 10f, r.centerY(), 30f, blue)
+                val n = percent(blueOf(m), r.left + 10f, r.centerY(), 30f, blue)
                 val elo = hud.expectedElo()
                 text(m.title, r.left + n + 22f, if (elo != null) r.centerY() - 8f else r.centerY(), 15f, white, room = r.width() - n - 30f)
                 if (elo != null) text(elo, r.left + n + 22f, r.centerY() + 11f, 11.5f, muted, room = r.width() - n - 30f, face = bold)
