@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Game rectangle detected inside the video/screenshot frame (in frame pixel coordinates).
 struct GameRect {
