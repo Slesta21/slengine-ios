@@ -799,6 +799,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
     private fun hand(m: HudModel) {
         val best = max(.1, m.top.value)
         val xs = floatArrayOf(8f, 88f, 194f)
+        val taken = HashSet<String>()
         val now = m.moves.mapIndexed { i, v ->
             val q = if (m.mode == HudModel.Mode.BAN) floatArrayOf(1f, .84f, .54f)[i] else sqrt((v.value / best).coerceIn(.0, 1.0)).toFloat().coerceIn(if (i == 1) .72f else .5f, floatArrayOf(1f, .9f, .56f)[i])
             val w = 108f * q
@@ -813,7 +814,8 @@ internal class HudStyles(private val hud: FloatingHudView) {
                 else -> w / 2
             }
             val room = if (i == 0) (if (v.replies.isNotEmpty()) 54f else w - 12f) else if (ban) w - (if (i == 1) 26f else 6f) else w - 10f
-            v.keys.joinToString("+") to Triple(v, i, floatArrayOf(x, 192f - h, w, h, if (i == 1) 4f else 0f, if (i == 0) 1f else 0f, if (i == 0) 36f else h * .2f, size, mid, room))
+            // Alone or with a partner: the same brawler keeps its card.
+            (if (taken.add(v.keys[0])) v.keys[0] else v.keys.joinToString("+")) to Triple(v, i, floatArrayOf(x, 192f - h, w, h, if (i == 1) 4f else 0f, if (i == 0) 1f else 0f, if (i == 0) 36f else h * .2f, size, mid, room))
         }.toMap()
         val gone = if (!hud.motion.moving) emptyMap() else dealt.filterKeys { it !in now }
         dealt.clear()

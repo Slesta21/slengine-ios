@@ -278,6 +278,40 @@ class HudStylesTest {
         }
     }
 
+    private fun everyChange(figures: Boolean, styles: List<OverlayStyle>) {
+        val bad = ArrayList<String>()
+        for (style in styles) {
+            val activity = Robolectric.setupActivity(ComponentActivity::class.java)
+            val v = FloatingHudView(activity, { _, _ -> }, { _, _ -> }, {}, {}, {}, {})
+            fun set(i: Int) = v.updateState(states[i].second.let { s -> s.copy(settings = s.settings.copy(overlayStyle = style, pickMessage = false, overlayFigures = figures)) })
+            fun pixels(b: Bitmap) = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+            fun run(ms: Long) = ShadowLooper.idleMainLooper(ms, TimeUnit.MILLISECONDS)
+            fun rest(): Bitmap { repeat(9) { windows(v); run(100) }; return windows(v) }
+            v.setAreas(areas)
+            set(0)
+            activity.setContentView(v)
+            for (i in states.indices) { set(i); rest(); Thread.sleep(25) } // load the pictures
+            val still = states.indices.map { set(it); val b = rest(); v.motion.enter(); rest().let { again -> if (!pixels(again).contentEquals(pixels(b))) bad.add("$style ${states[it].first}: moving there ends differently from opening there") }; pixels(b) }
+            for (i in states.indices) for (j in states.indices) if (i != j) {
+                set(i); rest()
+                set(j)
+                repeat(3) { windows(v); run(40) }
+                set((j + 1) % states.size) // the next change comes while everything still moves
+                repeat(2) { windows(v); run(40) }
+                set(j)
+                val end = pixels(rest())
+                if (end.size != still[j].size) bad.add("$style ${states[i].first} > ${states[j].first}: size")
+                else { val n = end.indices.count { end[it] != still[j][it] }; if (n > 0) bad.add("$style ${states[i].first} > ${states[j].first}: $n pixels left over") }
+            }
+        }
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+
+    @Test fun everyChangeEndsCleanA() = everyChange(false, listOf(OverlayStyle.KLASSISCH))
+    @Test fun everyChangeEndsCleanB() = everyChange(true, listOf(OverlayStyle.KLASSISCH))
+    @Test fun everyChangeEndsCleanC() = everyChange(false, listOf(OverlayStyle.KARTEN, OverlayStyle.UEBERTRAGUNG))
+    @Test fun everyChangeEndsCleanD() = everyChange(false, OverlayStyle.entries.filter { it !in listOf(OverlayStyle.KLASSISCH, OverlayStyle.KARTEN, OverlayStyle.UEBERTRAGUNG) })
+
     @Test fun sizeAndMenu() {
         val asked = ArrayList<Pair<Int, Int>>()
         val v = FloatingHudView(Robolectric.setupActivity(ComponentActivity::class.java), { _, _ -> }, { w, h -> asked.add(w to h) }, {}, {}, {}, {})

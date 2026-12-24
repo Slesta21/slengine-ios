@@ -133,6 +133,7 @@ internal class HudMotion(private val view: View, private val repeat: () -> Unit,
 
     private fun at(g: Glide): FloatArray {
         val e = ease((now - g.since) / GLIDE_MS)
+        if (e >= 1f) return g.to // exactly there, without a rounding rest
         return FloatArray(g.to.size) { g.from[it] + (g.to[it] - g.from[it]) * e }
     }
 

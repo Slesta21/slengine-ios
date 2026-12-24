@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 /** Full-body figures of the draft stage with their size in the game (same table as the website). */
 object FigureCatalog {
-    class Figure(val url: String, val width: Float, val height: Float)
+    data class Figure(val url: String, val width: Float, val height: Float)
 
     private var sizes: Map<Int, Pair<Float, Float>> = emptyMap()
     private var own: Map<Int, String> = emptyMap()

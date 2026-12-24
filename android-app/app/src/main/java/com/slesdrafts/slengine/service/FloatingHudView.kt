@@ -1066,11 +1066,13 @@ class FloatingHudView(
 
         val topKey = if (isBanPhase) bans.first().key else top!!.key
         val topName = if (isBanPhase) bans.first().displayName else top!!.displayName
-        val id = if (hasPartner) "$topKey+${top!!.partnerKey}" else topKey
+        val id = topKey
         motion.owner = id.hashCode()
         // A suggestion from the list: its row moves up and grows into the big card.
         val g = motion.glide("$id card", floatArrayOf(hero.left, hero.top, hero.right, hero.bottom))
         val panel = if (motion.onTheWay("$id card")) RectF(g[0], g[1], g[2], g[3]) else null
+        // What the row did not have comes up together with it.
+        val below = if (panel != null) panel.top - hero.top else 0f
         if (panel == null) card(canvas, hero, u(18f), cElevated, cHairline) else {
             card(canvas, hero, u(18f), cSurface, cHairline)
             card(canvas, panel, u(18f), cElevated, cHairline)
@@ -1100,11 +1102,11 @@ class FloatingHudView(
             val size = u(if (hasPartner) 66f else 88f)
             val iconTop = if (hasFooter) hero.top + (footerTop - hero.top - size) / 2f else hero.top + u(18f)
             val icon = RectF(hero.left + u(14f), iconTop, hero.left + u(14f) + size, iconTop + size)
-            movePortrait(canvas, "$id picture", topKey, topName, icon, u(18f))
+            movePortrait(canvas, "$id picture", topKey, topName, icon, u(18f), below)
             textX = icon.right + u(14f)
             if (hasPartner) {
                 val second = RectF(icon.right + u(6f), icon.top, icon.right + u(6f) + size, icon.bottom)
-                movePortrait(canvas, "$id second", top!!.partnerKey!!, top.partnerName ?: "?", second, u(18f))
+                movePortrait(canvas, "$id second", top!!.partnerKey!!, top.partnerName ?: "?", second, u(18f), below)
                 textX = second.right + u(12f)
             }
         }
@@ -1117,7 +1119,7 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.RIGHT
             textPaint.color = if (gain.startsWith("\u2212")) cRed else if (gain.startsWith("+")) cGreen else cWhite
             textPaint.textSize = u(34f)
-            moveText(canvas, "$id number", gain, right, hero.top + u(39f))
+            moveText(canvas, "$id number", gain, right, hero.top + u(39f), below)
             numberLeft = right - textPaint.measureText(gain) - u(10f)
         }
 
@@ -1132,12 +1134,12 @@ class FloatingHudView(
         if (hasPartner) {
             val names = listOf(topName, "+ ${top!!.partnerName}")
             fitTextSize(names.maxByOrNull { textPaint.measureText(it) }!!, room, u(23f), u(15f))
-            moveText(canvas, "$id name", ellipsize(names[0], room), textX, hero.top + u(65f))
-            moveText(canvas, "$id name2", ellipsize(names[1], room), textX, hero.top + u(90f))
+            moveText(canvas, "$id name", ellipsize(names[0], room), textX, hero.top + u(65f), below)
+            moveText(canvas, "$id name2", ellipsize(names[1], room), textX, hero.top + u(90f), below)
             y = hero.top + u(112f)
         } else {
             fitTextSize(topName, room, u(31f), u(19f))
-            moveText(canvas, "$id name", ellipsize(topName, room), textX, hero.top + u(72f))
+            moveText(canvas, "$id name", ellipsize(topName, room), textX, hero.top + u(72f), below)
             y = hero.top + u(95f)
         }
 
@@ -1164,14 +1166,15 @@ class FloatingHudView(
         moving.clear()
     }
 
-    private fun moveText(canvas: Canvas, id: String, text: String, x: Float, y: Float) {
-        val g = motion.glide(id, floatArrayOf(x, y, textPaint.textSize))
+    /** [below]: how much further down it starts if it was not there before. */
+    private fun moveText(canvas: Canvas, id: String, text: String, x: Float, y: Float, below: Float = 0f) {
+        val g = motion.glide(id, floatArrayOf(x, y, textPaint.textSize), floatArrayOf(x, y + below, textPaint.textSize))
         val p = Paint(textPaint).apply { textSize = g[2] }
         moving.add { motion.part = id; say(canvas, text, g[0], g[1], p); motion.part = null }
     }
 
-    private fun movePortrait(canvas: Canvas, id: String, key: String, name: String, r: RectF, radius: Float) {
-        val g = motion.glide(id, floatArrayOf(r.left, r.top, r.right, r.bottom, radius))
+    private fun movePortrait(canvas: Canvas, id: String, key: String, name: String, r: RectF, radius: Float, below: Float = 0f) {
+        val g = motion.glide(id, floatArrayOf(r.left, r.top, r.right, r.bottom, radius), floatArrayOf(r.left, r.top + below, r.right, r.bottom + below, radius))
         moving.add { motion.part = id; drawRoundedBitmap(canvas, bitmapCache.get("b:$key"), RectF(g[0], g[1], g[2], g[3]), g[4], cSurface, name.take(2)); motion.part = null }
     }
 
@@ -1196,10 +1199,12 @@ class FloatingHudView(
         if (alts.isEmpty() || list.height() < u(80f)) return
         card(canvas, list, u(18f), cSurface, cHairline)
         val rowH = list.height() / alts.size
+        // One brawler, one identity: alone or with a partner it is the same suggestion that stays or moves.
+        val taken = hashSetOf(if (isBanPhase) bans.first().key else picks.first().key)
         for ((i, alt) in alts.withIndex()) {
             val row = RectF(list.left, list.top + i * rowH, list.right, list.top + (i + 1) * rowH)
             if (i > 0) hairline(canvas, row.left + u(14f), row.right - u(14f), row.top)
-            val id = if (alt.partnerKey != null) "${alt.key}+${alt.partnerKey}" else alt.key
+            val id = if (taken.add(alt.key)) alt.key else "${alt.key}+${alt.partnerKey}"
             motion.glide("$id card", floatArrayOf(row.left, row.top, row.right, row.bottom))
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.color = cSubtle
