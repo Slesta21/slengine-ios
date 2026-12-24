@@ -370,6 +370,8 @@ data class SlengineSettings(
     val pickMessage: Boolean = true,
     /** Floating window: taps go through it into the game, only its small lock can be touched. */
     val tapThrough: Boolean = false,
+    /** Floating window: gone while the match plays, back with the next draft. */
+    val hideInMatch: Boolean = true,
     /** How much of the game shines through the window while taps go through it, in per cent. */
     val tapFade: Int = MIN_FADE,
     /** Android 14+: Live may record a single app; then our window is not in the picture and hides nothing. */

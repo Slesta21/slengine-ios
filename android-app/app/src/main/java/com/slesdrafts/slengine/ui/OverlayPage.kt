@@ -130,6 +130,8 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                         onUpdate { it.copy(pickMessage = v) }; demo = null; moment = MOMENTS.indexOf(PreviewScene.Rated); held = true
                     }
                     Hairline()
+                    SwitchRow(t("Im Match ausblenden", "Hide during the match"), t("Nach dem Draft verschwindet das Overlay und kommt beim nächsten zurück.", "After the draft the overlay disappears and comes back with the next one."), settings.hideInMatch, Tag.Recommended) { v -> onUpdate { it.copy(hideInMatch = v) } }
+                    Hairline()
                     SwitchRow(t("Durchtippen", "Tap through"), t("Tipper gehen durch das Fenster ins Spiel. Zum Bedienen auf das Schloss am Fenster tippen.", "Taps go through the window into the game. To use the window, tap its lock."), settings.tapThrough, Tag.Recommended) { v ->
                         onUpdate { it.copy(tapThrough = v) }; play(v, PreviewScene.Tap)
                     }

@@ -458,6 +458,48 @@ def _():
         raise SystemExit("The draft was lost: " + ", ".join(bad))
 
 
+@part("hidden during the match")  # the draft is over: the window goes; the next draft: it is back
+def _():
+    def on_screen():
+        """Our floating windows that really have something on the screen."""
+        n = 0
+        for block in re.split(r"\n\s*Window #\d+ ", sh("dumpsys window windows")):
+            head = block.split("\n")[0]
+            if PKG in head and "MainActivity" not in head and "mHasSurface=true" in block:
+                n += 1
+        return n
+
+    def until(want, wait):
+        end = time.time() + wait
+        while time.time() < end:
+            if (on_screen() > 0) == want:
+                return True
+            time.sleep(.5)
+        return False
+
+    sh("wm size 923x2000; wm density 370")
+    for i in range(3):
+        screen("phone-pick-gemgrab-gemfort-hover.jpg", 6)
+        if not until(True, 8):
+            shot("match-missing")
+            raise SystemExit(f"Round {i}: no window beside the draft")
+        screen("match", 3)
+        if not until(True, 1):
+            raise SystemExit(f"Round {i}: the window left too early")
+        if not until(False, 20):
+            shot("match-stays")
+            raise SystemExit(f"Round {i}: the window stays during the match")
+        shot("match")
+    t = time.time()
+    screen("phone-pick-gemgrab-gemfort-hover.jpg", 0)
+    if not until(True, 10):
+        shot("match-not-back")
+        raise SystemExit("The window did not come back with the next draft")
+    print(f"back after {time.time() - t:.1f} s")
+    time.sleep(3)
+    shot("match-back")
+
+
 @part("stop live")
 def _():
     app()

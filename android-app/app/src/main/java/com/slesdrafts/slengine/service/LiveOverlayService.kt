@@ -76,6 +76,8 @@ class LiveOverlayService : Service() {
     companion object {
         const val ACTION_START = "com.slesdrafts.slengine.action.START"
         const val ACTION_STOP = "com.slesdrafts.slengine.action.STOP"
+        /** Brings the window back that hid itself for the match. */
+        const val ACTION_SHOW = "com.slesdrafts.slengine.action.SHOW"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
 
@@ -147,6 +149,11 @@ class LiveOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SHOW) {
+            // Without a running Live there is nothing to show (an old notification).
+            if (hudView == null) stopSelf() else if (matchHiding.show()) showWindows()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_STOP) {
             stopEverything()
             stopSelf()
@@ -394,7 +401,7 @@ class LiveOverlayService : Service() {
             mainHandler.postDelayed(this, StillScreen.EVERY_MS)
             // While only the game is recorded (or that is being found out), redrawing our window brings nothing.
             if (inPicture != null && inPicture?.answer != true) return
-            val v = hudView?.takeIf { it.visibility == View.VISIBLE } ?: return
+            val v = hudView?.takeIf { it.visibility == View.VISIBLE || matchHiding.hidden && !ownAppInFront } ?: return
             when (stillScreen.next(SystemClock.elapsedRealtime() - lastImageMs)) {
                 StillScreen.Step.NOTHING -> {}
                 StillScreen.Step.REDRAW -> v.invalidate()
@@ -519,6 +526,11 @@ class LiveOverlayService : Service() {
 
         if (analysis.isTransientFlash) {
             return
+        }
+
+        if (matchHiding.picture(analysis.isDraftScreen && tracker.currentMapInfo != null, tracker.isFinished, nowMs, SlengineSessionStore.state.value.settings.hideInMatch)) {
+            android.util.Log.i("SlengineLive", if (matchHiding.hidden) "window: hidden for the match" else "window: back")
+            mainHandler.post { showWindows() }
         }
 
         if (!analysis.isDraftScreen) {
@@ -944,11 +956,8 @@ class LiveOverlayService : Service() {
         stateCollectJob = serviceScope.launch {
             launch {
                 appInFront.collect {
-                    if (!it && hudView?.visibility == View.GONE) hudView?.motion?.enter()
-                    hudView?.visibility = if (it) View.GONE else View.VISIBLE
-                    hudView?.others?.forEach { part -> part.visibility = if (it) View.GONE else View.VISIBLE }
-                    lock?.visibility = if (it) View.GONE else View.VISIBLE
-                    publishHudRect()
+                    ownAppInFront = it
+                    showWindows()
                 }
             }
             SlengineSessionStore.state.collect { s ->
@@ -956,6 +965,32 @@ class LiveOverlayService : Service() {
                 updateRecommendationNotification(s)
             }
         }
+    }
+
+    private var ownAppInFront = false
+    private val matchHiding = MatchHiding()
+
+    /** Puts all windows on or off the screen: off in our own app and while the match plays. */
+    private fun showWindows() {
+        val v = hudView ?: return
+        val views = listOfNotNull(v, lock) + v.others.orEmpty()
+        val show = !ownAppInFront && !matchHiding.hidden
+        views.forEach { it.animate().cancel() }
+        if (show || ownAppInFront || SlengineSessionStore.state.value.settings.reduceMotion) {
+            if (show && v.visibility == View.GONE) v.motion.enter()
+            views.forEach { it.alpha = 1f; it.visibility = if (show) View.VISIBLE else View.GONE }
+            publishHudRect()
+        } else if (v.visibility == View.VISIBLE) {
+            // Into the match: fades out quietly.
+            views.forEach { part ->
+                part.animate().alpha(0f).setDuration(260L).withEndAction {
+                    part.visibility = View.GONE
+                    part.alpha = 1f
+                    if (part === v) publishHudRect()
+                }.start()
+            }
+        }
+        SlengineSessionStore.state.value.let { lastNotifText = null; updateRecommendationNotification(it) }
     }
 
     /** Another look: to its own place. */
@@ -1132,6 +1167,7 @@ class LiveOverlayService : Service() {
 
         frameBitmap = null
         tracker.reset()
+        matchHiding.show()
         analyzer.resetCache()
         SlengineSessionStore.setLiveActive(false, "")
     }
@@ -1188,6 +1224,7 @@ class LiveOverlayService : Service() {
         val openPi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE)
         val stopIntent = Intent(this, LiveOverlayService::class.java).apply { action = ACTION_STOP }
         val stopPi = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_IMMUTABLE)
+        val showPi = PendingIntent.getService(this, 2, Intent(this, LiveOverlayService::class.java).apply { action = ACTION_SHOW }, PendingIntent.FLAG_IMMUTABLE)
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_slengine)
@@ -1195,6 +1232,7 @@ class LiveOverlayService : Service() {
             .setContentText(text)
             .setOnlyAlertOnce(true)
             .setContentIntent(openPi)
+            .apply { if (matchHiding.hidden) addAction(0, tx("Overlay zeigen", "Show overlay"), showPi) }
             .addAction(0, tx("Live stoppen", "Stop live"), stopPi)
             .setOngoing(true)
             .build()

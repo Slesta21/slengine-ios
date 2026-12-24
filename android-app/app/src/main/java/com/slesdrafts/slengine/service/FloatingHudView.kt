@@ -1196,7 +1196,8 @@ class FloatingHudView(
             card(canvas, hero, u(18f), cSurface, cHairline)
             card(canvas, panel, u(18f), cElevated, cHairline)
             canvas.save()
-            canvas.clipRect(panel)
+            // A little more at the top: the head of the figure reaches over the edge.
+            canvas.clipRect(panel.left, panel.top - u(6f), panel.right, panel.bottom)
             canvas.translate(0f, panel.top - hero.top)
         }
         val replies = if (isBanPhase) emptyList() else top!!.replies
@@ -1209,7 +1210,7 @@ class FloatingHudView(
         if (state.settings.overlayFigures) {
             // Figures stand on the lower edge like on the draft stage.
             val figureW = u(if (hasPartner) 88f else 122f)
-            val stage = RectF(hero.left + u(4f), hero.top + u(6f), hero.left + u(4f) + figureW, footerTop)
+            val stage = RectF(hero.left + u(4f), hero.top - u(5f), hero.left + u(4f) + figureW, footerTop)
             drawFigure(canvas, topKey, topName, stage)
             textX = stage.right + u(8f)
             if (hasPartner) {

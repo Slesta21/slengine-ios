@@ -85,6 +85,8 @@ class DraftStateTracker {
             return Open(if (phase == DraftPhase.BAN) emptySet() else p, b, currentMap == null)
         }
 
+    val isFinished: Boolean get() = phase == DraftPhase.FINISHED
+
     /** A pick is locked in the game, visible, and still not readable for about two seconds. */
     val hasUnreadablePick: Boolean get() = phase == DraftPhase.PICK && unreadStreak.any { it >= 10 }
 

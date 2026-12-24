@@ -597,6 +597,7 @@ object SlengineSessionStore {
             put("compactOverlay", s.compactOverlay)
             put("overlayFigures", s.overlayFigures)
             put("overlayMix", s.overlayMix)
+            put("hideInMatch", s.hideInMatch)
             put("overlayColors", s.overlayColors)
             put("overlayNames", s.overlayNames)
             put("pickMessage", s.pickMessage)
@@ -631,6 +632,7 @@ object SlengineSessionStore {
                 compactOverlay = o.optBoolean("compactOverlay", false),
                 overlayFigures = o.optBoolean("overlayFigures", false),
                 overlayMix = o.optBoolean("overlayMix", false),
+                hideInMatch = o.optBoolean("hideInMatch", true),
                 overlayColors = o.optBoolean("overlayColors", false),
                 overlayNames = o.optBoolean("overlayNames", true),
                 pickMessage = o.optBoolean("pickMessage", true),
