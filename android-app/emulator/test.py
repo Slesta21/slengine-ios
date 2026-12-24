@@ -191,7 +191,8 @@ def _():
     need("Before you start", 60); shot("notice")
     tap("Close app"); time.sleep(2)
     app(); need("Before you start", 60)  # not accepted: it asks again
-    tap("I understand, at my own risk")
+    tap("Continue"); time.sleep(1); need("Before you start")  # nothing happens without the tick
+    tap("I have read this and use Slengine at my own risk."); shot("notice-ticked"); tap("Continue")
     need("Start live", 60)
     sh(f"am force-stop {PKG}"); app()
     need("Start live", 60)

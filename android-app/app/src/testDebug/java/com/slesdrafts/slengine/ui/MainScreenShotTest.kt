@@ -295,10 +295,13 @@ class MainScreenShotTest {
     @Test @Config(qualifiers = "w320dp-h480dp-xhdpi") fun ownRiskNotice() {
         SlesLang.load(File("src/main/assets/sprachen.json").readText())
         var lang by mutableStateOf("en"); var accepted = 0; var left = 0
-        rule.setContent { SlengineTheme(lang != "de", lang) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { OwnRiskCard({ accepted++ }, { left++ }) } } }
+        rule.setContent { SlengineTheme(lang != "de", lang) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { androidx.compose.runtime.key(lang) { OwnRiskCard({ accepted++ }, { left++ }) } } } }
         for (l in listOf("en", "de", "fr", "uk", "ja", "ar")) {
             SlesLang.set(l); lang = l; rule.waitForIdle()
-            rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Verstanden, auf eigene Gefahr", "I understand, at my own risk")).onLast().performClick()
+            rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Weiter", "Continue")).onLast().performClick()
+            assertEquals("nothing without the tick", accepted, left)
+            rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Ich habe das gelesen und nutze Slengine auf eigene Gefahr.", "I have read this and use Slengine at my own risk.")).onLast().performClick()
+            rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Weiter", "Continue")).onLast().performClick()
             rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("App schließen", "Close app")).onLast().performClick()
             rule.waitForIdle()
             System.getenv("SLES_SHOTS")?.let { out ->
@@ -310,6 +313,23 @@ class MainScreenShotTest {
         }
         SlesLang.set("de")
         assertEquals(6 to 6, accepted to left)
+    }
+    @Test @Config(qualifiers = "w400dp-h640dp-xhdpi") fun termsOfUse() {
+        SlesLang.load(File("src/main/assets/sprachen.json").readText()); SlesLang.set("en")
+        rule.setContent { SlengineTheme(true, "en") { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { OwnRiskCard({}, {}) } } }
+        fun picture(name: String) {
+            rule.waitForIdle()
+            val view = rule.activity.window.decorView
+            val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
+            System.getenv("SLES_SHOTS")?.let { File(it, "$name.png").outputStream().use { o -> bmp.compress(Bitmap.CompressFormat.PNG, 100, o) } }
+        }
+        picture("bedingungen-zu")
+        rule.onAllNodesWithText("Terms of use").onLast().performClick(); picture("bedingungen-auf")
+        assertTrue(rule.onAllNodesWithText("If you are under 18, ask your parents first.").fetchSemanticsNodes().isNotEmpty())
+        rule.onAllNodesWithText("Back").onLast().performClick()
+        assertTrue(rule.onAllNodesWithText("Terms of use").fetchSemanticsNodes().isNotEmpty())
+        SlesLang.set("de")
     }
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun mapSheet() = shot("map", OverlayHudState(snapshot = draft(0, 0, 0)), "Map wählen", Panel.Map)
     @Test @Config(qualifiers = "w320dp-h1500dp-xhdpi") fun narrow() {

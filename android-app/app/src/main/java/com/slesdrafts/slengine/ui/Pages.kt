@@ -280,6 +280,10 @@ fun SettingsPage(
                     "Unofficial fan content, not endorsed or approved by Supercell. This app does not come from the Play Store: you install and use it at your own risk. Screen images are read on your phone only and never uploaded."
                 ), color = SlesColors.TextSecondary, fontSize = 12.5.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 4.dp)
             )
+            Column(Modifier.padding(start = 4.dp, top = 16.dp, end = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                GroupTitle(t("Nutzungsbedingungen", "Terms of use"))
+                TermsOfUse()
+            }
         }
     }
 }
