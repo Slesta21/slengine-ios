@@ -482,6 +482,7 @@ def _():
         screen("phone-pick-gemgrab-gemfort-hover.jpg", 6)
         if not until(True, 8):
             shot("match-missing")
+            keep_frames()
             raise SystemExit(f"Round {i}: no window beside the draft")
         screen("match", 3)
         if not until(True, 1):

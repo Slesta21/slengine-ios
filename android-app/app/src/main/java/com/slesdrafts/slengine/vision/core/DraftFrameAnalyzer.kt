@@ -263,6 +263,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         }
 
         if (gameRect != null) gameRect = realign(frame, gameRect)
+        val kept = gameRect != null
         if (gameRect == null) {
             realignIn = REALIGN_EVERY
             shifted = null
@@ -282,7 +283,9 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         // With our window over the red boxes the search finds nothing or a wrong place.
         if (!result.isDraftScreen) {
             fun read(at: GameRect) = readDraft(normalizeColors(frame, at), at, lockedPicksBySlot, lockedBanKeys)
-            val known = rememberedRects(frame).firstNotNullOfOrNull { at -> read(at).takeIf { it.isDraftScreen }?.let { at to it } }
+            // A place kept from a draft that lay half under our window can fit the points but not the boxes of the next one.
+            val known = (if (kept) findGameRect(frame) else null)?.let { at -> read(at).takeIf { it.isDraftScreen }?.let { at to it } }
+                ?: rememberedRects(frame).firstNotNullOfOrNull { at -> read(at).takeIf { it.isDraftScreen }?.let { at to it } }
                 ?: (phoneRects(frame) + tabletRects(frame)).map { it to read(it) }.filter { it.second.isDraftScreen }
                     .maxByOrNull { (_, found) -> found.picks.filter { it.matchedKey != null }.map { it.matchScore }.sum() }
             if (known != null) {

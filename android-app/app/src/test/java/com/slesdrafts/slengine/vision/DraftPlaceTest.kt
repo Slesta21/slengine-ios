@@ -43,6 +43,18 @@ class DraftPlaceTest {
         }
     }
 
+    /** The last draft was read with our window over a part of red; the next one is free (the window left for the match). */
+    @Test fun readsTheNextDraftAfterOneUnderTheWindow() {
+        val f = frame("phone-pick-gemgrab-gemfort-hover.jpg")
+        for (spot in listOf(NormRect(0.1035, 0.4778, 0.2845, 0.363), NormRect(0.0155, 0.44, 0.2845, 0.363), NormRect(0.11, 0.55, 0.2845, 0.363))) for (between in listOf(0, 5, 14, 25)) {
+            val a = DraftFrameAnalyzer().also { it.occlusions = listOf(spot) }
+            repeat(30) { a.analyze(covered(f, spot)) }
+            a.occlusions = emptyList()
+            repeat(between) { a.analyze(other(f)) }
+            repeat(6) { assertTrue("picture $it after $between others, window was at $spot", a.analyze(rgba(f)).isDraftScreen) }
+        }
+    }
+
     /** The window lies over the red team from the start, so no draft was ever read without it. */
     @Test fun findsThePhoneDraftUnderTheWindowAtFirstSight() {
         for (n in listOf(names[0], names[1], "phone-pick-gemgrab-hover-bea.jpg")) {
