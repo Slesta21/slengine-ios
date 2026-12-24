@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking // Linux, for the tests
+#endif
 
 enum GameMode: String, Codable, CaseIterable, Hashable {
     case gemGrab = "GEMGRAB"

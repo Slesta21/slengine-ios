@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking // Linux, for the tests
+#endif
 
 /// Boosted ranked brawlers of the current season (website Build 838: `https://slesdrafts.com/boost.json`).
 /// They count as power 11 for everybody, so the P11 filter must accept them.

@@ -29,6 +29,61 @@ final class DraftStateTracker {
     private var banPhaseStreak: Int = 0
     private var emptyBoardStreak: Int = 0
 
+    var isFinished: Bool { phase == .finished }
+    /// The own place in the blue team (0..2), once it is known.
+    var mySlot: Int?
+    /// Frames in a row in which something else was selected that could not be read.
+    private var staleSelection: [Int] = Array(repeating: 0, count: 6)
+    /// When the selection in a place last changed (a running number).
+    private var selectedAt: [Int] = Array(repeating: 0, count: 6)
+    private var selections = 0
+    private var emptyBanStreak: [Int] = Array(repeating: 0, count: 6)
+
+    /// A new draft began and its map was not read yet; until then `currentMapInfo` is the map of the last one.
+    private(set) var isMapOutdated = false
+    private var outdatedFrames = 0
+    /// How long the draft was off the screen before this ban phase (someone left, lobby, a fight).
+    private var awayFrames = 0
+    private var banHeaderStreak = 0
+
+    /// With picks on the board: is this ban phase a new draft? The yellow "BAN A BRAWLER" is proof. Without it, it may
+    /// be the "Final preparation" after the last pick, which looks the same but for the headline.
+    private var isNewDraft: Bool {
+        if phase == .finished { return banHeaderStreak >= 3 || (awayFrames >= 30 && banPhaseStreak >= 18) }
+        if awayFrames >= 6 { return banHeaderStreak >= 3 || banPhaseStreak >= 18 }
+        return banPhaseStreak >= 18 // in a running draft one picture may flicker
+    }
+
+    private func select(_ i: Int, _ key: String, _ score: Float) {
+        if slots[i].status != .hovering || slots[i].brawlerKey != key {
+            selections += 1
+            selectedAt[i] = selections
+        }
+        staleSelection[i] = 0
+        slots[i] = DraftSlotState(status: .hovering, brawlerKey: key, confidence: score)
+    }
+
+    /// In a double pick two teammates select at once: the own place counts, otherwise the last change.
+    private func selected(_ places: Range<Int>) -> String? {
+        let open = places.filter { slots[$0].status == .hovering && slots[$0].brawlerKey != nil }
+        let place = open.first { $0 == mySlot } ?? open.max { selectedAt[$0] < selectedAt[$1] }
+        return place.flatMap { slots[$0].brawlerKey }
+    }
+
+    private func clearSlots() {
+        slots = Array(repeating: .empty, count: 6)
+        pickVotes.removeAll()
+        unlockMissCounts = Array(repeating: 0, count: 6)
+        staleSelection = Array(repeating: 0, count: 6)
+        banSlots = Array(repeating: .empty, count: 6)
+        banVotes.removeAll()
+        emptyBanStreak = Array(repeating: 0, count: 6)
+        isMapOutdated = false
+        outdatedFrames = 0
+        awayFrames = 0
+        banHeaderStreak = 0
+    }
+
     func reset() {
         currentMap = nil
         mapCandidateKey = nil
@@ -39,11 +94,7 @@ final class DraftStateTracker {
         firstPickLockedByPick = false
         fpCandidate = nil
         fpCandidateCount = 0
-        slots = Array(repeating: .empty, count: 6)
-        pickVotes.removeAll()
-        unlockMissCounts = Array(repeating: 0, count: 6)
-        banSlots = Array(repeating: .empty, count: 6)
-        banVotes.removeAll()
+        clearSlots()
         nonDraftStreak = 0
         banPhaseStreak = 0
         emptyBoardStreak = 0
@@ -66,6 +117,12 @@ final class DraftStateTracker {
 
         guard analysis.isDraftScreen else {
             nonDraftStreak += 1
+            // Without a map there was no draft: the red "Exit" of the player search was once read as three bans of
+            // the enemy, which then stood in the real draft.
+            if nonDraftStreak >= 3 && currentMap == nil {
+                reset()
+                return nil
+            }
             // Keep a completed 6-pick draft (`phase == .finished`) intact while the match is playing.
             // Require >= 48 consecutive non-draft frames (~8+s) before resetting an incomplete draft so
             // 1–4s bright flashes, animations, or overlay transitions NEVER chop off or restart a draft!
@@ -79,7 +136,10 @@ final class DraftStateTracker {
             return nil
         }
 
+        awayFrames = max(awayFrames, nonDraftStreak)
+        banHeaderStreak = analysis.isBanPhase && analysis.hasBanHeader ? banHeaderStreak + 1 : 0
         nonDraftStreak = 0
+        if mapResult != nil { isMapOutdated = false }
 
         // 1) Update map (instant 1-frame initial lock; fast 2–3 frame confirmation when switching to a new map!)
         if let mr = mapResult {
@@ -152,12 +212,12 @@ final class DraftStateTracker {
         if analysis.isBanPhase {
             banPhaseStreak += 1
             if (phase == .pick || phase == .finished) && hasLockedPicks() {
-                // CRITICAL GUARD: When picks are already locked, brief bright flashes can momentarily drop
-                // checkmark green & make `isBanPhase` flicker true. NEVER flip `phase = .ban` or wipe picks
-                // until >= 18 consecutive Ban-Phase frames (~3.0s) confirm a genuinely new draft!
-                if immediate || banPhaseStreak >= 18 {
+                // Brief bright flashes can drop the checkmarks for a moment, and the "Final preparation" looks like a
+                // ban phase: picks only go for a draft that is surely new.
+                if immediate || isNewDraft {
                     let keepMap = currentMap
                     resetForNewDraft(newMap: keepMap)
+                    isMapOutdated = mapResult == nil
                     phase = .ban
                     updateBans(from: analysis.bans, immediate: immediate)
                 }
@@ -167,9 +227,10 @@ final class DraftStateTracker {
             }
         } else if analysis.isPickPhase {
             banPhaseStreak = 0
+            awayFrames = 0
             // CRITICAL: Once all 6 picks are locked (`phase == .finished`), FREEZE the completed draft!
             // Post-draft Prep/Loadout frames remove checkmarks & shift UI — never wipe picks or drop out of `.finished`
-            // until a genuine new map or sustained Ban Phase (`banPhaseStreak >= 18`) starts a new draft!
+            // until a genuine new map or a new Ban Phase (`isNewDraft`) starts a new draft!
             if phase == .finished && !immediate {
                 applyManualOverrides(blueOverrides: blueOverrides, redOverrides: redOverrides, banOverrides: banOverrides)
                 enforceUniqueness()
@@ -238,6 +299,11 @@ final class DraftStateTracker {
 
     private func buildSnapshotIfMapReady() -> DraftSnapshot? {
         guard let map = currentMap else { return nil }
+        // Not with the map of the last draft, unless the new one cannot be read.
+        if isMapOutdated {
+            outdatedFrames += 1
+            if outdatedFrames <= 4 { return nil }
+        }
 
         let bluePicks = slots.prefix(3).compactMap { slot -> String? in
             slot.status == .locked ? slot.brawlerKey : nil
@@ -245,8 +311,8 @@ final class DraftStateTracker {
         let redPicks = slots.suffix(3).compactMap { slot -> String? in
             slot.status == .locked ? slot.brawlerKey : nil
         }
-        let hoveringBlue = slots.prefix(3).first(where: { $0.status == .hovering && $0.brawlerKey != nil })?.brawlerKey
-        let hoveringRed = slots.suffix(3).first(where: { $0.status == .hovering && $0.brawlerKey != nil })?.brawlerKey
+        let hoveringBlue = selected(0..<3)
+        let hoveringRed = selected(3..<6)
 
         let blueBans = banSlots.prefix(3).compactMap { slot -> String? in
             slot.status == .locked ? slot.brawlerKey : nil
@@ -317,8 +383,8 @@ final class DraftStateTracker {
     ) {
         let bluePicks = slots.prefix(3).compactMap { $0.status == .locked ? $0.brawlerKey : nil }
         let redPicks = slots.suffix(3).compactMap { $0.status == .locked ? $0.brawlerKey : nil }
-        let hoveringBlue = slots.prefix(3).first(where: { $0.status == .hovering && $0.brawlerKey != nil })?.brawlerKey
-        let hoveringRed = slots.suffix(3).first(where: { $0.status == .hovering && $0.brawlerKey != nil })?.brawlerKey
+        let hoveringBlue = selected(0..<3)
+        let hoveringRed = selected(3..<6)
         let blueBans = banSlots.prefix(3).compactMap { $0.status == .locked ? $0.brawlerKey : nil }
         let redBans = banSlots.suffix(3).compactMap { $0.status == .locked ? $0.brawlerKey : nil }
         var uniqueBans: [String] = []
@@ -342,11 +408,7 @@ final class DraftStateTracker {
         firstPickLockedByPick = false
         fpCandidate = nil
         fpCandidateCount = 0
-        slots = Array(repeating: .empty, count: 6)
-        pickVotes.removeAll()
-        unlockMissCounts = Array(repeating: 0, count: 6)
-        banSlots = Array(repeating: .empty, count: 6)
-        banVotes.removeAll()
+        clearSlots()
         banPhaseStreak = 0
         emptyBoardStreak = 0
         nonDraftStreak = 0
@@ -398,10 +460,9 @@ final class DraftStateTracker {
                         if unlockMissCounts[i] >= 3 {
                             unlockMissCounts[i] = 0
                             pickVotes.removeValue(forKey: id)
+                            slots[i] = .empty
                             if !r.isEmpty, let hoverKey = r.matchedKey, r.matchScore >= 0.60 {
-                                slots[i] = DraftSlotState(status: .hovering, brawlerKey: hoverKey, confidence: r.matchScore)
-                            } else {
-                                slots[i] = .empty
+                                select(i, hoverKey, r.matchScore)
                             }
                         }
                     }
@@ -449,6 +510,18 @@ final class DraftStateTracker {
                 continue
             }
 
+            // Another brawler is selected, but which one cannot be read: the last one must not stay with its rating
+            // (one bad frame while the portrait slides in is normal), nor be locked in its place.
+            if !immediate, !r.isLocked, prev.status == .hovering, r.matchedKey == nil || r.matchScore < 0.60 {
+                staleSelection[i] += 1
+                if staleSelection[i] >= 3 {
+                    staleSelection[i] = 0
+                    slots[i] = .empty
+                }
+                pickVotes.removeValue(forKey: id)
+                continue
+            }
+
             let newStatus: SlotStatus = r.isLocked ? .locked : .hovering
             // If newly locked without fresh match, carry over previous hovered key only if confident
             let key = r.matchedKey ?? (newStatus == .locked && prev.confidence >= 0.68 ? prev.brawlerKey : nil)
@@ -464,7 +537,7 @@ final class DraftStateTracker {
                 // Reset any stray lock votes while hovering so switching hovered brawlers never locks a stale brawler!
                 pickVotes.removeValue(forKey: id)
                 if r.matchScore >= 0.60 {
-                    slots[i] = DraftSlotState(status: .hovering, brawlerKey: resolvedKey, confidence: r.matchScore)
+                    select(i, resolvedKey, r.matchScore)
                 }
                 continue
             }
@@ -497,8 +570,17 @@ final class DraftStateTracker {
         for i in 0..<6 {
             let r = readings[i]
             let prev = banSlots[i]
-            guard r.isLocked, let key = r.matchedKey else { continue }
             let id = "b\(i)"
+            // A ban never goes away again: a place that stays plain in the ban phase was read wrongly.
+            let isGone = phase == .ban && !immediate && r.isPlainField && prev.brawlerKey != nil && prev.confidence < 0.999
+            emptyBanStreak[i] = isGone ? emptyBanStreak[i] + 1 : 0
+            if emptyBanStreak[i] >= 5 {
+                banSlots[i] = .empty
+                banVotes.removeValue(forKey: id)
+                emptyBanStreak[i] = 0
+                continue
+            }
+            guard r.isLocked, let key = r.matchedKey else { continue }
 
             // Continuous self-correction on already-locked bans:
             // Never overwrite manual user overrides (1.0), but replace any wrong ban once 3 confirmed frames agree (>= 0.78)!

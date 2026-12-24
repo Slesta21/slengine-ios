@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking // Linux, for the tests
+#endif
 
 /// App identification for slesdrafts.com (Website Build 819–821): every request carries `x-sd-app: ios/<version>`
 /// so Naimy can pause apps or block single app versions server-side (D1 `sd_schalter`). A paused app gets

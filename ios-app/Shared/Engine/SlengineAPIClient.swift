@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking // Linux, for the tests
+#endif
 
 enum SlengineAPIError: LocalizedError {
     case invalidURL
@@ -51,7 +54,9 @@ final class SlengineAPIClient {
         config.timeoutIntervalForResource = 10
         config.httpMaximumConnectionsPerHost = 4
         config.httpShouldUsePipelining = true
+        #if !os(Linux)
         config.waitsForConnectivity = false
+        #endif
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.session = URLSession(configuration: config)

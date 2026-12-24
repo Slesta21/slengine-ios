@@ -1,65 +1,12 @@
 import CoreGraphics
 import Foundation
 
-/// Game rectangle detected inside the video/screenshot frame (in frame pixel coordinates).
-struct GameRect {
-    let x: Double
-    let y: Double
-    let w: Double
-    let h: Double
-    let isWidePhone: Bool
-    let isExactRedBlock: Bool
-
-    func normalized(frameWidth: Int, frameHeight: Int) -> CGRect {
-        let fw = max(1.0, Double(frameWidth))
-        let fh = max(1.0, Double(frameHeight))
-        return CGRect(x: x / fw, y: y / fh, width: w / fw, height: h / fh)
-    }
-}
-
 /// Anchor refinement computed from the 3 red opponent boxes (`anker` in `live-kern.js`).
 struct DraftAnchor {
     let ax: Double
     let bx: Double
     let ay: Double
     let by: Double
-}
-
-struct SlotReading {
-    let isEmpty: Bool
-    let isLocked: Bool
-    let teamColorRatio: Double
-    let greenRatio: Double
-    let matchedKey: String?
-    let matchScore: Float
-    let centerVector: [Float]
-}
-
-struct BanReading {
-    let isEmpty: Bool
-    let isLocked: Bool
-    let redBadgeRatio: Double
-    let matchedKey: String?
-    let matchScore: Float
-    let centerVector: [Float]
-}
-
-struct FrameAnalysisResult {
-    let gameRect: GameRect?
-    let isDraftScreen: Bool
-    let isBanPhase: Bool
-    let isPickPhase: Bool
-    let picks: [SlotReading]               // 0..2 = Blue (own team), 3..5 = Red (opponent)
-    let bans: [BanReading]                 // 0..2 = Blue bans, 3..5 = Red bans
-    let detectedFirstPick: TeamColor?      // From banZiffer, pickZiffer, or 1st locked pick
-    let detectedTurnTeam: TeamColor?       // Who is currently picking
-    let modeColorHint: String?             // From lvModusFarbe on the map header box
-    let mapHeaderNormalizedRect: CGRect?   // Top-left 0...1 rect in the full frame for Vision OCR
-    var blueNameNormalizedRects: [CGRect] = [] // 3 Blue-row player-name strips for automatic own-slot OCR!
-    var mapTextVectors: [[Float]] = []     // 480-dim `schrift()` map-title vectors for instant `bs-live-muster` m/m2 match
-    var mapNameMatch: ReferenceMatch?      // Map name read letter by letter (`MapNameMatcher`), nil = uncertain
-    var diagnosticSummary: String = ""
-    var isTransientFlash: Bool = false   // True during ~1s bright whiteout/transition flashes -> freeze state cleanly!
 }
 
 /// Exact Swift port of `quelle/ld/live-kern.js` (Build 658) + `lvModusFarbe` (Build 651).
@@ -1351,6 +1298,7 @@ final class DraftFrameAnalyzer {
 
             let banDetail = slotColorStdDev(frame: frame, x0: X(r0.0 + 6), y0: Y(r0.1 + 6), x1: X(r0.2 - 6), y1: Y(r0.3 - 6))
             var isEmpty = !hasSym
+            var isPlainField = false
             // In Pick Phase, only read bans with a confirmed 🚫 badge (`live-kern.js` line 366: `f.leer = !f.sym`)
             // so empty red ban slots never turn into ghost Nita bans!
             if !hasSym && isBanPhase {
@@ -1375,6 +1323,7 @@ final class DraftFrameAnalyzer {
                 }
                 let iconRatio = t > 0 ? Double(c) / Double(t) : 0
                 let hasIcon = iconRatio > 0.34 && banDetail >= 23.0
+                isPlainField = t > 0 && iconRatio <= 0.34
                 isEmpty = !hasIcon
             }
 
@@ -1434,7 +1383,8 @@ final class DraftFrameAnalyzer {
                     redBadgeRatio: syRatio,
                     matchedKey: matchedKey,
                     matchScore: matchScore,
-                    centerVector: centerVec
+                    centerVector: centerVec,
+                    isPlainField: isPlainField
                 )
             )
         }
@@ -1471,7 +1421,8 @@ final class DraftFrameAnalyzer {
                 blueNameNormalizedRects: blueNameRects,
                 mapTextVectors: mapTextVectors,
                 mapNameMatch: mapNameMatch,
-                diagnosticSummary: "\(layoutTag) \(w)×\(h) · Ban-Phase · Bans:\(banMatchedCount)/6 · R:\(rotN) B:\(blauN)"
+                diagnosticSummary: "\(layoutTag) \(w)×\(h) · Ban-Phase · Bans:\(banMatchedCount)/6 · R:\(rotN) B:\(blauN)",
+                hasBanHeader: banKopf
             )
         }
 

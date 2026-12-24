@@ -56,6 +56,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var previousEvaluatedDraft: DraftSnapshot?
     private var pickHistory: [PickHistoryEntry] = []
     private var gradesInFlight: Set<String> = []   // team + brawler, see `gradeMissingPicks`
+    private var gradeBasis: [String: String] = [:]
     private var lastSentPayload: LiveBridgePayload?
     private var activeEvalTask: Task<Void, Never>?
     private var bootstrapTask: Task<Void, Never>?
@@ -445,6 +446,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 }
             }
 
+            stateLock.lock()
+            tracker.mySlot = LiveBridgeClient.shared.syncedManualMyBlueSlot ?? detectedMyBlueSlot
+            stateLock.unlock()
             if var snapshot = tracker.update(
                 analysis: analysis,
                 mapResult: mapResult,
@@ -837,6 +841,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
         return pickHistory.filter { ids.contains(Self.historyID($0.brawlerKey, $0.team)) }
     }
 
+    /// What a rating is calculated from. Live, a ban or the First Pick is sometimes read a moment later than the
+    /// picks; the rating is then calculated once more instead of keeping the first number.
+    private static func basis(of before: DraftSnapshot) -> String {
+        "\(before.mapKey)|\(before.firstPick.rawValue)|\(before.bluePicks)|\(before.redPicks)|\(before.bans.sorted())"
+    }
+
     private func gradeMissingPicks(
         in snapshot: DraftSnapshot,
         settings: SlengineSettings,
@@ -847,9 +857,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
     ) {
         stateLock.lock()
         let known = Set(pickHistory.map { Self.historyID($0.brawlerKey, $0.team) })
+        gradeBasis = gradeBasis.filter { known.contains($0.key) || gradesInFlight.contains($0.key) }
         let missing = Self.pickIDs(of: snapshot).filter { pick in
-            !known.contains(pick.id) && !gradesInFlight.contains(pick.id)
-                && snapshot.stateAround(pick: pick.key, team: pick.team) != nil
+            guard !gradesInFlight.contains(pick.id),
+                  let before = snapshot.stateAround(pick: pick.key, team: pick.team)?.before else { return false }
+            let basis = Self.basis(of: before)
+            let old = gradeBasis.updateValue(basis, forKey: pick.id)
+            return !known.contains(pick.id) || (old != nil && old != basis)
         }
         gradesInFlight.formUnion(missing.map(\.id))
         stateLock.unlock()

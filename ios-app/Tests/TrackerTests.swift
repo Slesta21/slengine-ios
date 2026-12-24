@@ -1,0 +1,215 @@
+import Foundation
+
+private func map(_ key: String, _ name: String, _ mode: String) -> MapRecognitionResult {
+    MapRecognitionResult(map: DraftMapInfo(key: key, name: name, modeKey: mode, gamesCount: 0), confidence: 0.9, recognizedText: "")
+}
+
+private let hideout = map("HIDEOUT", "Hideout", "BOUNTY")
+private let safeZone = map("SAFEZONE", "Safe Zone", "HEIST")
+private let noPick = SlotReading(isEmpty: true, isLocked: false, teamColorRatio: 1, greenRatio: 0, matchedKey: nil, matchScore: 0, centerVector: [])
+
+private func locked(_ key: String?, _ score: Float = 0.9) -> SlotReading {
+    SlotReading(isEmpty: false, isLocked: true, teamColorRatio: 0.1, greenRatio: 0.2, matchedKey: key, matchScore: score, centerVector: [])
+}
+
+private func selected(_ key: String?, _ score: Float = 0.85) -> SlotReading {
+    SlotReading(isEmpty: false, isLocked: false, teamColorRatio: 0.1, greenRatio: 0, matchedKey: key, matchScore: score, centerVector: [])
+}
+
+private func noBan(covered: Bool = false) -> BanReading {
+    BanReading(isEmpty: true, isLocked: false, redBadgeRatio: 0, matchedKey: nil, matchScore: 0, centerVector: [], isPlainField: !covered)
+}
+
+private func ban(_ key: String) -> BanReading {
+    BanReading(isEmpty: false, isLocked: true, redBadgeRatio: 0.3, matchedKey: key, matchScore: 0.77, centerVector: [])
+}
+
+private func frame(draft: Bool = true, banPhase: Bool = false, picks: [SlotReading] = [], bans: [BanReading] = [], header: Bool = false) -> FrameAnalysisResult {
+    FrameAnalysisResult(
+        gameRect: nil, isDraftScreen: draft, isBanPhase: draft && banPhase, isPickPhase: draft && !banPhase,
+        picks: picks, bans: bans, detectedFirstPick: nil, detectedTurnTeam: nil, modeColorHint: nil,
+        mapHeaderNormalizedRect: nil, hasBanHeader: header
+    )
+}
+
+private final class Game {
+    let tracker = DraftStateTracker()
+    let keys = ["EMZ", "MOE", "ALLI", "STU", "SPIKE", "JANET"]
+
+    @discardableResult
+    func picks(_ n: Int, _ at: MapRecognitionResult?) -> DraftSnapshot? {
+        tracker.update(analysis: frame(picks: (0..<6).map { $0 < n ? locked(keys[$0], 0.95) : noPick }), mapResult: at)
+    }
+
+    @discardableResult
+    func bans(_ at: MapRecognitionResult?, _ which: [Int: BanReading] = [:], header: Bool = true) -> DraftSnapshot? {
+        tracker.update(analysis: frame(banPhase: true, bans: (0..<6).map { which[$0] ?? noBan() }, header: header), mapResult: at)
+    }
+
+    @discardableResult
+    func sees(_ which: [Int: SlotReading]) -> DraftSnapshot? {
+        tracker.update(analysis: frame(picks: (0..<6).map { which[$0] ?? noPick }), mapResult: hideout)
+    }
+
+    func away(_ n: Int) { for _ in 0..<n { _ = tracker.update(analysis: frame(draft: false), mapResult: nil) } }
+
+    func finish() {
+        for _ in 0..<5 { picks(6, hideout) }
+        expect(tracker.isFinished, true, "draft is complete")
+    }
+}
+
+func runTrackerTests() {
+    test("next draft: three pictures of the bans are enough") {
+        let g = Game()
+        g.finish()
+        g.away(10)
+        for _ in 0..<2 { expect(g.bans(nil)?.phase, .finished) }
+        expect(g.bans(nil)?.mapKey, nil, "not with the old map")
+        let s = g.bans(safeZone)
+        expect(s?.mapKey, "SAFEZONE")
+        expect(s?.phase, .ban)
+        expect(s?.totalPicks, 0)
+    }
+    test("next draft: an unreadable map does not hold the old result for ever") {
+        let g = Game()
+        g.finish()
+        for _ in 0..<7 { g.bans(nil) }
+        expect(g.bans(nil)?.phase, .ban)
+    }
+    test("someone left in the middle") {
+        let g = Game()
+        for _ in 0..<5 { g.picks(3, hideout) }
+        g.away(8)
+        for _ in 0..<3 { g.bans(safeZone) }
+        expect(g.bans(safeZone)?.totalPicks, 0)
+    }
+    test("the final preparation keeps the result") {
+        let g = Game()
+        g.finish()
+        g.away(8)
+        for _ in 0..<80 { expect(g.bans(nil, header: false)?.totalPicks, 6) }
+    }
+    test("a language with another headline still gets its next draft") {
+        let g = Game()
+        g.finish()
+        for _ in 0..<15 { g.bans(nil, header: false) }
+        g.away(60)
+        for _ in 0..<18 { g.bans(safeZone, header: false) }
+        expect(g.bans(safeZone, header: false)?.totalPicks, 0)
+    }
+    test("a flicker in a running draft changes nothing") {
+        let g = Game()
+        for _ in 0..<5 { g.picks(3, hideout) }
+        for _ in 0..<10 { g.bans(nil) }
+        expect(g.picks(3, hideout)?.totalPicks, 3)
+    }
+
+    let nita = [3: ban("NITA"), 4: ban("NITA"), 5: ban("NITA")]
+    test("phantom bans: what was read before the draft is forgotten") {
+        let g = Game()
+        for _ in 0..<8 { g.bans(nil, nita) }
+        g.away(3)
+        expect(g.bans(hideout)?.bans, [])
+    }
+    test("phantom bans: a place that stays empty has no ban") {
+        let g = Game()
+        for _ in 0..<4 { g.bans(hideout, nita) }
+        for _ in 0..<5 { g.bans(hideout, [0: ban("BROCK")]) }
+        expect(g.bans(hideout, [0: ban("BROCK")])?.bans, ["BROCK"])
+    }
+    test("phantom bans: a short gap or our window keeps the ban") {
+        let g = Game()
+        for _ in 0..<3 { g.bans(hideout, [3: ban("MORTIS")]) }
+        for _ in 0..<4 { g.bans(hideout) }
+        expect(g.bans(hideout, [3: ban("MORTIS")])?.redBans, ["MORTIS"])
+        for _ in 0..<20 { g.bans(hideout, [3: noBan(covered: true)]) }
+        expect(g.bans(hideout, [3: noBan(covered: true)])?.redBans, ["MORTIS"])
+    }
+
+    test("selection: follows quick changes") {
+        let g = Game()
+        for k in ["COLT", "MAX", "EDGAR", "VINCE", "COLT"] { expect(g.sees([0: selected(k)])?.hoveringBlue, k) }
+    }
+    test("selection: one bad frame changes nothing") {
+        let g = Game()
+        g.sees([0: selected("COLT")])
+        expect(g.sees([0: selected(nil)])?.hoveringBlue, "COLT")
+        expect(g.sees([0: selected("COLT")])?.hoveringBlue, "COLT")
+        expect(g.sees([0: selected("BO", 0.5)])?.hoveringBlue, "COLT")
+    }
+    test("selection: an unreadable brawler does not keep the rating of the last one") {
+        let g = Game()
+        g.sees([0: selected("COLT")])
+        for _ in 0..<3 { g.sees([0: selected(nil)]) }
+        expect(g.sees([0: selected(nil)])?.hoveringBlue, nil)
+        g.sees([0: selected("MAX")])
+        for _ in 0..<3 { g.sees([0: selected("BO", 0.5)]) }
+        expect(g.sees([0: selected("BO", 0.5)])?.hoveringBlue, nil)
+        for _ in 0..<3 { expect(g.sees([0: locked(nil)])?.bluePicks, [], "not locked as the last one") }
+    }
+    test("selection: two teammates select at once") {
+        let g = Game()
+        g.sees([1: selected("COLT"), 2: selected("MAX")])
+        expect(g.sees([1: selected("COLT"), 2: selected("EDGAR")])?.hoveringBlue, "EDGAR")
+        expect(g.sees([1: selected("COLT"), 2: selected("VINCE")])?.hoveringBlue, "VINCE")
+        expect(g.sees([1: selected("BO"), 2: selected("VINCE")])?.hoveringBlue, "BO")
+    }
+    test("selection: the own place comes first") {
+        let g = Game()
+        g.tracker.mySlot = 2
+        g.sees([1: selected("COLT"), 2: selected("MAX")])
+        expect(g.sees([1: selected("BO"), 2: selected("MAX")])?.hoveringBlue, "MAX")
+        expect(g.sees([1: selected("BO")])?.hoveringBlue, "BO")
+    }
+    test("after any mess the truth wins") {
+        let keys = ["COLT", "MAX", "EDGAR", "VINCE", "BO", "NITA", "BULL", "POCO", "ROSA", "RICO"]
+        var rnd = Dice(seed: 7)
+        for _ in 0..<4_000 {
+            let g = Game()
+            let slot = rnd.next(5)
+            g.tracker.mySlot = slot < 3 ? slot : nil
+            let real = rnd.shuffled(keys)
+            let blue = rnd.next(3), red = rnd.next(3)
+            func done(_ i: Int) -> Bool { i < 3 ? i < blue : i - 3 < red }
+            let start = (0..<6).map { done($0) ? locked(real[$0]) : noPick }
+            func show(_ p: [SlotReading]) -> DraftSnapshot? { g.tracker.update(analysis: frame(picks: p), mapResult: hideout) }
+            for _ in 0..<4 { _ = show(start) }
+            for _ in 0..<(1 + rnd.next(13)) {
+                _ = show((0..<6).map { i in
+                    let k = keys[rnd.next(keys.count)]
+                    switch rnd.next(done(i) ? 12 : 5) {
+                    case 0: return selected(nil)
+                    case 1: return selected(k, 0.5)
+                    case 2: return done(i) ? locked(k, 0.7) : selected(k)
+                    default: return done(i) ? start[i] : (i == blue ? selected(k) : noPick)
+                    }
+                })
+            }
+            let hover = rnd.next(4) > 0 ? real[8] : nil
+            let now = (0..<6).map { i in hover != nil && i == blue ? selected(hover) : start[i] }
+            var s: DraftSnapshot?
+            for _ in 0..<8 { s = show(now) }
+            expect(s?.hoveringBlue, hover)
+            expect(s?.hoveringRed, nil)
+            expect(s?.bluePicks, Array(real.prefix(blue)))
+            expect(s?.redPicks, Array(real[3..<(3 + red)]))
+            if failures > 12 { return }
+        }
+    }
+}
+
+/// Repeatable random numbers.
+struct Dice {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed &* 0x9E37_79B9_7F4A_7C15 | 1 }
+    mutating func next(_ below: Int) -> Int {
+        state ^= state << 13; state ^= state >> 7; state ^= state << 17
+        return Int(state % UInt64(below))
+    }
+    mutating func shuffled<T>(_ list: [T]) -> [T] {
+        var l = list
+        for i in stride(from: l.count - 1, to: 0, by: -1) { l.swapAt(i, next(i + 1)) }
+        return l
+    }
+}
