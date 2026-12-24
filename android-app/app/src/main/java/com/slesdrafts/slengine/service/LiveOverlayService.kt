@@ -586,6 +586,7 @@ class LiveOverlayService : Service() {
             if (nonDraftStreak == 4 || nonDraftStreak == 16) keepTestFrame(nowMs)
             tracker.update(analysis, null)
             if (nonDraftStreak >= 4) publishAreas(null)
+            if (nonDraftStreak == 4) lastRead = "" // the next draft is written to the log again, also on the same screen
             if (nonDraftStreak == 4 && SlengineSessionStore.state.value.readingMap) mainHandler.post { SlengineSessionStore.updateLiveStatus("") }
             return
         }
