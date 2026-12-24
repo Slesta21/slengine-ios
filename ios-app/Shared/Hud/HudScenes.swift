@@ -66,6 +66,9 @@ enum HudScenes {
             d["hoverBlueDeltaText"] = num("+2,8")
         case "done":
             d["phase"] = "finished"
+            for k in ["topPickKey", "topPickName", "topPickWinPercent", "topInstantDeltaText", "topReply", "openCounterKey"] { d[k] = nil }
+            d["topPickReasons"] = [String]()
+            d["alternatives"] = [[String: Any]]()
             d["bluePicks"] = blue + ["GUS"]
             d["redPicks"] = red + ["PEARL"]
             course += [["team": "blau", "key": "GUS", "chance": 0.56], ["team": "rot", "key": "PEARL", "chance": 0.55]]

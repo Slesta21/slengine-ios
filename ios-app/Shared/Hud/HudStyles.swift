@@ -248,7 +248,7 @@ final class HudStyles {
             let size: CGFloat = keys.count > 1 ? 60 : 76
             for (i, k) in keys.enumerated() {
                 let x = cx + (CGFloat(i) - CGFloat(keys.count - 1) / 2) * (size + 4)
-                if !p.figure(k, CGRect(x - size / 2 - 3, 8, x + size / 2 + 3, 100), ground: true) { p.icon(k, .square(x, keys.count > 1 ? 58 : 60, size)) }
+                if !p.figure(k, CGRect(x - size / 2 - 3, 25, x + size / 2 + 3, 103), ground: true) { p.icon(k, .square(x, keys.count > 1 ? 58 : 60, size)) }
             }
             p.tag(m, 6, 6, room: s.width - 60)
             if let v = top.chance { p.percent("chance", v, s.width - 7, 13, 14, HudColor.white, .right) } else if ban { p.text(m.sub, s.width - 7, 13, 14, HudColor.white, .right) }

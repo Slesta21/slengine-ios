@@ -374,9 +374,9 @@ struct OwnRiskNotice: View {
                     .contentShape(Rectangle())
                 }
                 .accessibilityAddTraits(read ? .isSelected : [])
-                Button(action: onAccept) { ActionLabel(text: en ? L("Continue") : "Weiter", primary: true) }
+                Button(action: onAccept) { ActionLabel(text: en ? L("Continue") : "Weiter", primary: read) }
                     .disabled(!read)
-                    .opacity(read ? 1 : 0.35)
+                    .opacity(read ? 1 : 0.6)
             }
             .buttonStyle(.plain)
             .fixedSize(horizontal: false, vertical: true)

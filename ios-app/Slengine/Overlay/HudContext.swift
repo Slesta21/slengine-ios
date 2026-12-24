@@ -212,7 +212,8 @@ enum HudPicture {
 
     private static func draw(_ look: OverlayLook, _ scene: String, _ english: Bool, _ compact: Bool) -> UIImage {
         if look.style == .classic {
-            return FloatingPiPController.classicImage(HudScenes.payload(scene == "rated" || scene == "great" ? "pick" : scene, english: english), compact: compact)
+            let message = HudScenes.all(english: english).first { $0.0 == scene }?.2
+            return FloatingPiPController.classicImage(HudScenes.payload(message == nil ? scene : "pick", english: english), compact: compact, fresh: message)
         }
         let entry = HudScenes.all(english: english).first { $0.0 == scene }!
         let format = UIGraphicsImageRendererFormat()

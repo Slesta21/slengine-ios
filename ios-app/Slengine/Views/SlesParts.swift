@@ -291,6 +291,7 @@ struct Caps: View {
             .tracking(1.4)
             .foregroundStyle(color)
             .lineLimit(1)
+            .minimumScaleFactor(0.75)
     }
 }
 

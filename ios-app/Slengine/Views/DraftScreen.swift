@@ -622,9 +622,13 @@ struct BestMove: View {
                     .frame(width: pair ? 154 : 126, height: 134)
                     .clipped()
                     VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 6) {
-                            GlyphIcon(glyph: .crown, size: 13, color: SlesdraftsTheme.yellow)
-                            Caps(text: eval.activeTeam == .red ? (en ? L("Enemy") : "Gegner") : (en ? L("Best move") : "Bester Zug"), color: SlesdraftsTheme.textSecondary)
+                        let title = Caps(text: eval.activeTeam == .red ? (en ? L("Enemy") : "Gegner") : (en ? L("Best move") : "Bester Zug"), color: SlesdraftsTheme.textSecondary)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 6) {
+                                GlyphIcon(glyph: .crown, size: 13, color: SlesdraftsTheme.yellow)
+                                title
+                            }
+                            title
                         }
                         Text(pickTitle(pick, pair: pair))
                             .font(.sles(pair ? 17 : 22, .bold))

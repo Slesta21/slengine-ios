@@ -62,6 +62,7 @@ enum DemoShots {
         BrawlerPortraitCache.shared.prefetchFigures(keys: blue + red + HudScenes.keys)
         BrawlerPortraitCache.shared.prefetchAllBrawlers()
         BrawlerPortraitCache.shared.prefetchAllMaps()
+        await SlengineAPIClient.shared.loadBanPlansIfNeeded()
         try? await Task.sleep(nanoseconds: 9_000_000_000)
 
         let phone = CGSize(width: 393, height: 2300)
@@ -101,6 +102,7 @@ enum DemoShots {
         }
         let page = CGSize(width: 393, height: 1500)
         await screen("seite-verlauf", vm, page, tab: .history)
+        vm.archiveStore.clearHistory()
         await screen("seite-verlauf-leer", model(0, 0, bans: 0, file: nil, english: true), page, tab: .history)
         await screen("seite-ich", vm, page, tab: .me)
         await screen("seite-ich-an", end, page, tab: .me)
@@ -129,6 +131,9 @@ enum DemoShots {
         BrawlerPortraitCache.shared.prefetch(keys: HudScenes.keys)
         BrawlerPortraitCache.shared.prefetchFigures(keys: HudScenes.keys)
         try? await Task.sleep(nanoseconds: 6_000_000_000)
+        for english in [false, true] {
+            try? HudPicture.strip(english: english).pngData()?.write(to: URL(fileURLWithPath: "\(folder)/streifen-\(english ? "en" : "de").png"))
+        }
         for style in OverlayStyle.allCases {
             for (scene, kind) in [("ban", 0), ("pick", 0), ("duo", 1), ("rated", 0), ("pick", 2), ("done", 0)] {
                 var look = OverlayLook()

@@ -146,7 +146,7 @@ final class FloatingPiPController: NSObject, ObservableObject {
     private static let stills = FloatingPiPController()
 
     /// "Classic" as a still picture for the previews in the app.
-    static func classicImage(_ payload: LiveBridgePayload, compact: Bool) -> UIImage {
+    static func classicImage(_ payload: LiveBridgePayload, compact: Bool, fresh: HudFresh? = nil) -> UIImage {
         let size = CGSize(width: 800, height: compact ? 280 : 456)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -154,7 +154,18 @@ final class FloatingPiPController: NSObject, ObservableObject {
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
             let r = CGRect(origin: .zero, size: size)
             if compact { stills.drawCompactSlesdraftsOverlay(in: r, payload: payload) } else { stills.drawSlesdraftsOverlay(in: r, payload: payload) }
+            if let fresh { stills.drawStillMessage(fresh, in: r, english: payload.english ?? false) }
         }
+    }
+
+    private func drawStillMessage(_ fresh: HudFresh, in rect: CGRect, english: Bool) {
+        currentPayload = .statusOnly(isActive: true, text: "")
+        activeEnglish = english
+        gradeToastKey = fresh.key
+        gradeToastGrade = fresh.grade
+        gradeToastDelta = fresh.delta
+        gradeToastStart = CACurrentMediaTime() - 1 // fully shown
+        drawGradeToastOverlayIfActive(in: rect)
     }
 
     override init() {
