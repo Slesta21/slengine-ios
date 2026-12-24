@@ -57,6 +57,7 @@ import com.slesdrafts.slengine.vision.core.NormRect
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import coil.imageLoader
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -118,6 +119,7 @@ class LiveOverlayService : Service() {
 
     @Volatile
     private var isProcessingFrame = false
+    private var frameBitmap: Bitmap? = null
     private var lastFrameMs = 0L
     private var lastMapOcrMs = 0L
     private var lastPlayerOcrMs = 0L
@@ -187,6 +189,17 @@ class LiveOverlayService : Service() {
                 reanchorOverlayAfterRotation()
             }, 220L)
         }
+    }
+
+    /**
+     * The game lies in front now and needs the memory. A service with a notification never gets the later, stronger
+     * calls, so the pictures of our own pages are dropped as soon as the pages are out of sight.
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        android.util.Log.i("SlengineLive", "trim memory $level")
+        imageLoader.memoryCache?.clear()
+        if (level != TRIM_MEMORY_UI_HIDDEN) hudView?.dropUnusedPictures()
     }
 
     override fun onDestroy() {
@@ -291,14 +304,15 @@ class LiveOverlayService : Service() {
                 val rowStride = plane.rowStride
                 val rowPadding = rowStride - pixelStride * captureW
                 val paddedW = captureW + rowPadding / pixelStride
-                val rawBmp = Bitmap.createBitmap(paddedW, captureH, Bitmap.Config.ARGB_8888)
-                rawBmp.copyPixelsFromBuffer(buffer)
-                if (paddedW != captureW) {
-                    val cropped = Bitmap.createBitmap(rawBmp, 0, 0, captureW, captureH)
-                    rawBmp.recycle()
-                    cropped
-                } else rawBmp
+                // One picture buffer for the whole recording (only one picture is read at a time): a new one five
+                // times a second takes memory away from the game.
+                val raw = frameBitmap?.takeIf { it.width == paddedW && it.height == captureH }
+                    ?: Bitmap.createBitmap(paddedW, captureH, Bitmap.Config.ARGB_8888).also { frameBitmap = it }
+                raw.copyPixelsFromBuffer(buffer)
+                raw
             } catch (_: Exception) {
+                null
+            } catch (_: OutOfMemoryError) {
                 null
             } finally {
                 img.close()
@@ -309,15 +323,14 @@ class LiveOverlayService : Service() {
                 return@setOnImageAvailableListener
             }
 
+            val width = captureW
             visionHandler?.post {
                 try {
-                    processCapturedBitmap(bitmap, now)
+                    processCapturedBitmap(bitmap, width, now)
                 } finally {
-                    if (!bitmap.isRecycled) bitmap.recycle()
                     isProcessingFrame = false
                 }
             } ?: run {
-                bitmap.recycle()
                 isProcessingFrame = false
             }
         }, mainHandler)
@@ -454,11 +467,11 @@ class LiveOverlayService : Service() {
         }
     }
 
-    private fun processCapturedBitmap(bitmap: Bitmap, nowMs: Long) {
+    private fun processCapturedBitmap(bitmap: Bitmap, width: Int, nowMs: Long) {
         // This picture may still show the window at its old place.
         if (!seesThrough && nowMs - lastHudMoveMs < 250L) return
         // The capture is already at analysis size (LiveCaptureSize); never scale it down again.
-        if (!frameBuffer.loadFromBitmap(bitmap, max(captureW, captureH))) return
+        if (!frameBuffer.loadFromBitmap(bitmap, max(width, bitmap.height), width)) return
         val (lockedPicks, lockedBans) = tracker.confirmedExclusions
         checkOwnWindow()
         analyzer.setOcclusion(if (seesThrough) emptyList() else recentWindows.with(hudNormRects, nowMs))
@@ -559,9 +572,14 @@ class LiveOverlayService : Service() {
     @Volatile private var lastHudMoveMs = 0L
     /** Pictures right after a move are skipped; on a still screen this redraw brings the next one. */
     private val redrawAfterMove = Runnable { hudView?.invalidate() }
+    private var lastReconnectMs = 0L
     private val askForPicture = Runnable {
         // If only the game is recorded, redrawing our window brings no picture; connecting the surface again does.
-        if (inPicture?.answer != true && inPicture != null) imageReader?.let { r -> runCatching { virtualDisplay?.surface = null; virtualDisplay?.surface = r.surface } }
+        // Only on a picture that really stands still: doing it again and again would disturb the recorded game.
+        if (inPicture?.answer != true && inPicture != null && SystemClock.elapsedRealtime() - lastReconnectMs > 2_000L) imageReader?.let { r ->
+            lastReconnectMs = SystemClock.elapsedRealtime()
+            runCatching { virtualDisplay?.surface = null; virtualDisplay?.surface = r.surface }
+        }
         hudView?.invalidate()
     }
     /** One line two seconds after the last move, for error reports and the emulator test. */
@@ -1048,6 +1066,7 @@ class LiveOverlayService : Service() {
         relayThread = null
         relayHandler = null
 
+        frameBitmap = null
         tracker.reset()
         analyzer.resetCache()
         SlengineSessionStore.setLiveActive(false, "")

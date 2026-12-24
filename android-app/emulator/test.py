@@ -92,13 +92,16 @@ def install(*a):
 
 
 def overlay_rect():
-    """Left, top, right, bottom of the floating window."""
+    """Left, top, right, bottom of the floating window (the largest one: the lock is a small window above it)."""
+    found = []
     for block in re.split(r"\n\s*Window #\d+ ", sh("dumpsys window windows")):
         if PKG in block.split("\n")[0] and "MainActivity" not in block.split("\n")[0]:
             m = re.search(r"\bm?[fF]rame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", block)
             if m:
-                return list(map(int, m.groups()))
-    raise SystemExit("The floating window was not found")
+                found.append(list(map(int, m.groups())))
+    if not found:
+        raise SystemExit("The floating window was not found")
+    return max(found, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
 
 
 def app():
@@ -222,6 +225,14 @@ def _():
     shot("live-phone-app")
 
 
+def memory(name):
+    """Memory of our app next to the game: too much of it and Android closes the game."""
+    m = re.search(r"TOTAL(?: PSS)?:?\s+(\d+)", sh("dumpsys meminfo " + PKG, check=False))
+    mb = int(m.group(1)) // 1024 if m else -1
+    print("memory", name, mb, "MB")
+    return mb
+
+
 @part("live reads a tablet draft")  # the format changes while Live is running: five picks
 def _():
     sh("wm size 1396x2000; wm density 320")
@@ -234,6 +245,8 @@ def _():
     print("read picks:", found)
     if len(found) < 5:
         raise SystemExit(f"only {found} of 5 picks were read")
+    screen("ipad-pick-knockout-flaringphoenix.jpg", 8)
+    memory("beside the draft")
 
 
 @part("covered pick")  # window dragged onto the open sixth pick: it says so, "Move" makes room, nothing is forgotten
@@ -276,6 +289,7 @@ def _():
     app()
     tap("Draft")
     need("Gem Fort", 10)
+    memory("after all looks")
     if lost:
         raise SystemExit("Windows missing: " + ", ".join(lost))
 

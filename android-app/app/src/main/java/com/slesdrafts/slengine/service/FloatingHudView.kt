@@ -249,7 +249,13 @@ class FloatingHudView(
         super.onDetachedFromWindow()
     }
 
-    private val bitmapCache = object : LruCache<String, Bitmap>(120) {}
+    /** Limited by memory, not by number: the game runs next to it. A full draft with figures needs about half. */
+    private val bitmapCache = object : LruCache<String, Bitmap>(24 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = max(1, value.allocationByteCount / 1024)
+    }
+
+    /** Memory is short: keep the pictures used last. */
+    fun dropUnusedPictures() = bitmapCache.trimToSize(12 * 1024)
     private val inFlight = Collections.synchronizedSet(HashSet<String>())
 
     internal var state: OverlayHudState = OverlayHudState()
@@ -451,9 +457,10 @@ class FloatingHudView(
             prefetchUrl("map:${snap.mapKey}", MapCatalog.imageUrl(snap.mapKey))
         }
         if (eval != null) {
-            if (s.settings.overlayFigures && s.settings.overlayStyle == OverlayStyle.KLASSISCH) {
-                val top = eval.picks.firstOrNull()
-                listOfNotNull(top?.key, top?.partnerKey, eval.bans.firstOrNull()?.key).forEach(::prefetchFigure)
+            if (s.settings.overlayFigures) {
+                // The cards show all three suggestions as figures, the other looks the first one.
+                val n = if (s.settings.overlayStyle == OverlayStyle.KARTEN) 3 else 1
+                (eval.picks.take(n).flatMap { listOfNotNull(it.key, it.partnerKey?.takeIf(String::isNotEmpty)) } + eval.bans.take(n).map { it.key } + listOfNotNull(snap?.hoveringBlue, snap?.hoveringRed)).distinct().forEach(::prefetchFigure)
             }
             eval.picks.firstOrNull()?.lastPickDanger?.let { keys.add(it.counterKey) }
             eval.dangerWarning?.let { keys.add(it.counterKey); it.ownKey?.let(keys::add) }
@@ -476,14 +483,14 @@ class FloatingHudView(
 
     private fun prefetchFigure(key: String) {
         val canon = BrawlerCatalog.canonicalKey(key)
-        prefetchUrl("f:$canon", com.slesdrafts.slengine.model.FigureCatalog.of(canon)?.url, 320)
+        prefetchUrl("f:$canon", com.slesdrafts.slengine.model.FigureCatalog.of(canon)?.url, 400)
     }
 
     private fun prefetchUrl(cacheId: String, url: String?, size: Int = 256) {
         if (url.isNullOrEmpty() || bitmapCache.get(cacheId) != null || !inFlight.add(cacheId)) return
         // Same loader as the app: pictures stay on the phone and show up at once in the next draft.
         context.imageLoader.enqueue(
-            ImageRequest.Builder(context).data(url).allowHardware(false).size(size).target(
+            ImageRequest.Builder(context).data(url).allowHardware(false).size(size).memoryCachePolicy(coil.request.CachePolicy.DISABLED).target(
                 onSuccess = {
                     inFlight.remove(cacheId)
                     bitmapCache.put(cacheId, it.toBitmap())
@@ -874,13 +881,14 @@ class FloatingHudView(
                 textPaint.color = cWhite
             }
             val sub = if (closeArmed) tx("Nochmal tippen beendet Live", "Tap again to stop Live") else if (fresh != null) {
-                BrawlerCatalog.displayName(fresh.brawlerKey) + " · " + fresh.grade.label(eng) + " " + formatPoints(fresh.shownPoints / 100.0) +
-                    (fresh.betterKey?.let { (if (eng) L(" · better: ") else " · besser: ") + BrawlerCatalog.displayName(it) } ?: "")
+                (if (state.settings.overlayNames) BrawlerCatalog.displayName(fresh.brawlerKey) + " · " else "") + fresh.grade.label(eng) + " " + formatPoints(fresh.shownPoints / 100.0) +
+                    (fresh.betterKey?.takeIf { state.settings.overlayNames }?.let { (if (eng) L(" · better: ") else " · besser: ") + BrawlerCatalog.displayName(it) } ?: "")
             } else buildString {
                 append((MapCatalog.mapForKey(snap.mapKey)?.modeDisplayName ?: snap.modeKey))
-                append(" · ")
+                // The ban phase has its own line below.
+                if (snap.phase != DraftPhase.BAN) append(" · ")
                 append(when (snap.phase) {
-                    DraftPhase.BAN -> if (eng) L("Ban Phase") else "Ban-Phase"
+                    DraftPhase.BAN -> ""
                     DraftPhase.FINISHED -> if (eng) L("Draft done") else "Draft fertig"
                     else -> "Pick ${minOf(6, snap.totalPicks + 1)}/6"
                 })
@@ -898,6 +906,25 @@ class FloatingHudView(
 
         // Winrate progress bar across bottom of header
         val barTop = pad + dp(35f)
+        if (snap?.phase == DraftPhase.BAN) {
+            // No picks, no chance yet: how far the bans are.
+            textPaint.textAlign = Paint.Align.LEFT
+            textPaint.textSize = dp(12f)
+            textPaint.color = cYellow
+            val label = tx("Ban-Phase", "Ban Phase")
+            canvas.drawText(label, pad, barTop + dp(5f), textPaint)
+            val from = pad + textPaint.measureText(label) + dp(8f)
+            textPaint.textAlign = Paint.Align.RIGHT
+            textPaint.color = cWhite
+            val done = snap.bans.size.coerceAtMost(6)
+            canvas.drawText("$done/6", w - pad, barTop + dp(5f), textPaint)
+            val step = (w - pad - dp(26f) - from + dp(3f)) / 6f
+            for (i in 0 until 6) {
+                fillPaint.color = if (i < done) cYellow else Color.parseColor("#FF2A2A2E")
+                canvas.drawRoundRect(RectF(from + i * step, barTop, from + (i + 1) * step - dp(3f), barTop + dp(4.5f)), dp(2.25f), dp(2.25f), fillPaint)
+            }
+            return barTop + dp(12f)
+        }
         val bluePct = motion.roll("blue", eval?.bluePercent ?: 50)
         val redPct = 100 - bluePct
         val barLeft = pad + dp(33f)
@@ -1130,8 +1157,10 @@ class FloatingHudView(
 
         textPaint.color = cWhite
         val room = right - textX
+        val named = state.settings.overlayNames
         var y: Float
-        if (hasPartner) {
+        if (!named) y = hero.top + u(62f)
+        else if (hasPartner) {
             val names = listOf(topName, "+ ${top!!.partnerName}")
             fitTextSize(names.maxByOrNull { textPaint.measureText(it) }!!, room, u(23f), u(15f))
             moveText(canvas, "$id name", ellipsize(names[0], room), textX, hero.top + u(65f), below)
@@ -1148,9 +1177,9 @@ class FloatingHudView(
         textPaint.color = cLightMuted
         for (line in reasons.filter { it.isNotEmpty() }.take(2)) {
             if (y > footerTop - u(6f)) break
-            fitTextSize(line, room, u(17f), u(14f))
+            fitTextSize(line, room, u(if (named) 17f else 20f), u(14f))
             say(canvas, ellipsize(line, room), textX, y, textPaint)
-            y += u(20f)
+            y += u(if (named) 20f else 25f)
         }
         if (hasFooter) drawHeroFooter(canvas, RectF(hero.left, footerTop, hero.right, hero.bottom), replies, activeTeam, counter)
         if (panel != null) canvas.restore()
@@ -1243,6 +1272,13 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.LEFT
             // A pair is written on two lines, a single pick with its reason below.
             val second = if (alt.partnerKey != null) "+ ${alt.partnerName}" else alt.reason
+            if (!state.settings.overlayNames) {
+                if (alt.reason.isEmpty()) continue
+                textPaint.color = cLightMuted
+                fitTextSize(alt.reason, nameW, u(16.5f), u(13f))
+                say(canvas, fitReason(alt.reason, nameW), nameX, row.centerY() + u(6f), textPaint)
+                continue
+            }
             val twoLines = second.isNotEmpty() && rowH > u(46f)
             textPaint.color = cWhite
             fitTextSize(alt.name, nameW, u(if (alt.partnerKey != null) 17f else 19f), u(14f))
@@ -1331,7 +1367,7 @@ class FloatingHudView(
                 x += d + u(4f)
             }
             // Alone in the line: with the names.
-            if (counter == null) {
+            if (counter == null && state.settings.overlayNames) {
                 textPaint.textAlign = Paint.Align.LEFT
                 textPaint.color = cWhite
                 textPaint.textSize = size
@@ -1680,9 +1716,11 @@ class FloatingHudView(
         var y = r.centerY() - dp(if (better != null) 17f else 4f)
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.color = cWhite
-        fitTextSize(name, room, dp(18f), dp(12f))
-        say(canvas, ellipsize(name, room), x, y, textPaint)
-        y += dp(18f)
+        if (state.settings.overlayNames) {
+            fitTextSize(name, room, dp(18f), dp(12f))
+            say(canvas, ellipsize(name, room), x, y, textPaint)
+            y += dp(18f)
+        } else y += dp(8f)
         val ic = dp(12f)
         drawGradeIcon(canvas, h.grade, RectF(x, y - dp(10.5f), x + ic, y + dp(1.5f)))
         val text = h.grade.label(eng) + "  " + formatPoints(h.shownPoints / 100.0)
@@ -1698,12 +1736,14 @@ class FloatingHudView(
             val rad = dp(10f)
             val cx = x + textPaint.measureText(label) + dp(5f) + rad
             drawRound(canvas, better, cx, y - dp(4f), rad, cGreen)
+            if (state.settings.overlayNames) {
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.color = cWhite
             val left = cx + rad + dp(5f)
             val betterName = BrawlerCatalog.displayName(better)
             fitTextSize(betterName, r.right - dp(8f) - left, dp(11.5f), dp(8.5f))
             say(canvas, ellipsize(betterName, r.right - dp(8f) - left), left, y, textPaint)
+            }
         }
         canvas.restoreToCount(layer)
     }
@@ -1806,28 +1846,30 @@ class FloatingHudView(
         textPaint.color = cWhite
         textPaint.textSize = dp(14f)
         val title = if (!best?.partnerName.isNullOrEmpty()) "$topName + ${best!!.partnerName}" else topName
-        say(canvas, ellipsize(title, rx - lx - dp(4f)), lx, cy + dp(19f), textPaint)
+        // Without the name, the number moves to the middle.
+        val base = cy + dp(if (state.settings.overlayNames) 37f else 27f)
+        if (state.settings.overlayNames) say(canvas, ellipsize(title, rx - lx - dp(4f)), lx, cy + dp(19f), textPaint)
         textPaint.textSize = dp(13f)
         if (best != null) {
             val before = if (eval!!.activeTeam == TeamColor.RED) 1.0 - eval.blueWinChance else eval.blueWinChance
             val g = formatPoints(best.shownChance - before)
             textPaint.color = if (g.startsWith("\u2212")) cRed else cGreen
-            say(canvas, g, lx, cy + dp(37f), textPaint)
+            say(canvas, g, lx, base, textPaint)
             val gw = textPaint.measureText(g)
             textPaint.color = cLightMuted
             textPaint.textSize = dp(10.5f)
             var nx = lx + gw + dp(8f)
             for (k in best.replies) if (nx + dp(20f) < rx) {
-                drawRound(canvas, k, nx + dp(9f), cy + dp(32f), dp(9f), otherColor(eval.activeTeam))
+                drawRound(canvas, k, nx + dp(9f), base - dp(5f), dp(9f), otherColor(eval.activeTeam))
                 nx += dp(21f)
             }
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.color = cLightMuted
             textPaint.textSize = dp(10.5f)
-            if (best.replies.isEmpty() && eval.activeTeam == TeamColor.RED) say(canvas, ellipsize(tx("Gegner", "Enemy"), rx - lx - gw - dp(10f)), lx + gw + dp(6f), cy + dp(37f), textPaint)
+            if (best.replies.isEmpty() && eval.activeTeam == TeamColor.RED) say(canvas, ellipsize(tx("Gegner", "Enemy"), rx - lx - gw - dp(10f)), lx + gw + dp(6f), base, textPaint)
         } else {
             textPaint.color = cYellow
-            say(canvas, tx("Bester Ban", "Best ban"), lx, cy + dp(37f), textPaint)
+            say(canvas, tx("Bester Ban", "Best ban"), lx, base, textPaint)
         }
     }
 

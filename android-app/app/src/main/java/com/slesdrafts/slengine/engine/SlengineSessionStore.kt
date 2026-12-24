@@ -582,6 +582,7 @@ object SlengineSessionStore {
             put("favorites", JSONArray(s.favoriteBrawlerKeys))
             put("compactOverlay", s.compactOverlay)
             put("overlayFigures", s.overlayFigures)
+            put("overlayNames", s.overlayNames)
             put("pickMessage", s.pickMessage)
             put("tapThrough", s.tapThrough)
             put("seeThrough", s.seeThrough)
@@ -611,6 +612,7 @@ object SlengineSessionStore {
                 favoriteBrawlerKeys = favs,
                 compactOverlay = o.optBoolean("compactOverlay", false),
                 overlayFigures = o.optBoolean("overlayFigures", false),
+                overlayNames = o.optBoolean("overlayNames", true),
                 pickMessage = o.optBoolean("pickMessage", true),
                 tapThrough = o.optBoolean("tapThrough", false),
                 seeThrough = o.optBoolean("seeThrough", false),

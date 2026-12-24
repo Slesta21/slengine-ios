@@ -73,7 +73,8 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                     )
                     Text("${Math.round(scale * 100)} %", color = SlesColors.TextSecondary, fontSize = 13.sp)
                 }
-                if (style == OverlayStyle.KLASSISCH) Segmented(listOf(t("Flache Icons", "Flat icons"), t("3D-Figuren", "3D figures")), if (settings.overlayFigures) 1 else 0, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(overlayFigures = i == 1) } }
+                Segmented(listOf(t("Flache Icons", "Flat icons"), t("3D-Figuren", "3D figures")), if (settings.overlayFigures) 1 else 0, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(overlayFigures = i == 1) } }
+                ToggleRow(t("Brawler-Namen", "Brawler names"), settings.overlayNames) { v -> onUpdate { it.copy(overlayNames = v) } }
                 ToggleRow(t("Meldung nach jedem Pick", "Message after each pick"), settings.pickMessage) { v -> onUpdate { it.copy(pickMessage = v) } }
                 ToggleRow(t("Durchtippen", "Tap through"), settings.tapThrough) { v -> onUpdate { it.copy(tapThrough = v) } }
                 if (android.os.Build.VERSION.SDK_INT >= 34) {

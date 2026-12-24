@@ -327,6 +327,8 @@ data class SlengineSettings(
     val compactOverlay: Boolean = false,
     /** Floating window: full-body figures instead of the flat icons at the suggestion. */
     val overlayFigures: Boolean = false,
+    /** Floating window: names of the brawlers next to their pictures. */
+    val overlayNames: Boolean = true,
     /** Floating window: short message with the rating after every pick. */
     val pickMessage: Boolean = true,
     /** Floating window: taps go through it into the game, only its small lock can be touched. */

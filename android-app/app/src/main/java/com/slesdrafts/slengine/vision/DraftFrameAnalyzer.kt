@@ -16,14 +16,17 @@ class ArgbFrameBuffer {
     var width: Int = 0
     var height: Int = 0
 
-    fun loadFromBitmap(src: Bitmap, maxWidth: Int = 960): Boolean {
-        val sw = src.width
+    /** [contentWidth]: pixels per row that belong to the picture, the rest is padding of the recording. */
+    fun loadFromBitmap(src: Bitmap, maxWidth: Int = 960, contentWidth: Int = src.width): Boolean {
+        val sw = min(contentWidth, src.width)
         val sh = src.height
         if (sw < 64 || sh < 64) return false
         val scale = min(1.0, maxWidth.toDouble() / max(sw, sh).toDouble())
         val tw = max(1, (sw * scale).roundToInt())
         val th = max(1, (sh * scale).roundToInt())
-        val bmp = if (tw != sw || th != sh) Bitmap.createScaledBitmap(src, tw, th, true) else src
+        val bmp = if (tw != sw || th != sh) (if (sw == src.width) src else Bitmap.createBitmap(src, 0, 0, sw, sh)).let { cut ->
+            Bitmap.createScaledBitmap(cut, tw, th, true).also { if (cut !== src) cut.recycle() }
+        } else src
         val needed = tw * th
         if (pixels.size != needed) pixels = IntArray(needed)
         bmp.getPixels(pixels, 0, tw, 0, 0, tw, th)

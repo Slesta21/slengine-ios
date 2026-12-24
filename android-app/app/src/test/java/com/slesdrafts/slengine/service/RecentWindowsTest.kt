@@ -28,4 +28,14 @@ class RecentWindowsTest {
         w.left(emptyList(), 1000)
         assertEquals(emptyList<NormRect>(), w.with(emptyList(), 1001))
     }
+
+    /** Dragged slowly in small steps: every place on the way is remembered in full, also the last one. */
+    @Test
+    fun smallStepsLeaveNoGap() {
+        val r = RecentWindows()
+        for (i in 0..5) r.left(listOf(NormRect(0.10 + i * 0.005, 0.50 - i * 0.005, 0.4, 0.3)), 1_000L + i * 16)
+        val old = r.with(emptyList(), 1_200L)
+        for (i in 0..5) assertTrue("step $i", old.any { it.x <= 0.10 + i * 0.005 + 1e-9 && it.y <= 0.50 - i * 0.005 + 1e-9 &&
+            it.x + it.width >= 0.50 + i * 0.005 - 1e-9 && it.y + it.height >= 0.80 - i * 0.005 - 1e-9 })
+    }
 }

@@ -169,6 +169,18 @@ class HudStylesTest {
         for (tab in 1..2) for (i in listOf(0, 1, 2, 4)) shot("karten-${states[i].first}-$tab", view(OverlayStyle.KARTEN, states[i].second) { tapAt(this, 278f, 33f + tab * 67f) })
     }
 
+    /** Every look with figures and without names, and what the ban phase looks like. */
+    @Test fun figuresAndNames() {
+        for (style in OverlayStyle.entries) for ((name, s, before) in states) {
+            fun shots(kind: String, change: (SlengineSettings) -> SlengineSettings) =
+                shot("$kind-${style.id}-$name", view(style, s.copy(settings = change(s.settings)), before?.let { it.copy(settings = change(it.settings)) }))
+            if (name == "ban") shots("flach") { it }
+            if (name in listOf("solo", "duo", "ban")) shots("figur") { it.copy(overlayFigures = true) }
+            if (name in listOf("solo", "duo", "ban", "gegner", "auswahl", "meldung")) shots("ohne") { it.copy(overlayNames = false) }
+            if (name in listOf("duo", "ban")) shots("beides") { it.copy(overlayFigures = true, overlayNames = false) }
+        }
+    }
+
     private fun tapAt(v: FloatingHudView, x: Float, y: Float) {
         windows(v) // the places of the buttons come from the last picture
         val d = v.resources.displayMetrics.density
@@ -311,6 +323,8 @@ class HudStylesTest {
     @Test fun everyChangeEndsCleanB() = everyChange(true, listOf(OverlayStyle.KLASSISCH))
     @Test fun everyChangeEndsCleanC() = everyChange(false, listOf(OverlayStyle.KARTEN, OverlayStyle.UEBERTRAGUNG))
     @Test fun everyChangeEndsCleanD() = everyChange(false, OverlayStyle.entries.filter { it !in listOf(OverlayStyle.KLASSISCH, OverlayStyle.KARTEN, OverlayStyle.UEBERTRAGUNG) })
+    @Test fun everyChangeEndsCleanE() = everyChange(true, listOf(OverlayStyle.KARTEN, OverlayStyle.UEBERTRAGUNG))
+    @Test fun everyChangeEndsCleanF() = everyChange(true, OverlayStyle.entries.filter { it !in listOf(OverlayStyle.KLASSISCH, OverlayStyle.KARTEN, OverlayStyle.UEBERTRAGUNG) })
 
     @Test fun sizeAndMenu() {
         val asked = ArrayList<Pair<Int, Int>>()
