@@ -193,8 +193,13 @@ if os.path.exists("old.apk") and GROUP in ("", "start"):
         install("-r", APK)
         app()
         need("Before you start|Start live|Live starten", 60)  # who comes from a version without the notice gets it now
-        if find("Before you start", 2):
-            tap("I have read this and use Slengine at my own risk."); tap("Continue")
+        for _ in range(5):  # right after the update a slow emulator can miss one of the two taps
+            if not find("Before you start", 3):
+                break
+            box = [n for n in nodes() if n.get("checkable") == "true"]
+            if not box or box[0].get("checked") != "true":
+                tap("I have read this and use Slengine at my own risk.")
+            tap("Continue")
         need("Start live|Live starten", 60)
         shot("updated")
     adb("uninstall", PKG, check=False)
@@ -496,33 +501,8 @@ def live_log():
     return adb("logcat", "-d", "-s", "SlengineLive", check=False)
 
 
-@part("screens of other devices")  # the format changes while Live is running, as after turning, unfolding or another resolution
-def _():
-    bad = []
-    # Xiaomi Pad 7, 16:10, 4:3, foldable opened, 16:9, 18:9, 20:9 small, 21:9 (short side x long side, density)
-    for w, h, d in ((2136, 3200, 400), (1200, 1920, 280), (800, 1280, 200), (1536, 2048, 320), (1840, 2208, 420),
-                    (1080, 1920, 420), (1080, 2160, 440), (720, 1600, 300), (1080, 2520, 420)):
-        sh(f"wm size {w}x{h}; wm density {d}")
-        screen("match", 4)
-        adb("logcat", "-c", check=False)
-        screen("ipad-pick-knockout-flaringphoenix.jpg", 3)
-        end = time.time() + 15
-        while time.time() < end and "reads FLARINGPHOENIX" not in live_log():
-            time.sleep(1)
-        time.sleep(2)
-        shot(f"device-{w}x{h}")
-        if "reads FLARINGPHOENIX" not in live_log():
-            bad.append(f"{w}x{h}")
-            print(f"-- {w}x{h}:\n" + live_log()[-1500:])
-        else:
-            print(f"{w}x{h}: read")
-    sh("wm size 923x2000; wm density 370")
-    if bad:
-        raise SystemExit("Not read on: " + ", ".join(bad))
-
-
 @part("nothing to see says so")
-def _():
+def _():  # before any draft, so the window is there to say it
     sh("wm size 2136x3200; wm density 400")
     screen("match", 4)
     adb("logcat", "-c", check=False)
@@ -547,6 +527,32 @@ def _():
         sh("input swipe 1000 2400 1000 1600 300"); time.sleep(1)
     shot("error-report")
     tap("Copy error report"); need("Copied", 5)
+
+
+@part("screens of other devices")  # the format changes while Live is running, as after turning, unfolding or another resolution
+def _():
+    bad = []
+    # Xiaomi Pad 7, 16:10, 4:3, foldable opened, 16:9, 18:9, 20:9 small, 21:9 (short side x long side, density)
+    for w, h, d in ((2136, 3200, 400), (1200, 1920, 280), (800, 1280, 200), (1536, 2048, 320), (1840, 2208, 420),
+                    (1080, 1920, 420), (1080, 2160, 440), (720, 1600, 300), (1080, 2520, 420)):
+        screen("match", 3)  # first away from the last draft: it would be read in the new size before the log is emptied
+        sh(f"wm size {w}x{h}; wm density {d}")
+        screen("match", 4)
+        adb("logcat", "-c", check=False)
+        screen("ipad-pick-knockout-flaringphoenix.jpg", 3)
+        end = time.time() + 15
+        while time.time() < end and "reads FLARINGPHOENIX" not in live_log():
+            time.sleep(1)
+        time.sleep(2)
+        shot(f"device-{w}x{h}")
+        if "reads FLARINGPHOENIX" not in live_log():
+            bad.append(f"{w}x{h}")
+            print(f"-- {w}x{h}:\n" + live_log()[-1500:])
+        else:
+            print(f"{w}x{h}: read")
+    sh("wm size 923x2000; wm density 370")
+    if bad:
+        raise SystemExit("Not read on: " + ", ".join(bad))
 
 
 @part("hidden during the match")  # the draft is over: the window goes; the next draft: it is back
