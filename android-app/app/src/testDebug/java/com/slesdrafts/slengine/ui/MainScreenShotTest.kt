@@ -264,9 +264,9 @@ class MainScreenShotTest {
             assertEquals(look, s.overlayStyle)
             if (look == OverlayStyle.UEBERTRAGUNG) picture("stil")
             tap("Anzeige", "Display")
-            tap("3D-Figuren", "3D figures"); tap("Ohne Namen", "Without names")
+            tap("Mix", "Mix"); assertTrue(s.overlayFigures && s.overlayMix); tap("Brawler-Farben", "Brawler colors"); assertTrue(s.overlayColors); picture("mix-${look.id}"); tap("Brawler-Farben", "Brawler colors"); tap("3D", "3D"); assertTrue(s.overlayFigures && !s.overlayMix); tap("Ohne Namen", "Without names")
             if (look == OverlayStyle.SOCKEL) picture("anzeige") else settle()
-            tap("Flache Icons", "Flat icons"); tap("Mit Namen", "With names")
+            tap("Flach", "Flat"); tap("Mit Namen", "With names")
         }
         tap("Verhalten", "Behavior")
         tap("Durchtippen", "Tap through"); assertTrue(s.tapThrough); picture("verhalten")

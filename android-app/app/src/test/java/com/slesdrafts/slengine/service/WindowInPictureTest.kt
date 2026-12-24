@@ -39,4 +39,14 @@ class WindowInPictureTest {
         }
         assertEquals(true, WindowInPicture.vote(window, mixed))
     }
+
+    /** Dark red and blue teams with light names on them: neither dark nor light places alone decide. */
+    @Test fun darkTeamsBehindTheWindow() {
+        val teams = IntArray(4000) { i -> if (i / 7 % 5 == 0) white else if (i < 2000) 0xFFA00A00.toInt() else 0xFF1450DC.toInt() }
+        assertEquals(false, WindowInPicture.vote(window, teams))
+    }
+
+    @Test fun anEvenScreenSaysNothing() {
+        assertNull(WindowInPicture.vote(window, IntArray(4000) { black }))
+    }
 }

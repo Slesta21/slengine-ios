@@ -142,6 +142,8 @@ class FloatingHudView(
             styles.draw(it, w / k, h / k)
         }
         canvas.restore()
+        // In the largest of the windows; the look "In game" has no size of its own.
+        if (finger != null && !wholeScreen && index == parts().indices.maxBy { i -> parts()[i].let { it.width() * it.height() } }) drawSize(canvas, part.width().toFloat(), part.height().toFloat())
         if (index == 0) (styles.menuAt ?: ((w / k - 15f) to 15f)).let { placeLock(it.first * k, it.second * k) }
     }
 
@@ -296,20 +298,55 @@ class FloatingHudView(
         override fun onScaleBegin(detector: android.view.ScaleGestureDetector): Boolean {
             if (isMinimized) return false
             isPinching = true
+            startSizing()
             return true
         }
         override fun onScale(detector: android.view.ScaleGestureDetector): Boolean {
-            applyScale(uiScale * detector.scaleFactor)
+            sizeBy(detector.scaleFactor)
             return true
         }
         override fun onScaleEnd(detector: android.view.ScaleGestureDetector) {
-            persistScale()
+            endSizing()
         }
     })
 
+    /** Where the fingers are; the size itself holds on at 100 %. Null while nobody resizes. */
+    private var finger: Float? = null
+
+    private fun startSizing() { finger = state.settings.overlayStyle.fingerOf(uiScale); invalidate() }
+
+    private fun sizeBy(factor: Float) {
+        val look = state.settings.overlayStyle
+        val f = ((finger ?: look.fingerOf(uiScale)) * factor).coerceIn(MIN_SCALE, MAX_SCALE)
+        finger = f
+        val before = look.percentOf(uiScale)
+        applyScale(look.sizeOf(f))
+        if (before != 100 && look.percentOf(uiScale) == 100) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+    }
+
+    private fun endSizing() { finger = null; persistScale(); invalidate() }
+
+    /** The size in the middle of the window while it changes; white at exactly 100 %. */
+    private fun drawSize(canvas: Canvas, w: Float, h: Float) {
+        if (finger == null) return
+        val p = state.settings.overlayStyle.percentOf(uiScale)
+        val d = density
+        val r = RectF(w / 2 - 38f * d, h / 2 - 18f * d, w / 2 + 38f * d, h / 2 + 18f * d)
+        fillPaint.color = if (p == 100) cWhite else Color.BLACK
+        canvas.drawRoundRect(r, 18f * d, 18f * d, fillPaint)
+        strokePaint.color = cHairline
+        strokePaint.strokeWidth = d
+        canvas.drawRoundRect(r, 18f * d, 18f * d, strokePaint)
+        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textSize = 16f * d
+        textPaint.color = if (p == 100) Color.BLACK else cWhite
+        canvas.drawText("$p %", w / 2, h / 2 + 5.8f * d, textPaint)
+        textPaint.textAlign = Paint.Align.LEFT
+    }
+
     private fun applyScale(newScale: Float) {
         val sc = newScale.coerceIn(MIN_SCALE, MAX_SCALE)
-        if (abs(sc - uiScale) < 0.005f) return
+        if (abs(sc - uiScale) < 0.001f) return
         uiScale = sc
         val (w, h) = desiredSizePx()
         onSizeChangedNeeded(w, h)
@@ -321,6 +358,51 @@ class FloatingHudView(
     fun setScale(newScale: Float) {
         applyScale(newScale)
         persistScale()
+    }
+
+    /** One step of the menu: 5 % on, always through 100. */
+    internal fun step(by: Int) {
+        val look = state.settings.overlayStyle
+        val p = look.percentOf(uiScale)
+        val next = if (by > 0) (p / 5 + 1) * 5 else ((p + 4) / 5 - 1) * 5
+        setScale(look.defaultScale * next / 100f)
+    }
+
+    /** The colour behind the brawler in the flat icon. */
+    internal fun iconColor(key: String): Int = iconColors[key] ?: bitmapCache.get("b:$key")?.takeIf { it.config != Bitmap.Config.HARDWARE && it.width > 8 }?.let { b ->
+        // The most frequent colour along the top and the sides. Outlines, white, grey and skin count less.
+        val steps = List(20) { it / 20f + .025f }
+        val groups = LinkedHashMap<Int, Float>()
+        for ((x, y) in steps.map { it to .04f } + steps.map { .04f to it } + steps.map { .96f to it }) {
+            val p = b.getPixel((x * b.width).toInt(), (y * b.height).toInt())
+            if (Color.alpha(p) <= 200) continue
+            val hi = maxOf(Color.red(p), Color.green(p), Color.blue(p))
+            val spread = hi - minOf(Color.red(p), Color.green(p), Color.blue(p))
+            val weight = if (hi < 50 || spread < 26) .3f else if (spread < hi * .35f) .55f else 1f
+            val near = groups.keys.firstOrNull { abs(Color.red(it) - Color.red(p)) + abs(Color.green(it) - Color.green(p)) + abs(Color.blue(it) - Color.blue(p)) < 60 }
+            groups[near ?: p] = (groups[near ?: p] ?: 0f) + weight
+        }
+        groups.maxByOrNull { it.value }?.key?.let { c ->
+            // Black would vanish on the black panel.
+            (if (maxOf(Color.red(c), Color.green(c), Color.blue(c)) < 44) Color.rgb(44, 44, 50) else c).also { iconColors[key] = it }
+        }
+    } ?: Color.parseColor("#FF1F1F22")
+    private val iconColors = HashMap<String, Int>()
+
+    /** The flat icon, on request in a frame of its own colour. One picture, so that every transition stays the same. */
+    internal fun portrait(key: String): Bitmap? {
+        val b = bitmapCache.get("b:$key") ?: return null
+        if (!state.settings.overlayColors) return b
+        bitmapCache.get("c:$key")?.let { return it }
+        val n = 192f
+        val out = Bitmap.createBitmap(n.toInt(), n.toInt(), Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(iconColor(key))
+        val r = RectF(n * .14f, n * .14f, n * .86f, n * .86f)
+        c.clipPath(Path().apply { addRoundRect(r, n * .13f, n * .13f, Path.Direction.CW) })
+        c.drawBitmap(b, null, r, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        bitmapCache.put("c:$key", out)
+        return out
     }
 
     private fun persistScale() {
@@ -388,6 +470,8 @@ class FloatingHudView(
         } else if (newState.pickHistory.isEmpty()) freshGrade = null
         val compactChanged = (state.settings.compactOverlay != newState.settings.compactOverlay)
         val styleChanged = state.settings.overlayStyle != newState.settings.overlayStyle
+        // The windows themselves carry how much shines through.
+        if (state.settings.tapFade != newState.settings.tapFade) { removeCallbacks(touchMode); post(touchMode) }
         state = newState
         motion.ownPick = ownPick()
         if (styleChanged) {
@@ -519,6 +603,7 @@ class FloatingHudView(
                 isDragging = false
                 isPinching = false
                 isResizing = !isMinimized && !styled && resizeGripRect.contains(event.x, event.y)
+                if (isResizing) startSizing()
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -536,7 +621,7 @@ class FloatingHudView(
                 if (isResizing) {
                     // Grip: right/down = bigger, left/up = smaller, relative to the current card width.
                     val cw = max(1f, width.toFloat())
-                    applyScale(uiScale * (cw + (dx + dy) / 2f) / cw)
+                    sizeBy((cw + (dx + dy) / 2f) / cw)
                     lastRawX = event.rawX
                     lastRawY = event.rawY
                     return true
@@ -553,14 +638,14 @@ class FloatingHudView(
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                if (isResizing || isPinching) persistScale()
+                if (isResizing || isPinching) endSizing()
                 isResizing = false
                 isPinching = false
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 if (isResizing || isPinching) {
-                    persistScale()
+                    endSizing()
                     isResizing = false
                     isPinching = false
                     return true
@@ -705,6 +790,7 @@ class FloatingHudView(
             return
         }
         motion.play(canvas, width, height, dp(1f)) { drawClassic(it, w, h) }
+        drawSize(canvas, w, h)
     }
 
     private fun drawClassic(canvas: Canvas, w: Float, h: Float) {
@@ -916,7 +1002,7 @@ class FloatingHudView(
             // No picks, no chance yet: how far the bans are.
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.textSize = dp(12f)
-            textPaint.color = cYellow
+            textPaint.color = cRed
             val label = tx("Ban-Phase", "Ban Phase")
             canvas.drawText(label, pad, barTop + dp(5f), textPaint)
             val from = pad + textPaint.measureText(label) + dp(8f)
@@ -926,7 +1012,7 @@ class FloatingHudView(
             canvas.drawText("$done/6", w - pad, barTop + dp(5f), textPaint)
             val step = (w - pad - dp(26f) - from + dp(3f)) / 6f
             for (i in 0 until 6) {
-                fillPaint.color = if (i < done) cYellow else Color.parseColor("#FF2A2A2E")
+                fillPaint.color = if (i < done) cRed else Color.parseColor("#FF2A2A2E")
                 canvas.drawRoundRect(RectF(from + i * step, barTop, from + (i + 1) * step - dp(3f), barTop + dp(4.5f)), dp(2.25f), dp(2.25f), fillPaint)
             }
             return barTop + dp(12f)
@@ -1089,7 +1175,7 @@ class FloatingHudView(
         val hasPartner = top != null && snap!!.isDoublePickTurn && !top.partnerKey.isNullOrEmpty()
 
         val (eyebrow, eyeColor) = when {
-            isBanPhase -> tx("Bester Ban", "Best ban") to cYellow
+            isBanPhase -> tx("Bester Ban", "Best ban") to cRed
             activeTeam == TeamColor.RED -> tx("Gegner am Zug", "Enemy turn") to cRed
             snap!!.myBlueSlot != null && !snap.isMyOwnPickTurn -> tx("Mate am Zug", "Teammate's turn") to cBlue
             else -> (tx("Du bist dran", "Your turn") + (if (state.settings.onlyPower11) " · P11" else "") + (if (state.settings.onlyFavorites) " · Fav" else "")) to cGreen
@@ -1210,7 +1296,7 @@ class FloatingHudView(
 
     private fun movePortrait(canvas: Canvas, id: String, key: String, name: String, r: RectF, radius: Float, below: Float = 0f) {
         val g = motion.glide(id, floatArrayOf(r.left, r.top, r.right, r.bottom, radius), floatArrayOf(r.left, r.top + below, r.right, r.bottom + below, radius))
-        moving.add { motion.part = id; drawRoundedBitmap(canvas, bitmapCache.get("b:$key"), RectF(g[0], g[1], g[2], g[3]), g[4], cSurface, name.take(2)); motion.part = null }
+        moving.add { motion.part = id; drawRoundedBitmap(canvas, portrait(key), RectF(g[0], g[1], g[2], g[3]), g[4], cSurface, name.take(2)); motion.part = null }
     }
 
     /** #2 – #4 in one list. */
@@ -1222,7 +1308,7 @@ class FloatingHudView(
         class Alt(val key: String, val name: String, val partnerKey: String?, val partnerName: String?, val value: String, val valueColor: Int, val reason: String, val replies: List<String>)
         val altCount = if (list.height() < u(150f)) 2 else 3
         val alts: List<Alt> = if (isBanPhase) {
-            bans.drop(1).take(altCount).map { Alt(it.key, it.displayName, null, null, "", cYellow, it.reason, emptyList()) }
+            bans.drop(1).take(altCount).map { Alt(it.key, it.displayName, null, null, "", cRed, it.reason, emptyList()) }
         } else {
             picks.drop(1).take(altCount).map {
                 val v = com.slesdrafts.slengine.model.pointsOf(picks, it, teamBefore)
@@ -1308,7 +1394,7 @@ class FloatingHudView(
     /** Small round portrait with a ring. */
     private fun drawRound(canvas: Canvas, key: String, cx: Float, cy: Float, radius: Float, ring: Int) {
         val k = BrawlerCatalog.canonicalKey(key)
-        drawRoundedBitmap(canvas, bitmapCache.get("b:$k"), RectF(cx - radius, cy - radius, cx + radius, cy + radius), radius, cSurface, k.take(2))
+        drawRoundedBitmap(canvas, portrait(k), RectF(cx - radius, cy - radius, cx + radius, cy + radius), radius, cSurface, k.take(2))
         strokePaint.color = ring
         strokePaint.strokeWidth = dp(1.1f)
         canvas.drawCircle(cx, cy, radius, strokePaint)
@@ -1322,10 +1408,17 @@ class FloatingHudView(
         if (bmp == null || f == null) {
             val s = min(r.width() - u(16f), r.height() - u(20f))
             val box = RectF(r.centerX() - s / 2f, r.centerY() - s / 2f, r.centerX() + s / 2f, r.centerY() + s / 2f)
-            drawRoundedBitmap(canvas, bitmapCache.get("b:$k"), box, u(16f), cSurface, name.take(2))
+            drawRoundedBitmap(canvas, portrait(k), box, u(16f), cSurface, name.take(2))
             return
         }
-        motion.figure(bmp to f, r.centerX(), r.bottom, dp(1f)) { (b, f), a ->
+        motion.figure(Triple(bmp, f, if (state.settings.overlayMix || state.settings.overlayColors) iconColor(k) else null), r.centerX(), r.bottom, dp(1f)) { (b, f, color), a ->
+            if (color != null && state.settings.overlayMix) return@figure drawMix(canvas, b, f, color, RectF(r.left, r.top, r.right, r.bottom - u(8f)), a, fillPaint, imgPaint)
+            if (color != null) {
+                fillPaint.color = color
+                fillPaint.alpha = (a * 255).toInt()
+                canvas.drawRoundRect(RectF(r.left + u(2f), r.top + u(2f), r.right - u(2f), r.bottom - u(4f)), u(14f), u(14f), fillPaint)
+                fillPaint.alpha = 255
+            }
             val scale = minOf(r.height() / 610f, r.height() / f.height, r.width() * 1.12f / f.width)
             val w = f.width * scale
             val h = f.height * scale
@@ -1333,6 +1426,14 @@ class FloatingHudView(
             canvas.drawBitmap(b, null, RectF(r.centerX() - w / 2f, r.bottom - h, r.centerX() + w / 2f, r.bottom), imgPaint)
             imgPaint.alpha = 255
         }
+    }
+
+    /** Only the picture of the best pick, for choosing between flat, mix and 3D. */
+    internal fun drawSample(canvas: Canvas, r: RectF) {
+        val best = state.evaluation?.picks?.firstOrNull() ?: return
+        if (state.settings.overlayFigures) return drawFigure(canvas, best.key, best.displayName, RectF(r.left, r.top + r.height() * .04f, r.right, r.bottom - if (state.settings.overlayMix) r.height() * .06f else 0f))
+        val s = min(r.width(), r.height()) * .72f
+        drawRoundedBitmap(canvas, portrait(BrawlerCatalog.canonicalKey(best.key)), RectF(r.centerX() - s / 2, r.centerY() - s / 2, r.centerX() + s / 2, r.centerY() + s / 2), s * .2f, cSurface, best.displayName.take(2))
     }
 
     /** Below the pick: what the other team most likely takes next, and the strongest counter that is still free. */
@@ -1611,7 +1712,7 @@ class FloatingHudView(
                 val r = RectF(bx, by, bx + banSize, by + banSize)
                 if (i < bans.size) {
                     val k = BrawlerCatalog.canonicalKey(bans[i])
-                    drawRoundedBitmap(canvas, bitmapCache.get("b:$k"), r, dp(10f), cBg, k.take(2))
+                    drawRoundedBitmap(canvas, portrait(k), r, dp(10f), cBg, k.take(2))
                     drawBanBadge(canvas, r.right - banSize * 0.2f, r.bottom - banSize * 0.2f, banSize * 0.2f)
                 } else {
                     fillPaint.color = cBg
@@ -1638,7 +1739,7 @@ class FloatingHudView(
 
             if (i < picks.size) {
                 val k = BrawlerCatalog.canonicalKey(picks[i])
-                drawRoundedBitmap(canvas, bitmapCache.get("b:$k"), sRect, dp(10f), cBg, k.take(2), own = isMy)
+                drawRoundedBitmap(canvas, portrait(k), sRect, dp(10f), cBg, k.take(2), own = isMy)
                 if (isMy) {
                     drawTinyBadge(canvas, sRect.left + dp(2f), sRect.top + dp(2f), if (eng) L("YOU") else "DU", cWhite, Color.BLACK)
                 }
@@ -1658,7 +1759,7 @@ class FloatingHudView(
                 }
             } else if (i == picks.size && !hovering.isNullOrEmpty()) {
                 val k = BrawlerCatalog.canonicalKey(hovering)
-                drawRoundedBitmap(canvas, bitmapCache.get("b:$k"), sRect, dp(10f), cBg, k.take(2))
+                drawRoundedBitmap(canvas, portrait(k), sRect, dp(10f), cBg, k.take(2))
                 // Only selected so far: dashed frame, already with its rating.
                 strokePaint.color = cWhite
                 strokePaint.strokeWidth = dp(1.5f)
@@ -1692,7 +1793,7 @@ class FloatingHudView(
             val br = RectF(banX, banStartY + i * (miniS + dp(2f)), banX + miniS, banStartY + i * (miniS + dp(2f)) + miniS)
             if (i < bans.size) {
                 val k = BrawlerCatalog.canonicalKey(bans[i])
-                drawRoundedBitmap(canvas, bitmapCache.get("b:$k"), br, dp(5f), cBg, k.take(2))
+                drawRoundedBitmap(canvas, portrait(k), br, dp(5f), cBg, k.take(2))
                 // Ban badge in the corner like the game (the old stroke across the face hid the brawler).
                 drawBanBadge(canvas, br.right - miniS * 0.22f, br.bottom - miniS * 0.22f, miniS * 0.24f)
             } else {
@@ -1830,11 +1931,11 @@ class FloatingHudView(
         val topKey = best?.key ?: bans.first().key
         val topName = best?.displayName ?: bans.first().displayName
         val p1 = RectF(pad, cy, pad + pSize, cy + pSize)
-        drawRoundedBitmap(canvas, bitmapCache.get("b:$topKey"), p1, dp(9f), cSurface, topName.take(2))
+        drawRoundedBitmap(canvas, portrait(topKey), p1, dp(9f), cSurface, topName.take(2))
         var lx = p1.right + dp(8f)
         if (!best?.partnerKey.isNullOrEmpty()) {
             val p2 = RectF(p1.right + dp(3f), cy, p1.right + dp(3f) + pSize, cy + pSize)
-            drawRoundedBitmap(canvas, bitmapCache.get("b:${best!!.partnerKey}"), p2, dp(9f), cSurface, (best.partnerName ?: "?").take(2))
+            drawRoundedBitmap(canvas, portrait(best!!.partnerKey!!), p2, dp(9f), cSurface, (best.partnerName ?: "?").take(2))
             lx = p2.right + dp(8f)
         }
         // Alternatives on the right side
@@ -1842,7 +1943,7 @@ class FloatingHudView(
         for ((key, name) in (if (best != null) picks.drop(1).take(3).map { it.key to it.displayName } else bans.drop(1).take(3).map { it.key to it.displayName }).reversed()) {
             val s = dp(34f)
             rx -= s
-            drawRoundedBitmap(canvas, bitmapCache.get("b:$key"), RectF(rx, cy + dp(5f), rx + s, cy + dp(5f) + s), dp(8f), cSurface, name.take(2))
+            drawRoundedBitmap(canvas, portrait(key), RectF(rx, cy + dp(5f), rx + s, cy + dp(5f) + s), dp(8f), cSurface, name.take(2))
             rx -= dp(5f)
         }
         textPaint.textAlign = Paint.Align.LEFT
@@ -1871,7 +1972,7 @@ class FloatingHudView(
             textPaint.textSize = dp(10.5f)
             if (best.replies.isEmpty() && eval.activeTeam == TeamColor.RED) say(canvas, ellipsize(tx("Gegner", "Enemy"), rx - lx - gw - dp(10f)), lx + gw + dp(6f), base, textPaint)
         } else {
-            textPaint.color = cYellow
+            textPaint.color = cRed
             say(canvas, tx("Bester Ban", "Best ban"), lx, base, textPaint)
         }
     }

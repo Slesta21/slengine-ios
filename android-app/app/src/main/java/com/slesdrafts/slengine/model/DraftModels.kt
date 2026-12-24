@@ -310,6 +310,30 @@ enum class OverlayStyle(val id: String, val labelDe: String, val labelEn: String
 
     val next get() = entries[(ordinal + 1) % entries.size]
 
+    /** The size as shown to the user: 100 is how this look is meant to be. */
+    fun percentOf(scale: Float) = Math.round(scale / defaultScale * 100)
+
+    /**
+     * Any size can be chosen, but 100 % holds on for a moment. [fingerOf] is where the finger is for a size, [sizeOf]
+     * the size for the finger: around 100 % nothing changes, beside it every size can still be reached.
+     */
+    fun sizeOf(finger: Float): Float {
+        val p = finger / defaultScale - 1f
+        val end = (if (p > 0) MAX_SCALE else MIN_SCALE) / defaultScale - 1f
+        val beyond = kotlin.math.abs(p) - HOLD
+        if (beyond <= 0f) return defaultScale
+        val share = (beyond / (kotlin.math.abs(end) - HOLD)).coerceAtMost(1f)
+        return (defaultScale * Math.round((1f + end * share) * 100) / 100f).coerceIn(MIN_SCALE, MAX_SCALE)
+    }
+
+    fun fingerOf(size: Float): Float {
+        val p = size / defaultScale - 1f
+        if (kotlin.math.abs(p) < .005f) return defaultScale
+        val end = kotlin.math.abs((if (p > 0) MAX_SCALE else MIN_SCALE) / defaultScale - 1f)
+        val way = HOLD + kotlin.math.abs(p) / end * (end - HOLD)
+        return (defaultScale * (1f + if (p > 0) way else -way)).coerceIn(MIN_SCALE, MAX_SCALE)
+    }
+
     /** Where the size is stored (`slengine_hud`): every look has its own. */
     val scaleKey get() = if (this == KLASSISCH) "hud_scale" else "hud_scale_$id"
     val defaultScale get() = if (this == KLASSISCH) 0.82f else 1f
@@ -317,6 +341,7 @@ enum class OverlayStyle(val id: String, val labelDe: String, val labelEn: String
     companion object {
         const val MIN_SCALE = 0.55f
         const val MAX_SCALE = 1.35f
+        private const val HOLD = .045f
         fun of(id: String?) = entries.firstOrNull { it.id == id } ?: KLASSISCH
     }
 }
@@ -335,12 +360,18 @@ data class SlengineSettings(
     val compactOverlay: Boolean = false,
     /** Floating window: full-body figures instead of the flat icons at the suggestion. */
     val overlayFigures: Boolean = false,
+    /** Together with [overlayFigures]: the figure leans out of the coloured tile of the flat icon. */
+    val overlayMix: Boolean = false,
+    /** Floating window: every brawler in the colour of its own icon, as a frame or behind the figure. */
+    val overlayColors: Boolean = false,
     /** Floating window: names of the brawlers next to their pictures. */
     val overlayNames: Boolean = true,
     /** Floating window: short message with the rating after every pick. */
     val pickMessage: Boolean = true,
     /** Floating window: taps go through it into the game, only its small lock can be touched. */
     val tapThrough: Boolean = false,
+    /** How much of the game shines through the window while taps go through it, in per cent. */
+    val tapFade: Int = MIN_FADE,
     /** Android 14+: Live may record a single app; then our window is not in the picture and hides nothing. */
     val seeThrough: Boolean = false,
     /** For slow phones: the floating window and its pictures in the app change at once, without transitions. */
@@ -348,6 +379,12 @@ data class SlengineSettings(
     val overlayStyle: OverlayStyle = OverlayStyle.KLASSISCH
 ) {
     val language: String get() = if (!english) "de" else if (lang != "de" && SlesLang.all.any { it.first == lang }) lang else "en"
+
+    companion object {
+        /** Android 12+ lets a tap through a window only if at least this much shines through. */
+        const val MIN_FADE = 20
+        const val MAX_FADE = 70
+    }
 
     fun withLanguage(code: String) = copy(english = code != "de", lang = code)
 }

@@ -26,23 +26,27 @@ class WindowInPicture {
     companion object {
         private const val VOTES = 3
 
-        /** Light texts and dark surfaces are judged apart: a dark screen alone looks like our dark surfaces. */
+        /**
+         * How alike the two patterns are (correlation of the brightness). Counting dark and light places apart left most
+         * places over the dark red and blue teams undecided. On a real draft: 0.97 with the window, at most 0.16 without.
+         */
         fun vote(window: IntArray, picture: IntArray): Boolean? {
-            var dark = 0; var darkSame = 0; var light = 0; var lightSame = 0
+            var n = 0; var light = 0
+            var sa = 0.0; var sb = 0.0; var saa = 0.0; var sbb = 0.0; var sab = 0.0
             for (i in window.indices) {
                 if (window[i] ushr 24 < 230) continue
-                val a = luma(window[i])
-                val b = luma(picture[i])
-                if (a < 60) { dark++; if (b < 110) darkSame++ } else if (a > 150) { light++; if (b > 95) lightSame++ }
+                val a = luma(window[i]).toDouble()
+                val b = luma(picture[i]).toDouble()
+                if (a > 150) light++
+                n++; sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b
             }
-            if (dark < 200 || light < 30) return null
-            val d = darkSame.toDouble() / dark
-            val l = lightSame.toDouble() / light
-            return when {
-                d >= 0.85 && l >= 0.6 -> true
-                d <= 0.6 || l <= 0.15 -> false
-                else -> null
-            }
+            if (n < 230 || light < 30) return null
+            val va = saa / n - sa / n * (sa / n)
+            val vb = sbb / n - sb / n * (sb / n)
+            // An even area (loading screen) says nothing.
+            if (va < 20 || vb < 20) return null
+            val alike = (sab / n - sa / n * (sb / n)) / kotlin.math.sqrt(va * vb)
+            return if (alike >= 0.6) true else if (alike <= 0.35) false else null
         }
 
         private fun luma(c: Int) = ((c shr 16 and 255) * 299 + (c shr 8 and 255) * 587 + (c and 255) * 114) / 1000

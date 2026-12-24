@@ -259,6 +259,9 @@ class HudStylesTest {
             if (name == "ban") shots("flach") { it }
             if (name in listOf("solo", "duo", "ban")) shots("figur") { it.copy(overlayFigures = true) }
             if (name in listOf("solo", "duo", "ban", "gegner", "auswahl", "meldung")) shots("ohne") { it.copy(overlayNames = false) }
+            if (name in listOf("solo", "duo", "ban")) shots("mix") { it.copy(overlayFigures = true, overlayMix = true) }
+            if (name in listOf("solo", "ban")) shots("farbe") { it.copy(overlayColors = true) }
+            if (name in listOf("solo", "duo")) shots("farbe3d") { it.copy(overlayColors = true, overlayFigures = true) }
             if (name in listOf("duo", "ban")) shots("beides") { it.copy(overlayFigures = true, overlayNames = false) }
         }
     }
@@ -330,6 +333,43 @@ class HudStylesTest {
             v.drawLock(c, v.lockSpot.width().toFloat(), v.lockSpot.height().toFloat())
             File(dir, "schloss-${style.id}.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
+    }
+
+    /** Pulled with the corner: 100 % holds on, every other size stays possible, and the menu steps through 100. */
+    @Test fun size() {
+        for (style in OverlayStyle.entries) {
+            assertEquals(100, style.percentOf(style.defaultScale))
+            var last = 0f
+            var held = 0
+            for (i in 0..800) {
+                val s = style.sizeOf(OverlayStyle.MIN_SCALE + i / 1000f)
+                assertTrue("$style $i", s >= last)
+                if (style.percentOf(s) == 100) { held++; assertEquals(style.defaultScale, s, 0f) }
+                last = s
+            }
+            assertTrue("$style held $held", held in 55..110)
+            assertEquals(OverlayStyle.MAX_SCALE, last, .006f)
+            assertEquals(OverlayStyle.MIN_SCALE, style.sizeOf(OverlayStyle.MIN_SCALE), .006f)
+            for (p in 72..134) { val s = style.defaultScale * p / 100; if (s in OverlayStyle.MIN_SCALE..OverlayStyle.MAX_SCALE) assertEquals("$style $p", p, style.percentOf(style.sizeOf(style.fingerOf(s)))) }
+        }
+        val v = view(OverlayStyle.KLASSISCH, states[0].second)
+        v.setScale(OverlayStyle.KLASSISCH.defaultScale * .8f)
+        val seen = ArrayList<Int>()
+        fun at() = OverlayStyle.KLASSISCH.percentOf(v.scale)
+        val d = v.resources.displayMetrics.density
+        windows(v)
+        val (w, h) = v.desiredSizePx()
+        fun touch(a: Int, x: Float) = v.dispatchTouchEvent(MotionEvent.obtain(0, 0, a, x, h - 5 * d, 0))
+        touch(MotionEvent.ACTION_DOWN, w - 5 * d)
+        for (i in 1..120) { touch(MotionEvent.ACTION_MOVE, w - 5 * d + i * 2 * d); seen.add(at()); if (i == 20) shot("groesse-frei", v) }
+        assertTrue("$seen", seen.count { it == 100 } >= 5 && seen.any { it in 85..98 } && seen.any { it in 102..115 })
+        while (at() > 100) touch(MotionEvent.ACTION_MOVE, w - 5 * d + (240 - 2 * seen.size.also { seen.add(at()) } + 240) * d)
+        assertEquals(100, at())
+        shot("groesse-100", v)
+        touch(MotionEvent.ACTION_UP, w.toFloat())
+        assertEquals(OverlayStyle.KLASSISCH.defaultScale, v.prefs.getFloat("hud_scale", 0f), 0f)
+        v.setScale(OverlayStyle.KLASSISCH.defaultScale * .93f)
+        v.step(1); assertEquals(95, at()); v.step(1); assertEquals(100, at()); v.step(1); assertEquals(105, at()); v.step(-1); assertEquals(100, at()); v.step(-1); assertEquals(95, at())
     }
 
     /** From one suggestion to the next: only what changes moves, and the window never gets a hole. */

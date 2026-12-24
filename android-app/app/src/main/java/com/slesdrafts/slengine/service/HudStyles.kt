@@ -127,6 +127,9 @@ internal class HudStyles(private val hud: FloatingHudView) {
     private val named get() = hud.state.settings.overlayNames
     /** The suggestion is a full-body figure. */
     private val figures get() = hud.state.settings.overlayFigures
+    private val colors get() = hud.state.settings.overlayColors
+    /** The figure leans out of the tile of its flat icon. */
+    private val mix get() = figures && hud.state.settings.overlayMix
     private val fresh: PickHistoryEntry? get() = hud.freshGrade
 
     // ── What to show ──
@@ -156,8 +159,8 @@ internal class HudStyles(private val hud: FloatingHudView) {
             return HudModel(HudModel.Mode.WAIT, title, sub, "", white, false, blueNow, emptyList(), null, busy)
         }
         if (ban) {
-            val moves = eval!!.bans.take(3).map { HudMove(it.key, it.displayName, null, null, tx("Ban", "Ban"), 0.0, yellow, null, emptyList(), it.reason.substringBefore(" · ")) }
-            return HudModel(HudModel.Mode.BAN, tx("Ban-Phase", "Ban Phase"), "${snap!!.bans.size.coerceAtMost(6)}/6", tx("Ban-Phase", "Ban Phase"), yellow, false, blueNow, moves, null)
+            val moves = eval!!.bans.take(3).map { HudMove(it.key, it.displayName, null, null, tx("Ban", "Ban"), 0.0, red, null, emptyList(), it.reason.substringBefore(" · ")) }
+            return HudModel(HudModel.Mode.BAN, tx("Ban-Phase", "Ban Phase"), "${snap!!.bans.size.coerceAtMost(6)}/6", tx("Ban-Phase", "Ban Phase"), red, false, blueNow, moves, null)
         }
         val enemy = eval!!.activeTeam == TeamColor.RED
         val before = if (enemy) 1.0 - eval.blueWinChance else eval.blueWinChance
@@ -309,7 +312,8 @@ internal class HudStyles(private val hud: FloatingHudView) {
 
     private fun picture(key: String, clip: Path, r: RectF, focusY: Float = .3f, alpha: Int = 255, radius: Float = 0f, skew: Float = 0f, remark: Boolean = false, own: Boolean = false) {
         val k = BrawlerCatalog.canonicalKey(key)
-        val bmp = hud.bitmap("b:$k")
+        // Cut to a band the frame would be lost, so there it stays the plain picture.
+        val bmp = if (skew == 0f) hud.portrait(k) else hud.bitmap("b:$k")
         c.save()
         c.clipPath(clip)
         if (alpha > 0) c.drawColor(el)
@@ -331,11 +335,19 @@ internal class HudStyles(private val hud: FloatingHudView) {
      * The full-body figure on the lower edge of [r], all brawlers in the same scale. With [zoom] above 1 it comes closer
      * and the legs end at the edge. False until its picture is loaded: then the caller shows the portrait.
      */
-    private fun figure(key: String, r: RectF, zoom: Float = 1f): Boolean {
+    private fun figure(key: String, r: RectF, zoom: Float = 1f, tile: Boolean = mix || colors): Boolean {
         val k = BrawlerCatalog.canonicalKey(key)
         val bmp = hud.bitmap("f:$k") ?: return false
         val f = FigureCatalog.of(k) ?: return false
-        hud.motion.figure(bmp to f, r.centerX(), r.bottom, 1f) { (b, f), a ->
+        // Fading over, the old picture is drawn by the new call: both kinds have the same shape and bring their own look.
+        hud.motion.figure(Triple(bmp, f, if (tile) hud.iconColor(k) else null), r.centerX(), r.bottom, 1f) { (b, f, color), a ->
+            if (color != null && mix) return@figure drawMix(c, b, f, color, r, a, fill, image)
+            if (color != null) {
+                fill.color = color
+                fill.alpha = (a * 255).toInt()
+                c.drawRoundRect(RectF(r.left + 1f, r.top + 1f, r.right - 1f, r.bottom - 1f), 9f, 9f, fill)
+                fill.alpha = 255
+            }
             val s = min(r.height() / max(610f, f.height), r.width() * 1.15f / f.width) * zoom
             val top = r.bottom - min(r.height(), f.height * s)
             image.alpha = (a * 255).toInt()
@@ -427,10 +439,10 @@ internal class HudStyles(private val hud: FloatingHudView) {
             val more = RectF(r.right - w, r.top, r.right, r.bottom)
             button(less, Glyph.Minus, false)
             button(more, Glyph.Plus, false)
-            percent((hud.scale * 100).let(Math::round), r.centerX(), r.centerY(), 15f, white, Paint.Align.CENTER)
+            percent(style.percentOf(hud.scale), r.centerX(), r.centerY(), 15f, white, Paint.Align.CENTER)
             hits.add(Hit(RectF(less.right, r.top, more.left, r.bottom)) { setMenu(false) })
-            hits.add(Hit(less, keepMenu { hud.setScale(hud.scale - .05f) }))
-            hits.add(Hit(more, keepMenu { hud.setScale(hud.scale + .05f) }))
+            hits.add(Hit(less, keepMenu { hud.step(-1) }))
+            hits.add(Hit(more, keepMenu { hud.step(1) }))
             return
         }
         class Button(val glyph: Glyph?, val on: Boolean, val act: () -> Unit)
@@ -692,7 +704,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
                 banned(bar.left + 9f, cy - 19f, 18f, 2f, true)
                 val x = bar.left + 80f
                 val start = drawColumns(columns(m, bar.height()), inner, inner.right - x - 60f)
-                text(if (dock && named) m.top.name else tx("Bester Ban", "Best ban"), x, cy - 8f, 14f, if (dock && named) white else yellow, room = start - x - 6f)
+                text(if (dock && named) m.top.name else tx("Bester Ban", "Best ban"), x, cy - 8f, 14f, if (dock && named) white else red, room = start - x - 6f)
                 text(m.top.reason, x, cy + 9f, 11.5f, muted, room = start - x - 6f, face = bold)
             }
             else -> {
@@ -803,7 +815,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
                 if (elo != null) text(elo, 51f, 116f, 12f, muted, room = 118f, face = bold)
             }
             m.mode == HudModel.Mode.BAN -> {
-                text(m.title, 51f, 58f, 17f, yellow, room = 120f)
+                text(m.title, 51f, 58f, 17f, red, room = 120f)
                 banned(51f, 71f, 18f, 1.8f, false)
                 text(if (named) m.top.name else tx("Bester Ban", "Best ban"), 51f, 103f, 14f, white, room = 120f)
                 text(if (named) tx("Bester Ban", "Best ban") else m.top.reason, 51f, 119f, 11f, muted, room = 120f, face = bold)
@@ -947,11 +959,11 @@ internal class HudStyles(private val hud: FloatingHudView) {
             if (stands) {
                 fill.color = bg
                 c.drawRect(p.left, p.top, p.right, p.bottom + 1.5f, fill)
-                fill.color = el
+                fill.color = if (mix || colors) hud.iconColor(BrawlerCatalog.canonicalKey(k)) else el
                 c.drawRect(p, fill)
                 c.save()
                 c.clipRect(p)
-                figure(k, RectF(p.left + 2f, p.top + 5f, p.right - 2f, p.bottom), if (v.keys.size > 1) 1.5f else 1.12f)
+                figure(k, RectF(p.left + 2f, p.top + 5f, p.right - 2f, p.bottom), if (v.keys.size > 1) 1.5f else 1.12f, tile = false)
                 c.restore()
             } else picture(k, Path().apply { addRect(p, Path.Direction.CW) }, p, .32f, remark = true)
             if (named && first > .02f) {
@@ -1156,7 +1168,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         val list = tabs(m)
         list.forEachIndexed { i, t ->
             val w = tabW(t)
-            plate(x, w, 0f, 28f, if (i == 0) (if (m.enemy) red else if (m.mode == HudModel.Mode.BAN) yellow else white) else bg)
+            plate(x, w, 0f, 28f, if (i == 0) (if (m.enemy || m.mode == HudModel.Mode.BAN) red else white) else bg)
             var tx0 = at(x, 14f) + 10f
             t.grade?.let { gradeIcon(it, tx0 + 6f, 14f, 12f); tx0 += 16f }
             text(t.label, tx0, 14f, 13f, if (i == 0) ink else if (t.color != 0) t.color else if (t.grade != null) t.grade.colorHex.toInt() else white)
@@ -1199,11 +1211,11 @@ internal class HudStyles(private val hud: FloatingHudView) {
         top.keys.forEachIndexed { i, k ->
             val foot = if (named) 24f else 0f
             if (figures && hud.bitmap("f:" + BrawlerCatalog.canonicalKey(k)) != null) {
-                plate(x, pw, y0, h, el)
+                plate(x, pw, y0, h, if (mix || colors) hud.iconColor(BrawlerCatalog.canonicalKey(k)) else el)
                 c.save()
                 c.clipPath(slanted(x, pw, y0, h))
                 val mid = at(x + pw / 2, y0 + (h - foot) / 2)
-                figure(k, RectF(mid - pw / 2, y0 + 4f, mid + pw / 2, y0 + h - foot), if (named) 1.7f else 1.45f)
+                figure(k, RectF(mid - pw / 2, y0 + 4f, mid + pw / 2, y0 + h - foot), if (named) 1.7f else 1.45f, tile = false)
                 c.restore()
             } else head(k, x, pw, y0, h, .34f)
             if (named) {
@@ -1217,7 +1229,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         val vw = altX - 2f - x
         plate(x, vw, y0, h, bg)
         val vx = at(x + vw / 2, y0 + 38f)
-        if (m.mode == HudModel.Mode.BAN) text(tx("Bester Ban", "Best ban"), vx, y0 + 38f, 28f, yellow, Paint.Align.CENTER, vw - 14f, .5f)
+        if (m.mode == HudModel.Mode.BAN) text(tx("Bester Ban", "Best ban"), vx, y0 + 38f, 28f, red, Paint.Align.CENTER, vw - 14f, .5f)
         else text(top.gain, vx, y0 + 38f, 46f, top.color, Paint.Align.CENTER, vw - 14f, .5f)
         if (top.reason.isNotEmpty()) text(top.reason, at(x + vw / 2, y0 + 78f), y0 + 78f, 12f, white, Paint.Align.CENTER, vw - 14f, .8f, bold)
         m.moves.drop(1).forEachIndexed { i, a ->
@@ -1472,7 +1484,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             m.mode == HudModel.Mode.BAN -> {
                 val top = ey - 60f
                 part(RectF(w - 140f, top - 30f, w - 4f, top - 4f)) {
-                    box(it, 8f, yellow)
+                    box(it, 8f, red)
                     text(m.sub, it.right - 9f, it.centerY(), 13f, ink, Paint.Align.RIGHT)
                     text(m.title, it.left + 9f, it.centerY(), 13f, ink, room = it.width() - 50f)
                 }
@@ -1481,7 +1493,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
                     if (!(figures && figure(m.top.key, RectF(it.left + 3f, it.top + 2f, it.left + 51f, it.bottom - 1f)))) icon(m.top.key, square(it.left + 27f, it.centerY(), 44f))
                     val x = it.left + 56f
                     if (named) text(m.top.name, x, it.centerY() - 8f, 13.5f, white, room = it.right - x - 5f)
-                    text(tx("Bester Ban", "Best ban"), x, it.centerY() + if (named) 10f else 0f, if (named) 11.5f else 13f, yellow, room = it.right - x - 5f, face = bold)
+                    text(tx("Bester Ban", "Best ban"), x, it.centerY() + if (named) 10f else 0f, if (named) 11.5f else 13f, red, room = it.right - x - 5f, face = bold)
                 }
                 m.moves.drop(1).forEachIndexed { i, v ->
                     val r = if (named) RectF(w - 140f, top + 58f + i * 42f, w - 4f, top + 96f + i * 42f) else RectF(w - 140f + i * 70f, top + 58f, w - 74f + i * 70f, top + 104f)
@@ -1504,4 +1516,28 @@ internal class HudStyles(private val hud: FloatingHudView) {
         }
         return items
     }
+}
+
+/**
+ * Between flat and 3D: the coloured tile of the flat icon at the bottom of [r], the figure in it from the chest up,
+ * its head above the edge.
+ */
+internal fun drawMix(c: Canvas, b: android.graphics.Bitmap, f: com.slesdrafts.slengine.model.FigureCatalog.Figure, color: Int, r: RectF, alpha: Float, fill: Paint, image: Paint) {
+    val s = min(r.width() * .92f, r.height() * .8f)
+    val t = RectF(r.centerX() - s / 2, r.bottom - s, r.centerX() + s / 2, r.bottom)
+    val q = s * .2f
+    val a = (alpha * 255).toInt()
+    fill.color = color
+    fill.alpha = a
+    c.drawRoundRect(t, q, q, fill)
+    val top = t.bottom - s * 1.22f
+    val k = min(s * 1.95f / f.height, s * 1.6f / f.width)
+    c.save()
+    // Rounded at the bottom like the tile, open above it.
+    c.clipPath(Path().apply { addRoundRect(RectF(t.left, top - s, t.right, t.bottom), q, q, Path.Direction.CW) })
+    image.alpha = a
+    c.drawBitmap(b, null, RectF(r.centerX() - f.width * k / 2, top, r.centerX() + f.width * k / 2, top + f.height * k), image)
+    image.alpha = 255
+    c.restore()
+    fill.alpha = 255
 }

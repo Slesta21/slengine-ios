@@ -2,6 +2,10 @@ package com.slesdrafts.slengine.ui
 
 import android.animation.ValueAnimator
 import android.os.Build
+import android.view.HapticFeedbackConstants
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -99,10 +103,15 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                 item("size") { SizeCard(style, scale, covered, { scale = it }) { resize(it) } }
                 item("pictures") {
                     Group(t("Vorschläge", "Suggestions")) {
-                        Pair2(
-                            { m -> ChoiceCard(t("Flache Icons", "Flat icons"), !settings.overlayFigures, m, settings.copy(overlayFigures = false), scale) { onUpdate { it.copy(overlayFigures = false) } } },
-                            { m -> ChoiceCard(t("3D-Figuren", "3D figures"), settings.overlayFigures, m, settings.copy(overlayFigures = true), scale) { onUpdate { it.copy(overlayFigures = true) } } },
-                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for ((label, figures, mix) in listOf(Triple(t("Flach", "Flat"), false, false), Triple("Mix", true, true), Triple("3D", true, false))) {
+                                val on = settings.overlayFigures == figures && (!figures || settings.overlayMix == mix)
+                                ChoiceCard(label, on, Modifier.weight(1f), settings.copy(overlayFigures = figures, overlayMix = mix), scale, true) { onUpdate { it.copy(overlayFigures = figures, overlayMix = mix) } }
+                            }
+                        }
+                        Card(padding = 0.dp, gap = 0.dp) {
+                            SwitchRow(t("Brawler-Farben", "Brawler colors"), t("Jeder Brawler bekommt seine eigene Farbe als Rahmen.", "Every brawler gets a frame in its own color."), settings.overlayColors) { v -> onUpdate { it.copy(overlayColors = v) } }
+                        }
                     }
                 }
                 item("names") {
@@ -124,6 +133,7 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                     SwitchRow(t("Durchtippen", "Tap through"), t("Tipper gehen durch das Fenster ins Spiel. Zum Bedienen auf das Schloss am Fenster tippen.", "Taps go through the window into the game. To use the window, tap its lock."), settings.tapThrough, Tag.Recommended) { v ->
                         onUpdate { it.copy(tapThrough = v) }; play(v, PreviewScene.Tap)
                     }
+                    if (settings.tapThrough) FadeRow(settings.tapFade) { v -> onUpdate { it.copy(tapFade = v) }; play(true, PreviewScene.Tap) }
                     if (Build.VERSION.SDK_INT >= 34) {
                         Hairline()
                         SwitchRow(
@@ -148,20 +158,46 @@ private fun SizeCard(style: OverlayStyle, scale: Float, covered: Int, onMove: (F
         if (covered > 0) Text(t("Verdeckt", "Covers") + " $covered %", color = SlesColors.TextSecondary, fontSize = 13.sp)
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Slider(
-            scale, onMove, Modifier.weight(1f).semantics { contentDescription = label },
-            valueRange = OverlayStyle.MIN_SCALE..OverlayStyle.MAX_SCALE,
-            onValueChangeFinished = { onSet(scale) },
-            colors = SliderDefaults.colors(thumbColor = SlesColors.TextPrimary, activeTrackColor = SlesColors.TextPrimary, inactiveTrackColor = SlesColors.Hairline),
-        )
-        val usual = kotlin.math.abs(scale - style.defaultScale) < .005f
-        Text(if (usual) "Standard" else "${Math.round(scale * 100)} %", color = if (usual) SlesColors.TextSecondary else SlesColors.TextPrimary, fontSize = 13.sp,
-            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !usual, onClickLabel = "Standard") { onSet(style.defaultScale) }.padding(vertical = 8.dp))
+        val view = LocalView.current
+        val percent = style.percentOf(scale)
+        val span = OverlayStyle.MAX_SCALE - OverlayStyle.MIN_SCALE
+        Box(Modifier.weight(1f)) {
+            // The mark of 100 %, where the slider holds on.
+            Box(Modifier.matchParentSize().padding(horizontal = 1.dp), contentAlignment = BiasAlignment((style.defaultScale - OverlayStyle.MIN_SCALE) / span * 2 - 1, 0f)) {
+                Box(Modifier.size(2.dp, 26.dp).background(SlesColors.TextSecondary, CircleShape))
+            }
+            Slider(
+                style.fingerOf(scale), {
+                    val size = style.sizeOf(it)
+                    if (percent != 100 && style.percentOf(size) == 100) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onMove(size)
+                }, Modifier.semantics { contentDescription = label },
+                valueRange = OverlayStyle.MIN_SCALE..OverlayStyle.MAX_SCALE,
+                onValueChangeFinished = { onSet(scale) },
+                colors = SliderDefaults.colors(thumbColor = SlesColors.TextPrimary, activeTrackColor = SlesColors.TextPrimary, inactiveTrackColor = SlesColors.Hairline),
+            )
+        }
+        Text("$percent %", color = if (percent == 100) SlesColors.TextPrimary else SlesColors.TextSecondary, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, maxLines = 1,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = percent != 100, onClickLabel = "100 %") { onSet(style.defaultScale) }.width(54.dp).padding(vertical = 8.dp))
     }
     Text(
         if (style == OverlayStyle.SPIEL) t("Der runde Knopf öffnet im Spiel das Menü.", "In the game, the round button opens the menu.")
         else t("Im Spiel: mit einem Finger verschieben, mit zwei Fingern Größe ändern, an den rechten Rand wischen zum Weglegen.", "In the game: move it with one finger, resize it with two, swipe it to the right edge to put it aside."),
         color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+}
+
+/** How much of the game shines through the window while taps go through it. */
+@Composable
+private fun FadeRow(fade: Int, onSet: (Int) -> Unit) = Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    val label = t("Transparenz", "Transparency")
+    var at by remember(fade) { mutableIntStateOf(fade) }
+    Text(label, fontSize = 13.5.sp, color = SlesColors.TextSecondary, maxLines = 1)
+    Slider(
+        at.toFloat(), { v -> val n = Math.round(v / 5) * 5; if (n != at) { at = n; onSet(n) } }, Modifier.weight(1f).semantics { contentDescription = label },
+        valueRange = SlengineSettings.MIN_FADE.toFloat()..SlengineSettings.MAX_FADE.toFloat(),
+        colors = SliderDefaults.colors(thumbColor = SlesColors.TextPrimary, activeTrackColor = SlesColors.TextPrimary, inactiveTrackColor = SlesColors.Hairline),
+    )
+    Text("$at %", fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.width(46.dp))
 }
 
 /** The three parts of the page; quieter than [Segmented], which belongs to the picture above. */
@@ -240,9 +276,9 @@ private fun Pair2(a: @Composable (Modifier) -> Unit, b: @Composable (Modifier) -
 
 /** One of two variants, shown by the window of the chosen look. */
 @Composable
-private fun ChoiceCard(label: String, selected: Boolean, modifier: Modifier, shown: SlengineSettings, scale: Float, onClick: () -> Unit) {
+private fun ChoiceCard(label: String, selected: Boolean, modifier: Modifier, shown: SlengineSettings, scale: Float, picture: Boolean = false, onClick: () -> Unit) {
     Column(modifier.card(selected).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OverlayPreview(shown.copy(tapThrough = false), shown.overlayStyle, scale, Modifier.fillMaxWidth().aspectRatio(1.35f).clip(RoundedCornerShape(11.dp)), close = true)
+        OverlayPreview(shown.copy(tapThrough = false), shown.overlayStyle, scale, Modifier.fillMaxWidth().aspectRatio(if (picture) 1f else 1.35f).clip(RoundedCornerShape(11.dp)), close = true, picture = picture)
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
             Chosen(selected)

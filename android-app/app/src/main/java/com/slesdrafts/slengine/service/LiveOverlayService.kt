@@ -352,8 +352,10 @@ class LiveOverlayService : Service() {
         val vd = virtualDisplay
         try {
             if (vd != null) {
-                vd.resize(captureW, captureH, dm.densityDpi)
+                // First the surface, then the size. The size makes Android 14+ measure the surface and scale the picture to it;
+                // the other way round it could still find the old one, and the game stayed small in a corner (seen on 15).
                 vd.surface = reader.surface
+                vd.resize(captureW, captureH, dm.densityDpi)
             } else {
                 virtualDisplay = mp.createVirtualDisplay(
                     "SlengineCapture",
@@ -765,7 +767,7 @@ class LiveOverlayService : Service() {
         // Android 12+ only lets taps through a window that is translucent enough.
         val through = v.locked
         val flags = (p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()) or (if (through) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
-        val alpha = if (through) throughAlpha else 1f
+        val alpha = if (through) minOf(throughAlpha, 1f - v.state.settings.tapFade / 100f) else 1f
         while (views.size > parts.size) {
             val old = views.removeAt(views.size - 1)
             partParams.removeAt(views.size)

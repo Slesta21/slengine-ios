@@ -23,20 +23,20 @@ enum class PreviewScene { Ban, Next, Rated, Tap, Scan }
 
 /**
  * The floating window as it lies over the game, drawn by the very same view, on a sketched draft in landscape.
- * [close]: only the window and what is around it, for small pictures. [onCovered]: per cent of the screen under it.
+ * [picture]: only the brawler of the suggestion. [close]: only the window and what is around it, for small pictures. [onCovered]: per cent of the screen under it.
  */
 @Composable
 fun OverlayPreview(
     settings: SlengineSettings, style: OverlayStyle, scale: Float?, modifier: Modifier = Modifier, turned: Boolean = false,
-    scene: PreviewScene = PreviewScene.Next, close: Boolean = false, moving: Boolean = false, onCovered: ((Int) -> Unit)? = null,
-) = AndroidView({ PreviewView(it, turned, close) }, modifier, update = {
+    scene: PreviewScene = PreviewScene.Next, close: Boolean = false, moving: Boolean = false, picture: Boolean = false, onCovered: ((Int) -> Unit)? = null,
+) = AndroidView({ PreviewView(it, turned, close, picture) }, modifier, update = {
     it.onCovered = onCovered
     it.show(settings.copy(overlayStyle = style, compactOverlay = false), scale, scene, moving)
 })
 
 /** The window view is a hidden child, so that its own transitions run like over the game. */
 @SuppressLint("ViewConstructor")
-internal class PreviewView(context: Context, private val turned: Boolean, private val close: Boolean) : FrameLayout(context) {
+internal class PreviewView(context: Context, private val turned: Boolean, private val close: Boolean, private val picture: Boolean = false) : FrameLayout(context) {
     private val d = resources.displayMetrics.density
     private val hud = FloatingHudView(context, { _, _ -> }, { _, _ -> }, {}, {}, {}, {}).also {
         it.previewScreen = Point((W * d).toInt(), (H * d).toInt())
@@ -114,6 +114,10 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
 
     override fun onDraw(canvas: Canvas) {
         if (width == 0 || height == 0) return
+        if (picture) {
+            canvas.drawColor(0xFF1F1F22.toInt())
+            return hud.drawSample(canvas, RectF(0f, 0f, width.toFloat(), height.toFloat()))
+        }
         val (w, h) = hud.desiredSizePx()
         val (x, y) = place(w / d, h / d)
         val parts = hud.parts()
@@ -136,7 +140,7 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
                 val at = target(main)
                 val done = time > TAP_AT
                 chosen(canvas, at, done)
-                canvas.saveLayerAlpha(null, 205)
+                canvas.saveLayerAlpha(null, 255 * (100 - hud.state.settings.tapFade) / 100)
                 window(canvas, x, y, w, h)
                 canvas.restore()
                 if (done) ring(canvas, at)
