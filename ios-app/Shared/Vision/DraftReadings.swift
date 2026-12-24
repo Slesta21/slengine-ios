@@ -71,3 +71,20 @@ struct FrameAnalysisResult {
     /// The yellow "BAN A BRAWLER" at the top: surely the ban phase, not the "Final preparation".
     var hasBanHeader: Bool = false
 }
+
+/// Which map a list of name scores means. "Safe Zone" and "Safe(r) Zone" look alike in a soft picture and used to block
+/// each other, so the map was never read; but one of them is hardly ever played.
+enum MapNameChoice {
+    static func pick(_ all: [(key: String, score: Float, games: Int)]) -> (key: String, first: Float, second: Float)? {
+        let scores = all.sorted { $0.score > $1.score }
+        guard let best = scores.first else { return nil }
+        let twins = scores.filter { $0.score > best.score - 0.12 }
+        let played = twins.map(\.games).max() ?? 0
+        let common = twins.filter { $0.games * 20 >= played }
+        if common.count < twins.count, let c = common.first, c.score > best.score - 0.03 {
+            let others = scores.dropFirst(twins.count).first?.score ?? 0
+            return (c.key, c.score, max(0, common.count > 1 ? common[1].score : 0, others))
+        }
+        return (best.key, best.score, max(0, scores.count > 1 ? scores[1].score : 0))
+    }
+}

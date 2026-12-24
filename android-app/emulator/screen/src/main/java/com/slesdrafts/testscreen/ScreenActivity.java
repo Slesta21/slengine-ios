@@ -54,6 +54,10 @@ public class ScreenActivity extends Activity {
     private void show(Intent intent) {
         String name = intent.getStringExtra("image");
         if (name == null) return;
+        if (name.equals("black")) { // what a protected or broken recording looks like
+            view.setImageDrawable(null);
+            return;
+        }
         if (name.equals("match")) { // something that is no draft
             android.graphics.Bitmap field = android.graphics.Bitmap.createBitmap(80, 36, android.graphics.Bitmap.Config.ARGB_8888);
             for (int x = 0; x < 80; x++) for (int y = 0; y < 36; y++) field.setPixel(x, y, (x / 4 + y / 4) % 5 == 0 ? 0xFF6B4A2B : 0xFFC9A46A);

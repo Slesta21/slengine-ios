@@ -156,6 +156,7 @@ GROUPS = {
     "live": ("live reads a phone draft", "ban phase beside the game", "live reads a tablet draft", "covered pick",
              "hidden during the match", "read through the window"),
     "looks": ("other looks", "tap through"),
+    "devices": ("screens of other devices", "nothing to see says so"),
     "again-1": ("again and again",),
     "again-2": ("again and again",),
 }
@@ -491,6 +492,63 @@ def _():
         raise SystemExit("The draft was lost: " + ", ".join(bad))
 
 
+def live_log():
+    return adb("logcat", "-d", "-s", "SlengineLive", check=False)
+
+
+@part("screens of other devices")  # the format changes while Live is running, as after turning, unfolding or another resolution
+def _():
+    bad = []
+    # Xiaomi Pad 7, 16:10, 4:3, foldable opened, 16:9, 18:9, 20:9 small, 21:9 (short side x long side, density)
+    for w, h, d in ((2136, 3200, 400), (1200, 1920, 280), (800, 1280, 200), (1536, 2048, 320), (1840, 2208, 420),
+                    (1080, 1920, 420), (1080, 2160, 440), (720, 1600, 300), (1080, 2520, 420)):
+        sh(f"wm size {w}x{h}; wm density {d}")
+        screen("match", 4)
+        adb("logcat", "-c", check=False)
+        screen("ipad-pick-knockout-flaringphoenix.jpg", 3)
+        end = time.time() + 15
+        while time.time() < end and "reads FLARINGPHOENIX" not in live_log():
+            time.sleep(1)
+        time.sleep(2)
+        shot(f"device-{w}x{h}")
+        if "reads FLARINGPHOENIX" not in live_log():
+            bad.append(f"{w}x{h}")
+            print(f"-- {w}x{h}:\n" + live_log()[-1500:])
+        else:
+            print(f"{w}x{h}: read")
+    sh("wm size 923x2000; wm density 370")
+    if bad:
+        raise SystemExit("Not read on: " + ", ".join(bad))
+
+
+@part("nothing to see says so")
+def _():
+    sh("wm size 2136x3200; wm density 400")
+    screen("match", 4)
+    adb("logcat", "-c", check=False)
+    screen("black", 14)
+    shot("black")
+    if "problem: BLACK" not in live_log():
+        raise SystemExit("A black recording is not reported: " + live_log()[-1500:])
+    screen("ipad-pick-knockout-flaringphoenix.jpg", 10)
+    shot("after-black")
+    if "problem: NONE" not in live_log():
+        raise SystemExit("The message stays although pictures come again: " + live_log()[-1500:])
+    app()
+    tap("Settings")
+    for _ in range(8):
+        if find("Not working\\?", 1):
+            break
+        sh("input swipe 1000 2400 1000 1200 300"); time.sleep(1)
+    tap("Not working\\?")
+    for _ in range(4):
+        if find("Copy error report", 1):
+            break
+        sh("input swipe 1000 2400 1000 1600 300"); time.sleep(1)
+    shot("error-report")
+    tap("Copy error report"); need("Copied", 5)
+
+
 @part("hidden during the match")  # the draft is over: the window goes; the next draft: it is back
 def _():
     def on_screen():
@@ -606,6 +664,7 @@ def _():
 
 
 print(adb("logcat", "-d", "-s", "SlengineLive", check=False)[-3000:])
+print("problems reported by the app:", [l[-40:] for l in live_log().splitlines() if "problem: " in l])
 if failed:
     raise SystemExit("FAILED: " + ", ".join(failed))
 print("ALL OK")

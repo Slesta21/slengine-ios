@@ -230,10 +230,18 @@ class FloatingHudView(
             state.evaluationError != null && mapName != null -> mapName
             filteredEmpty -> if (eng) L("No P11/favourite fits") else "Kein P11/Favorit passt"
             calculating -> if (eng) L("$mapName · Calculating …") else "$mapName · Rechne …"
-            snap != null -> if (eng) L("Draft detected · Reading map …") else "Draft erkannt · Lese Map …"
+            state.captureProblem == CaptureWatch.Problem.BLACK -> tx("Android zeigt nur Schwarz", "Android shows only black")
+            state.captureProblem != CaptureWatch.Problem.NONE -> tx("Kein Bild vom Spiel", "No picture of the game")
+            snap != null || state.readingMap -> if (eng) L("Draft detected · Reading map …") else "Draft erkannt · Lese Map …"
             else -> if (eng) L("Waiting for Brawl Stars …") else "Warte auf Brawl Stars …"
         }
-        val sub = if (paused) (if (eng) L("Retrying in 5 min.") else "Neuer Versuch in 5 Min.") else state.evaluationError ?: state.statusText
+        val sub = if (paused) (if (eng) L("Retrying in 5 min.") else "Neuer Versuch in 5 Min.") else when {
+            state.evaluationError != null -> state.evaluationError.orEmpty()
+            snap != null && calculating -> state.statusText
+            state.captureProblem == CaptureWatch.Problem.BLACK -> tx("Live neu starten und den ganzen Bildschirm freigeben", "Restart Live and share the whole screen")
+            state.captureProblem != CaptureWatch.Problem.NONE -> tx("Andere Aufnahme beenden, dann Live neu starten", "Stop other recordings, then restart Live")
+            else -> tx("Kommt von selbst, sobald ein Draft beginnt", "Starts by itself as soon as a draft begins")
+        }
         return Triple(title, sub, calculating)
     }
 
@@ -1924,7 +1932,7 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.color = if (done) cWhite else cLightMuted
             textPaint.textSize = dp(if (done) 14f else 11f)
-            val text = if (done) tx("Satz-Chance", "Set chance") + " ${eval!!.bo3BlueSetPercent}%" else state.evaluationError ?: state.statusText
+            val text = if (done) tx("Satz-Chance", "Set chance") + " ${eval!!.bo3BlueSetPercent}%" else waiting().first
             say(canvas, ellipsize(text, w - pad * 2f), w / 2f, topY + (h - topY) / 2f, textPaint)
             return
         }

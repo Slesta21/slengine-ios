@@ -428,6 +428,10 @@ data class OverlayHudState(
     val isLiveActive: Boolean = false,
     val statusText: String = "Bereit für Live-Erkennung",
     val diagnosticText: String = "",
+    /** Live is on, but the recording gives nothing to read. */
+    val captureProblem: com.slesdrafts.slengine.service.CaptureWatch.Problem = com.slesdrafts.slengine.service.CaptureWatch.Problem.NONE,
+    /** Live sees a draft whose map is not read yet. */
+    val readingMap: Boolean = false,
     val snapshot: DraftSnapshot? = null,
     val evaluation: SlengineEvaluation? = null,
     val pickHistory: List<PickHistoryEntry> = emptyList(),

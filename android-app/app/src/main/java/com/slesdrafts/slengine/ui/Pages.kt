@@ -258,6 +258,13 @@ fun SettingsPage(
                     HelpItem(t("Erlaubnis ist grau", "Permission is greyed out"), t("App-Info öffnen, oben rechts auf die drei Punkte tippen und eingeschränkte Einstellungen zulassen. Danach die Erlaubnis noch einmal einschalten.", "Open the app info, tap the three dots at the top right and allow restricted settings. Then turn the permission on again."))
                     HelpItem(t("Fenster verschwindet im Spiel", "Window disappears in the game"), t("Dein Handy beendet die App zum Stromsparen. In der App-Info unter Akku auf „Nicht eingeschränkt“ stellen.", "Your phone stops the app to save power. In the app info, set the battery usage to “Unrestricted”."))
                     HelpItem(t("Draft wird nicht erkannt", "Draft is not detected"), t("Beim Start den ganzen Bildschirm freigeben, nicht nur eine App. Das Fenster darf Picks kurz verdecken, aber nicht dauerhaft.", "Share the whole screen when starting, not a single app. The window may cover picks briefly, but not all the time."))
+                    HelpItem(t("Es klappt immer noch nicht", "Still not working"), t("Live starten, einen Draft öffnen, dann hier den Fehlerbericht kopieren und schicken. Darin stehen nur Gerät und Messwerte, keine Bilder und keine Namen.", "Start Live, open a draft, then copy the error report here and send it. It only contains your device and measurements, no pictures and no names."))
+                    var copied by remember { mutableStateOf(false) }
+                    Text(if (copied) t("Kopiert", "Copied") else t("Fehlerbericht kopieren", "Copy error report"), fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth().clickable {
+                        val clip = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clip.setPrimaryClip(android.content.ClipData.newPlainText("Slengine", com.slesdrafts.slengine.service.LiveReport.text(state)))
+                        copied = true
+                    }.padding(vertical = 12.dp))
                     Hairline()
                     Text(t("App-Info öffnen", "Open app info"), fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth().clickable {
                         runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }

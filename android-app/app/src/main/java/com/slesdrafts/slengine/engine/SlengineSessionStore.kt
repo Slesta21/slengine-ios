@@ -154,17 +154,7 @@ object SlengineSessionStore {
         val settings = loadSettings()
         SlesLang.set(settings.language)
         accountService.syncFallbackRank(settings.rankBlue)
-        val initialMap = MapCatalog.maps.firstOrNull() ?: MapCatalog.defaultMaps.first()
-        val initialDraft = DraftSnapshot(
-            mapKey = initialMap.key,
-            mapName = initialMap.name,
-            modeKey = initialMap.modeKey,
-            phase = DraftPhase.PICK,
-            firstPick = TeamColor.BLUE,
-            bluePicks = emptyList(),
-            redPicks = emptyList(),
-            bans = emptyList()
-        )
+        val initialDraft = emptyDraft()
         _state.value = OverlayHudState(
             snapshot = initialDraft,
             settings = settings,
@@ -185,15 +175,37 @@ object SlengineSessionStore {
     }
 
     fun setLiveActive(active: Boolean, statusText: String) {
-        _state.update { it.copy(isLiveActive = active, statusText = statusText, notice = null) }
+        _state.update {
+            // A board without a single pick or ban is only the start of the page. Over the game it looked like a (wrong) reading.
+            val empty = it.snapshot == null || it.snapshot.totalPicks == 0 && it.snapshot.bans.isEmpty()
+            it.copy(
+                isLiveActive = active, statusText = statusText, notice = null, readingMap = false,
+                captureProblem = com.slesdrafts.slengine.service.CaptureWatch.Problem.NONE,
+                snapshot = if (!empty) it.snapshot else if (active) null else emptyDraft(),
+                evaluation = if (empty) null else it.evaluation,
+            )
+        }
+        if (!active) _state.value.snapshot?.let { triggerEvaluate(it, force = false) }
     }
 
     fun setNotice(notice: com.slesdrafts.slengine.service.HudNotice?) {
         if (_state.value.notice != notice) _state.update { it.copy(notice = notice) }
     }
 
-    fun updateLiveStatus(statusText: String, diagnostic: String = "") {
-        _state.update { it.copy(statusText = statusText, diagnosticText = diagnostic) }
+    fun updateLiveStatus(statusText: String, diagnostic: String = "", readingMap: Boolean = false) {
+        _state.update { it.copy(statusText = statusText, diagnosticText = diagnostic, readingMap = readingMap) }
+    }
+
+    fun setCaptureProblem(problem: com.slesdrafts.slengine.service.CaptureWatch.Problem) {
+        if (_state.value.captureProblem != problem) _state.update { it.copy(captureProblem = problem) }
+    }
+
+    private fun emptyDraft(): DraftSnapshot {
+        val map = MapCatalog.maps.firstOrNull() ?: MapCatalog.defaultMaps.first()
+        return DraftSnapshot(
+            mapKey = map.key, mapName = map.name, modeKey = map.modeKey, phase = DraftPhase.PICK, firstPick = TeamColor.BLUE,
+            bluePicks = emptyList(), redPicks = emptyList(), bans = emptyList()
+        )
     }
 
     fun onLiveSnapshot(snapshot: DraftSnapshot, diagnostic: String) {
@@ -249,6 +261,7 @@ object SlengineSessionStore {
         _state.update {
             it.copy(
                 snapshot = effectiveSnap,
+                readingMap = false,
                 evaluation = it.evaluation?.without(effectiveSnap),
                 diagnosticText = diagnostic,
                 statusText = when (effectiveSnap.phase) {
@@ -366,6 +379,12 @@ object SlengineSessionStore {
     }
 
     fun resetDraft() {
+        if (_state.value.isLiveActive) {
+            startDraftRun()
+            lastDraftMapKey = null
+            _state.update { it.copy(snapshot = null, evaluation = null, pickHistory = emptyList()) }
+            return
+        }
         val cur = _state.value.snapshot
         val map = cur?.let { MapCatalog.mapForKey(it.mapKey) } ?: MapCatalog.maps.first()
         selectMap(map)

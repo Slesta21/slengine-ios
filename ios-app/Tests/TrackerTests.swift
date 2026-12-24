@@ -60,6 +60,16 @@ private final class Game {
 }
 
 func runTrackerTests() {
+    test("Safe Zone is told from the rare Safe(r) Zone") {
+        let soft = MapNameChoice.pick([("SAFERZONE", 0.843, 154), ("SAFEZONE", 0.842, 22429), ("KABOOMCANYON", 0.4, 21908)])
+        expect(soft?.key, "SAFEZONE")
+        expect((soft?.second ?? 1) < 0.5, true)
+        expect(MapNameChoice.pick([("SAFERZONE", 1.0, 154), ("SAFEZONE", 0.854, 22429)])?.key, "SAFERZONE")
+        let close = MapNameChoice.pick([("A", 0.90, 20000), ("B", 0.89, 20000)])
+        expect(close?.key, "A")
+        expect(close?.second, 0.89)
+    }
+
     test("next draft: three pictures of the bans are enough") {
         let g = Game()
         g.finish()
