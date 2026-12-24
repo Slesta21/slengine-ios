@@ -150,10 +150,24 @@ sh("wm size 923x2000; wm density 370")
 adb("logcat", "-c", check=False)
 failed = []
 
+# The parts are shared among several emulators at the same time (GROUP); without it one emulator does everything.
+GROUPS = {
+    "start": ("update over the installed version", "first start and pages", "draft by hand"),
+    "live": ("live reads a phone draft", "ban phase beside the game", "live reads a tablet draft", "covered pick",
+             "hidden during the match", "read through the window"),
+    "looks": ("other looks", "tap through"),
+    "again-1": ("again and again",),
+    "again-2": ("again and again",),
+}
+GROUP = os.environ.get("GROUP", "")
+WANTED = GROUPS[GROUP] + ("start live", "stop live") if GROUP else None
+
 
 def part(name):
     """Runs a part at once; the other parts still run after a failure, the run fails at the end."""
     def run(f):
+        if WANTED and name not in WANTED:
+            return
         try:
             f()
             alive()
@@ -165,7 +179,7 @@ def part(name):
     return run
 
 
-if os.path.exists("old.apk"):
+if os.path.exists("old.apk") and GROUP in ("", "start"):
     @part("update over the installed version")
     def _():
         install("old.apk")
@@ -212,6 +226,13 @@ def _():
     tap("Language"); tap("Deutsch"); need("Einstellungen"); tap("Sprache"); tap("English")
     tap("Connect"); need("Your profile"); shot("me")
     tap("Draft")
+
+
+if WANTED and "first start and pages" not in WANTED:
+    app()
+    need("Before you start", 60)
+    tap("I have read this and use Slengine at my own risk."); tap("Continue")
+    need("Start live", 60)
 
 
 @part("draft by hand")
@@ -442,7 +463,7 @@ def _():
         print(f"-- {i}: " + "\n   ".join(adb("logcat", "-d", "-s", "SlengineLive", check=False).splitlines()[-7:]))
 
     bad = []
-    for i in range(24):
+    for i in range(12 if GROUP else 24):
         app()
         time.sleep(2)
         tablet = i % 2 == 1
