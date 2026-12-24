@@ -304,7 +304,15 @@ def _():
     if touches() != n:
         raise SystemExit("The usable window let a tap through")
     switch()
+    for _ in range(12):  # while the window has something to say, it stays usable; "Move" makes room
+        if windows() == 2:
+            break
+        a = overlay_rect()
+        k = (a[2] - a[0]) / 448
+        sh(f"input tap {int(a[2] - 40 * k)} {int(a[1] + 68 * k)}"); time.sleep(2)
     shot("tap-through")
+    x0, y0, x1, y1 = overlay_rect()
+    x, y = x0 + (x1 - x0) // 4, y0 + (y1 - y0) * 2 // 3
     if windows() != 2:
         raise SystemExit(f"Window and lock expected, {windows()} windows found")
     n = touches()
@@ -399,6 +407,8 @@ def _():
     tap("Read through the window")
     shot("through-setting")
     tap("Draft")
+    if not find("Start live", 3):  # the last draft is still open
+        tap("Close")
     adb("logcat", "-c", check=False)
     tap("Start live")
     time.sleep(3)

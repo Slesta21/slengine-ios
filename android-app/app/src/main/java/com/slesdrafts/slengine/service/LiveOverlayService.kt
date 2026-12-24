@@ -461,7 +461,7 @@ class LiveOverlayService : Service() {
         if (!frameBuffer.loadFromBitmap(bitmap, max(captureW, captureH))) return
         val (lockedPicks, lockedBans) = tracker.confirmedExclusions
         checkOwnWindow()
-        analyzer.setOcclusion(if (seesThrough) emptyList() else hudNormRects)
+        analyzer.setOcclusion(if (seesThrough) emptyList() else recentWindows.with(hudNormRects, nowMs))
         val analysis = analyzer.analyze(frameBuffer, lockedPicks, lockedBans)
         lastReading = "${analysis.diagnosticSummary} draft=${analysis.isDraftScreen} flash=${analysis.isTransientFlash}"
 
@@ -934,9 +934,11 @@ class LiveOverlayService : Service() {
 
     /** Where the HUD sits, normalized to the screen = to the capture. Recognition skips that area. */
     @Volatile private var hudNormRects: List<NormRect> = emptyList()
+    private val recentWindows = RecentWindows()
 
     private fun publishHudRect() {
         val p = hudParams
+        recentWindows.left(hudNormRects, SystemClock.elapsedRealtime())
         if (p == null || hudView?.visibility != View.VISIBLE) {
             hudNormRects = emptyList()
             return

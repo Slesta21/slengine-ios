@@ -283,7 +283,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         if (!result.isDraftScreen) {
             fun read(at: GameRect) = readDraft(normalizeColors(frame, at), at, lockedPicksBySlot, lockedBanKeys)
             val known = rememberedRects(frame).firstNotNullOfOrNull { at -> read(at).takeIf { it.isDraftScreen }?.let { at to it } }
-                ?: phoneRects(frame).map { it to read(it) }.filter { it.second.isDraftScreen }
+                ?: (phoneRects(frame) + tabletRects(frame)).map { it to read(it) }.filter { it.second.isDraftScreen }
                     .maxByOrNull { (_, found) -> found.picks.filter { it.matchedKey != null }.map { it.matchScore }.sum() }
             if (known != null) {
                 r = known.first
@@ -378,6 +378,13 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val bluest = possible.maxOf { areas[it].second }
         val best = possible.filter { areas[it].second >= bluest - 0.03 }.let { it[it.size / 2] }
         return listOf(fits[best]) + possible.filterIndexed { n, _ -> n % 3 == 0 }.map { fits[it] }
+    }
+
+    /** On a tablet the draft fills the width and starts at the top (16:10 cuts its bottom off). */
+    private fun tabletRects(frame: RgbaFrame): List<GameRect> {
+        val w = frame.width.toDouble()
+        if (occ.isEmpty() || w / frame.height !in 1.25..1.75) return emptyList()
+        return listOf(GameRect(0.0, 0.0, w, w * REF_H / REF_W, false, false)).filter { stillThereUnderHud(frame, it, countProbesAndEdges(frame, it)) }
     }
 
     private var realignIn = REALIGN_EVERY
@@ -1123,7 +1130,8 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             val r0 = banRect(i)
             val bw = r0[2] - r0[0]
             val bh = r0[3] - r0[1]
-            if (hiddenFraction(X(r0[0]), Y(r0[1]), X(r0[2]), Y(r0[3])) > 0.25) {
+            // The small icons differ in few pixels: with an edge of our window over one it looked like another brawler.
+            if (hiddenFraction(X(r0[0]), Y(r0[1]), X(r0[2]), Y(r0[3])) > 0.05) {
                 banReadings.add(BanReading(true, false, 0.0, null, 0f, FloatArray(0)))
                 continue
             }
@@ -1431,6 +1439,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val ys = max(0, rnd(Y(32.0))); val ye = min(h, rnd(Y(100.0)))
         val xs = max(0, rnd(X(12.0))); val xe = min(w, rnd(X(560.0)))
         var t = 0; var ge = 0; var sc = 0
+        val yellowAt = BooleanArray(11)
         var y = ys
         while (y < ye) {
             var x = xs
@@ -1440,6 +1449,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                 t++
                 if (r0 > 200 && g0 > 150 && b0 < 90 && r0 - b0 > 130) {
                     ge++
+                    yellowAt[((x - xs) * 11 / max(1, xe - xs)).coerceIn(0, 10)] = true
                 } else if (min(r0, min(g0, b0)) > 215 || (r0 > 200 && g0 < 90 && b0 < 90)) {
                     sc++
                 }
@@ -1448,7 +1458,9 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             y += 2
         }
         if (t == 0) return 0.0 to 0.0
-        return ge.toDouble() / t to sc.toDouble() / t
+        // "BAN A BRAWLER" is long; a yellow emoji in the name of a player is not.
+        val yellow = if (yellowAt.count { it } >= 4) ge.toDouble() / t else 0.0
+        return yellow to sc.toDouble() / t
     }
 
     /** `banZiffer` (Build 639): First Pick during the ban phase. */

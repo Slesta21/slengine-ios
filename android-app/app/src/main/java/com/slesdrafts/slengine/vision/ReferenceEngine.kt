@@ -15,6 +15,17 @@ internal class ReferenceMatrix(val keys: List<String>, val data: FloatArray, val
     val count: Int get() = keys.size
     val isEmpty: Boolean get() = keys.isEmpty()
 
+    /** This set plus the brawlers only [other] knows. */
+    fun withMissingFrom(other: ReferenceMatrix): ReferenceMatrix {
+        if (other.dim != dim) return this
+        val known = keys.toHashSet()
+        val extra = other.keys.indices.filter { other.keys[it] !in known }
+        if (extra.isEmpty()) return this
+        val all = data.copyOf(data.size + extra.size * dim)
+        extra.forEachIndexed { n, i -> other.data.copyInto(all, data.size + n * dim, i * dim, (i + 1) * dim) }
+        return ReferenceMatrix(keys + extra.map { other.keys[it] }, all, dim)
+    }
+
     companion object {
         val EMPTY = ReferenceMatrix(emptyList(), FloatArray(0), 300)
     }
@@ -101,8 +112,9 @@ class ReferenceEngine {
         val maps = decodeStandardMatrix(entries(body["m"]), 480, normalizeBrawlerKey = false)
         if (picks.isEmpty && bans.isEmpty && maps.isEmpty) return false
         synchronized(lock) {
-            if (!picks.isEmpty) standardPickMatrix = picks
-            if (!bans.isEmpty) standardBanMatrix = bans
+            // New brawlers may be known to one set only.
+            if (!picks.isEmpty) standardPickMatrix = picks.withMissingFrom(standardPickMatrix)
+            if (!bans.isEmpty) standardBanMatrix = bans.withMissingFrom(standardBanMatrix)
             if (!maps.isEmpty) standardMapMatrix = maps
             refreshCommunityFilterLocked()
             catalogVersionValue++

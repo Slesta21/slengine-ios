@@ -1913,6 +1913,7 @@ final class DraftFrameAnalyzer {
         let ys = max(0, Int(Y(32).rounded())), ye = min(h, Int(Y(100).rounded()))
         let xs = max(0, Int(X(12).rounded())), xe = min(w, Int(X(560).rounded()))
         var t = 0, ge = 0, sc = 0
+        var yellowAt = Set<Int>()
         var y = ys
         while y < ye {
             var x = xs
@@ -1922,6 +1923,7 @@ final class DraftFrameAnalyzer {
                 t += 1
                 if r0 > 200 && g0 > 150 && b0 < 90 && r0 - b0 > 130 {
                     ge += 1
+                    yellowAt.insert((x - xs) * 11 / max(1, xe - xs))
                 } else if min(r0, min(g0, b0)) > 215 || (r0 > 200 && g0 < 90 && b0 < 90) {
                     sc += 1
                 }
@@ -1930,7 +1932,8 @@ final class DraftFrameAnalyzer {
             y += 2
         }
         guard t > 0 else { return (0, 0) }
-        return (Double(ge) / Double(t), Double(sc) / Double(t))
+        // "BAN A BRAWLER" is long; a yellow emoji in the name of a player is not.
+        return (yellowAt.count >= 4 ? Double(ge) / Double(t) : 0, Double(sc) / Double(t))
     }
 
     /// Exact port of `banZiffer` (Build 639) for First Pick detection during Ban Phase.

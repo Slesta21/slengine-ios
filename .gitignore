@@ -3,3 +3,4 @@ ios-app/build/
 ios-app/Slengine.xcodeproj/
 *.ipa
 *.xcarchive
+.kotlin/
