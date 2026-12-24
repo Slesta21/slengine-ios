@@ -461,6 +461,7 @@ object SlengineSessionStore {
             }
         }
 
+        ocr.close()
         withContext(Dispatchers.Main) {
             applyManualDraft(snap)
             _state.update { it.copy(diagnosticText = analysis.diagnosticSummary) }

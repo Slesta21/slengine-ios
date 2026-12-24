@@ -82,6 +82,8 @@ class LiveOverlayService : Service() {
         private const val CHANNEL_ID = "slengine_live_channel"
         private const val NOTIF_ID = 47821
         private const val HUD_MARGIN_DP = 12
+        /** A name that could not be read this often will not be read in this draft (chosen by hand instead). */
+        private const val PLAYER_TRIES = 10
 
         /** Our own app fills the screen: it shows everything itself, the window would only lie on its buttons. */
         val appInFront = MutableStateFlow(false)
@@ -122,6 +124,9 @@ class LiveOverlayService : Service() {
     private var frameBitmap: Bitmap? = null
     private var lastFrameMs = 0L
     private var lastMapOcrMs = 0L
+    private var lastTextMs = 0L
+    private var playerTries = 0
+    private var namePhase: DraftPhase? = null
     private var lastPlayerOcrMs = 0L
     private var nonDraftStreak = 0
     /** What the last picture gave, for the state line in the log. */
@@ -328,6 +333,7 @@ class LiveOverlayService : Service() {
                 try {
                     processCapturedBitmap(bitmap, width, now)
                 } finally {
+                    ocrRecognizer.closeIfIdle()
                     isProcessingFrame = false
                 }
             } ?: run {
@@ -506,7 +512,10 @@ class LiveOverlayService : Service() {
             lastMapOcrMs = nowMs
             val byName = runCatching { mapNameMatcher.match(analysis.mapNameText, analysis.modeColorHint) }.getOrNull()
             if (byName?.sure == true) mapResult = MapRecognitionResult(byName.map, byName.score, byName.map.name)
-            if (mapResult == null) analysis.mapHeaderNormalizedRect?.let { rect ->
+            // Reading the text is the most expensive step of all: with a known map only a check now and then.
+            val ocrPause = if (tracker.currentMapInfo == null || tracker.hasPendingMapSwitch) 900L else 15_000L
+            if (mapResult == null && nowMs - lastTextMs >= ocrPause) analysis.mapHeaderNormalizedRect?.let { rect ->
+                lastTextMs = nowMs
                 frameBuffer.cropBitmap(rect)?.let { crop ->
                     try {
                         mapResult = ocrRecognizer.recognizeMap(crop, analysis.modeColorHint)
@@ -539,15 +548,21 @@ class LiveOverlayService : Service() {
         var finalSnap = snap
         val accountName = SlengineSessionStore.state.value.account?.name
         if (!accountName.isNullOrBlank()) {
-            if (detectedSlotForMap != snap.mapKey) {
+            // A new draft on the same map has other places; when the picks begin, the names get another chance.
+            val started = snap.phase == DraftPhase.BAN && namePhase != DraftPhase.BAN
+            if (namePhase == DraftPhase.BAN && snap.phase == DraftPhase.PICK) playerTries = 0
+            namePhase = snap.phase
+            if (detectedSlotForMap != snap.mapKey || started) {
                 detectedSlotForMap = snap.mapKey
                 detectedMyBlueSlot = null
                 lastPlayerOcrMs = 0L
+                playerTries = 0
             }
             if (detectedMyBlueSlot != null) {
                 finalSnap = snap.copy(myBlueSlot = detectedMyBlueSlot)
-            } else if (nowMs - lastPlayerOcrMs >= 1400L && analysis.blueNameNormalizedRects.size == 3) {
+            } else if (playerTries < PLAYER_TRIES && nowMs - lastPlayerOcrMs >= (if (playerTries < 3) 1_400L else 5_000L) && analysis.blueNameNormalizedRects.size == 3) {
                 lastPlayerOcrMs = nowMs
+                playerTries++
                 val strips = analysis.blueNameNormalizedRects.mapNotNull { frameBuffer.cropBitmap(it) }
                 try {
                     if (strips.size == 3) {
@@ -1058,6 +1073,7 @@ class LiveOverlayService : Service() {
 
         releaseProjection()
 
+        visionHandler?.post { ocrRecognizer.close() }
         visionThread?.quitSafely()
         visionThread = null
         visionHandler = null

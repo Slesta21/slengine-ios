@@ -243,6 +243,19 @@ def memory(name):
     return mb
 
 
+@part("ban phase beside the game")  # here the text recognition starts: how much memory that takes, and that it is given back
+def _():
+    sh("wm size 1396x2000; wm density 320")
+    memory("before the ban phase")
+    screen("ipad-ban-empty-gemgrab-hardrockmine.jpg", 4)
+    memory("ban phase after 4 s")
+    time.sleep(20)
+    shot("ban-phase")
+    memory("ban phase after 24 s")
+    if not overlay():
+        raise SystemExit("The window is gone")
+
+
 @part("live reads a tablet draft")  # the format changes while Live is running: five picks
 def _():
     sh("wm size 1396x2000; wm density 320")
