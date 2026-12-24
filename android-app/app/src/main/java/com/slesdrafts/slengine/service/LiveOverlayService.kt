@@ -122,6 +122,8 @@ class LiveOverlayService : Service() {
     private var lastMapOcrMs = 0L
     private var lastPlayerOcrMs = 0L
     private var nonDraftStreak = 0
+    /** What the last picture gave, for the state line in the log. */
+    @Volatile private var lastReading = ""
     private var detectedMyBlueSlot: Int? = null
     private var detectedSlotForMap: String? = null
     private var captureW = 0
@@ -401,6 +403,7 @@ class LiveOverlayService : Service() {
         val (lockedPicks, lockedBans) = tracker.confirmedExclusions
         analyzer.setOcclusion(hudNormRects)
         val analysis = analyzer.analyze(frameBuffer, lockedPicks, lockedBans)
+        lastReading = "${analysis.diagnosticSummary} draft=${analysis.isDraftScreen} flash=${analysis.isTransientFlash}"
 
         if (analysis.isTransientFlash) {
             return
@@ -497,7 +500,8 @@ class LiveOverlayService : Service() {
     private val logState = Runnable {
         val now = SystemClock.elapsedRealtime()
         android.util.Log.i("SlengineLive", "state: last picture ${now - lastImageMs} ms, last read ${now - lastFrameMs} ms, busy=$isProcessingFrame, " +
-            "noDraft=$nonDraftStreak, areas=${draftAreas != null}, window=${hudNormRects.size}, open=${openPlaces.picks}/${openPlaces.bans}, notice=${coveredPlace()?.kind}")
+            "noDraft=$nonDraftStreak, areas=${draftAreas != null}, window=${hudNormRects.size}, open=${openPlaces.picks}/${openPlaces.bans}, notice=${coveredPlace()?.kind}, " +
+            "capture=${captureW}x$captureH, screen=${screenSize().x}x${screenSize().y}, hud=$hudNormRects, $lastReading")
     }
     // Main thread only from here on.
     private var draftAreas: DraftAreas? = null
