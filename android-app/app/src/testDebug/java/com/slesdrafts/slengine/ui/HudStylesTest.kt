@@ -159,6 +159,29 @@ class HudStylesTest {
         shot("${style.id}-menue", view(style, states[0].second.copy(account = account, settings = SlengineSettings(favoriteBrawlerKeys = listOf("MAX"), onlyPower11 = true))) { styles.setMenu(true) })
     }
 
+    /** Tapping quickly through the brawlers: at the end the window shows the last one, without a rest of the others. */
+    @Test fun quickSelection() {
+        val solo = base(draft(2, 2), "pick")
+        val keys = solo.evaluation!!.picks.take(9).map { it.key } + "SHELLY"
+        fun look(style: OverlayStyle, key: String?) = solo.copy(snapshot = draft(2, 2).copy(hoveringBlue = key), settings = solo.settings.copy(overlayStyle = style))
+        val bad = ArrayList<String>()
+        for (style in OverlayStyle.entries) for (pause in listOf(16L, 90L, 200L)) {
+            val activity = Robolectric.setupActivity(ComponentActivity::class.java)
+            val v = FloatingHudView(activity, { _, _ -> }, { _, _ -> }, {}, {}, {}, {})
+            activity.setContentView(v)
+            v.setAreas(areas)
+            v.updateState(look(style, null))
+            fun idle(ms: Long) { repeat((ms / 16).toInt()) { ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS); windows(v) } }
+            idle(700)
+            repeat(3) { round -> for (k in keys) { v.updateState(look(style, k)); idle(pause) }; if (round == 1) { v.updateState(look(style, null)); idle(pause) } }
+            val last = keys[3]
+            v.updateState(look(style, last))
+            idle(1_600)
+            if (!windows(v).sameAs(windows(view(style, look(style, last))))) bad.add("${style.id} $pause ms")
+        }
+        assertTrue("still something of another brawler: $bad", bad.isEmpty())
+    }
+
     @Test fun broadcast() = all(OverlayStyle.UEBERTRAGUNG)
     @Test fun dock() = all(OverlayStyle.SOCKEL)
     @Test fun island() = all(OverlayStyle.INSEL)

@@ -301,6 +301,7 @@ class LiveOverlayService : Service() {
 
             isProcessingFrame = true
             lastFrameMs = now
+            mainHandler.removeCallbacks(askForPicture)
 
             val bitmap = try {
                 val plane = img.planes[0]
@@ -535,6 +536,7 @@ class LiveOverlayService : Service() {
             }
         }
 
+        tracker.mySlot = SlengineSessionStore.state.value.snapshot?.myBlueSlot
         val update = tracker.update(analysis, mapResult)
         publishAreas(analysis.areas)
         val snap = update ?: run {
@@ -591,12 +593,16 @@ class LiveOverlayService : Service() {
     private val askForPicture = Runnable {
         // If only the game is recorded, redrawing our window brings no picture; connecting the surface again does.
         // Only on a picture that really stands still: doing it again and again would disturb the recorded game.
-        if (inPicture?.answer != true && inPicture != null && SystemClock.elapsedRealtime() - lastReconnectMs > 2_000L) imageReader?.let { r ->
-            lastReconnectMs = SystemClock.elapsedRealtime()
-            runCatching { virtualDisplay?.surface = null; virtualDisplay?.surface = r.surface }
+        val since = SystemClock.elapsedRealtime() - lastReconnectMs
+        if (inPicture?.answer != true && inPicture != null) {
+            if (since > 2_000L) imageReader?.let { r ->
+                lastReconnectMs = SystemClock.elapsedRealtime()
+                runCatching { virtualDisplay?.surface = null; virtualDisplay?.surface = r.surface }
+            } else askAgain(2_050L - since) // not forgotten, or the last change would never be read
         }
         hudView?.invalidate()
     }
+    private fun askAgain(inMs: Long) { mainHandler.postDelayed(askForPicture, inMs) }
     /** One line two seconds after the last move, for error reports and the emulator test. */
     private val logState = Runnable {
         val now = SystemClock.elapsedRealtime()

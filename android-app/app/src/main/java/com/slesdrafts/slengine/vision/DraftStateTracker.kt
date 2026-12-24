@@ -54,6 +54,25 @@ class DraftStateTracker {
     private var emptyBoardStreak = 0
     /** Frames in a row a pick was locked in the game but no brawler could be read. */
     private val unreadStreak = IntArray(6)
+    /** The own place in the blue team (0..2), once it is known. */
+    @Volatile var mySlot: Int? = null
+    /** Frames in a row in which something else was selected that could not be read. */
+    private val staleSelection = IntArray(6)
+    /** When the selection in a place last changed (a running number). */
+    private val selectedAt = IntArray(6)
+    private var selections = 0
+
+    private fun select(i: Int, key: String, score: Float) {
+        if (slots[i].status != SlotStatus.HOVERING || slots[i].brawlerKey != key) selectedAt[i] = ++selections
+        staleSelection[i] = 0
+        slots[i] = SlotState(SlotStatus.HOVERING, key, score)
+    }
+
+    /** In a double pick two teammates select at once: the own place counts, otherwise the last change. */
+    private fun selected(places: IntRange): String? {
+        val open = places.filter { slots[it].status == SlotStatus.HOVERING && slots[it].brawlerKey != null }
+        return (open.firstOrNull { it == mySlot } ?: open.maxByOrNull { selectedAt[it] })?.let { slots[it].brawlerKey }
+    }
 
     /** What still has to be read in this phase; the window must not cover these places. */
     data class Open(val picks: Set<Int> = emptySet(), val bans: Set<Int> = emptySet(), val map: Boolean = false)
@@ -119,6 +138,7 @@ class DraftStateTracker {
             banSlots[i] = SlotState()
             unlockMissCounts[i] = 0
             unreadStreak[i] = 0
+            staleSelection[i] = 0
         }
         pickVotes.clear()
         banVotes.clear()
@@ -288,10 +308,8 @@ class DraftStateTracker {
         val map = currentMap ?: return null
         val bluePicks = (0 until 3).mapNotNull { if (slots[it].status == SlotStatus.LOCKED) slots[it].brawlerKey else null }
         val redPicks = (3 until 6).mapNotNull { if (slots[it].status == SlotStatus.LOCKED) slots[it].brawlerKey else null }
-        val hoveringBlue = (0 until 3).firstOrNull { slots[it].status == SlotStatus.HOVERING && slots[it].brawlerKey != null }
-            ?.let { slots[it].brawlerKey }
-        val hoveringRed = (3 until 6).firstOrNull { slots[it].status == SlotStatus.HOVERING && slots[it].brawlerKey != null }
-            ?.let { slots[it].brawlerKey }
+        val hoveringBlue = selected(0 until 3)
+        val hoveringRed = selected(3 until 6)
         val blueBans = (0 until 3).mapNotNull { if (banSlots[it].status == SlotStatus.LOCKED) banSlots[it].brawlerKey else null }
         val redBans = (3 until 6).mapNotNull { if (banSlots[it].status == SlotStatus.LOCKED) banSlots[it].brawlerKey else null }
         val uniqueBans = (blueBans + redBans).distinct()
@@ -367,11 +385,8 @@ class DraftStateTracker {
                             unlockMissCounts[i] = 0
                             pickVotes.remove(id)
                             val hoverKey = r.matchedKey
-                            slots[i] = if (!r.isEmpty && hoverKey != null && r.matchScore >= 0.60f) {
-                                SlotState(SlotStatus.HOVERING, hoverKey, r.matchScore)
-                            } else {
-                                SlotState()
-                            }
+                            slots[i] = SlotState()
+                            if (!r.isEmpty && hoverKey != null && r.matchScore >= 0.60f) select(i, hoverKey, r.matchScore)
                         }
                     }
                     continue
@@ -411,6 +426,17 @@ class DraftStateTracker {
                 continue
             }
 
+            // Another brawler is selected, but which one cannot be read: the last one must not stay with its rating
+            // (one bad frame while the portrait slides in is normal), nor be locked in its place.
+            if (!immediate && !r.isLocked && prev.status == SlotStatus.HOVERING && (r.matchedKey == null || r.matchScore < 0.60f)) {
+                if (++staleSelection[i] >= 3) {
+                    staleSelection[i] = 0
+                    slots[i] = SlotState()
+                }
+                pickVotes.remove(id)
+                continue
+            }
+
             val newStatus = if (r.isLocked) SlotStatus.LOCKED else SlotStatus.HOVERING
             // Newly locked without a fresh match: carry over the hovered key only if confident.
             val key = r.matchedKey ?: (if (newStatus == SlotStatus.LOCKED && prev.confidence >= 0.68f) prev.brawlerKey else null)
@@ -425,7 +451,7 @@ class DraftStateTracker {
             if (newStatus == SlotStatus.HOVERING) {
                 // Switching hovered brawlers never locks a stale brawler.
                 pickVotes.remove(id)
-                if (r.matchScore >= 0.60f) slots[i] = SlotState(SlotStatus.HOVERING, resolvedKey, r.matchScore)
+                if (r.matchScore >= 0.60f) select(i, resolvedKey, r.matchScore)
                 continue
             }
 
