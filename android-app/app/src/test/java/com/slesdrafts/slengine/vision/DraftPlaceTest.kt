@@ -40,6 +40,32 @@ class DraftPlaceTest {
         }
     }
 
+    /** The window lies over the red team from the start, so no draft was ever read without it. */
+    @Test fun findsThePhoneDraftUnderTheWindowAtFirstSight() {
+        for (n in listOf(names[0], names[1], "phone-pick-gemgrab-hover-bea.jpg")) {
+            val f = frame(n)
+            val free = DraftFrameAnalyzer().analyze(rgba(f)).picks
+            for (y in listOf(0.36, 0.458)) for (x in 0..11) {
+                val spot = NormRect(x * 0.03, y, 0.4245, 0.542)
+                val a = DraftFrameAnalyzer().also { it.occlusions = listOf(spot) }
+                val r = a.analyze(covered(f, spot))
+                assertTrue("$n is not found under $spot", r.isDraftScreen)
+                for (i in 0..5) if (!r.picks[i].isHidden) assertEquals("$n pick $i under $spot", free[i].matchedKey, r.picks[i].matchedKey)
+            }
+        }
+    }
+
+    @Test fun seesNoDraftWhereNoneIs() {
+        val f = frame(names[1])
+        val blue = RgbaFrame().also { it.copyFromArgb(IntArray(f.width * f.height) { 0xFF1450FF.toInt() }, f.width, f.height) }
+        // Only the brawler grid: the picture without its left third.
+        val grid = RgbaFrame().also { it.copyFromArgb(IntArray(f.width * f.height) { i -> f.pixels[i - i % f.width + minOf(f.width - 1, i % f.width + f.width / 3)] }, f.width, f.height) }
+        for (spot in spots + NormRect(0.0, 0.36, 0.4245, 0.542)) for (other in listOf(blue, grid, other(f))) {
+            val a = DraftFrameAnalyzer().also { it.occlusions = listOf(spot) }
+            repeat(3) { assertFalse("$spot", a.analyze(other).isDraftScreen) }
+        }
+    }
+
     @Test fun correctsAPlaceFoundWhileMoving() {
         val f = frame(names[0])
         val target = DraftFrameAnalyzer().analyze(rgba(f)).areas!!.picks[2][0]

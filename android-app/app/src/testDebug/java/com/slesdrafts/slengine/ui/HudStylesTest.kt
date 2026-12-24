@@ -251,9 +251,10 @@ class HudStylesTest {
             val a = windows(v)
             set(2)
             val frames = arrayListOf(windows(v))
-            repeat(10) { ShadowLooper.idleMainLooper(30, TimeUnit.MILLISECONDS); frames.add(windows(v)) }
+            repeat(16) { ShadowLooper.idleMainLooper(30, TimeUnit.MILLISECONDS); frames.add(windows(v)) }
             repeat(12) { Thread.sleep(20); ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS); windows(v) }
             val b = windows(v)
+            System.getenv("SLES_SHOTS")?.let { dir -> for (i in frames.indices) File(dir, "weich-${style.id}-$i.png").outputStream().use { frames[i].compress(Bitmap.CompressFormat.PNG, 100, it) } }
             fun far(p: Bitmap, q: Bitmap): Double {
                 var sum = 0L
                 for (y in 0 until p.height step 3) for (x in 0 until p.width step 3) { val m = p.getPixel(x, y); val n = q.getPixel(x, y); for (sh in intArrayOf(0, 8, 16)) sum += kotlin.math.abs((m shr sh and 255) - (n shr sh and 255)) }
@@ -262,20 +263,18 @@ class HudStylesTest {
             val way = far(a, b)
             assertTrue("$style $way", way > 1)
             assertTrue("$style in between", far(a, frames[2]) > way * .02 && far(b, frames[2]) > way * .02)
+            assertEquals("$style is there after half a second", 0.0, far(b, frames.last()), way * .02)
             assertTrue("$style ends at the new picture: ${far(b, frames.last())} of $way", far(b, frames.last()) < way * .2)
-            // What is the same before and after stands still all the time.
+            // What is the same before and after stands still; only a suggestion on its way to another place passes over it.
             for ((n, f) in frames.withIndex()) {
                 var same = 0
                 var moved = 0
                 for (y in 0 until a.height step 2) for (x in 0 until a.width step 2) if (a.getPixel(x, y) == b.getPixel(x, y)) { same++; if (f.getPixel(x, y) != a.getPixel(x, y)) moved++ }
-                println("MOTION $style $n $moved/$same")
-                assertTrue("$style picture $n: $moved of $same", moved < same * .06)
+                assertTrue("$style picture $n: $moved of $same", moved < same * (if (style == OverlayStyle.KARTEN) .5 else .25))
             }
             val x = a.width - a.width / 3
             val y = a.height * 3 / 5
             for (f in frames) assertTrue("$style hole ${f.getPixel(x, y) ushr 24}", f.getPixel(x, y) ushr 24 >= minOf(a.getPixel(x, y) ushr 24, b.getPixel(x, y) ushr 24) - 4)
-            val dir = System.getenv("SLES_SHOTS") ?: continue
-            for (i in frames.indices) File(dir, "weich-${style.id}-$i.png").outputStream().use { frames[i].compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
 

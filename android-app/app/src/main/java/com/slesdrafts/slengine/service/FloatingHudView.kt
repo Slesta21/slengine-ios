@@ -711,6 +711,8 @@ class FloatingHudView(
             drawStandardHud(canvas, w, h)
         }
         drawResizeGrip(canvas, w, h)
+        motion.travels = true
+        motion.travellers(canvas, dp(1f), cSurface)
     }
 
     /** Short arc hugging the bottom-right corner, outside of the cards; the touch zone is larger than the mark. */
@@ -1059,10 +1061,23 @@ class FloatingHudView(
             snap!!.myBlueSlot != null && !snap.isMyOwnPickTurn -> tx("Mate am Zug", "Teammate's turn") to cBlue
             else -> (tx("Du bist dran", "Your turn") + (if (state.settings.onlyPower11) " · P11" else "") + (if (state.settings.onlyFavorites) " · Fav" else "")) to cGreen
         }
-        card(canvas, hero, u(18f), cElevated, cHairline)
+        drawAlternatives(canvas, area, hero, snap, isBanPhase, bans, picks, teamBefore, activeTeam)
+        drawMoving()
 
         val topKey = if (isBanPhase) bans.first().key else top!!.key
         val topName = if (isBanPhase) bans.first().displayName else top!!.displayName
+        val id = if (hasPartner) "$topKey+${top!!.partnerKey}" else topKey
+        motion.owner = id.hashCode()
+        // A suggestion from the list: its row moves up and grows into the big card.
+        val g = motion.glide("$id card", floatArrayOf(hero.left, hero.top, hero.right, hero.bottom))
+        val panel = if (motion.onTheWay("$id card")) RectF(g[0], g[1], g[2], g[3]) else null
+        if (panel == null) card(canvas, hero, u(18f), cElevated, cHairline) else {
+            card(canvas, hero, u(18f), cSurface, cHairline)
+            card(canvas, panel, u(18f), cElevated, cHairline)
+            canvas.save()
+            canvas.clipRect(panel)
+            canvas.translate(0f, panel.top - hero.top)
+        }
         val replies = if (isBanPhase) emptyList() else top!!.replies
         // A counter that is still free: against this very pick (last pick), else against a pick already made.
         val counter = if (isBanPhase) null else eval.openCounter(top!!, snap!!)
@@ -1085,11 +1100,11 @@ class FloatingHudView(
             val size = u(if (hasPartner) 66f else 88f)
             val iconTop = if (hasFooter) hero.top + (footerTop - hero.top - size) / 2f else hero.top + u(18f)
             val icon = RectF(hero.left + u(14f), iconTop, hero.left + u(14f) + size, iconTop + size)
-            drawRoundedBitmap(canvas, bitmapCache.get("b:$topKey"), icon, u(18f), cSurface, topName.take(2))
+            movePortrait(canvas, "$id picture", topKey, topName, icon, u(18f))
             textX = icon.right + u(14f)
             if (hasPartner) {
                 val second = RectF(icon.right + u(6f), icon.top, icon.right + u(6f) + size, icon.bottom)
-                drawRoundedBitmap(canvas, bitmapCache.get("b:${top!!.partnerKey}"), second, u(18f), cSurface, (top.partnerName ?: "?").take(2))
+                movePortrait(canvas, "$id second", top!!.partnerKey!!, top.partnerName ?: "?", second, u(18f))
                 textX = second.right + u(12f)
             }
         }
@@ -1102,7 +1117,7 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.RIGHT
             textPaint.color = if (gain.startsWith("\u2212")) cRed else if (gain.startsWith("+")) cGreen else cWhite
             textPaint.textSize = u(34f)
-            say(canvas, gain, right, hero.top + u(39f), textPaint)
+            moveText(canvas, "$id number", gain, right, hero.top + u(39f))
             numberLeft = right - textPaint.measureText(gain) - u(10f)
         }
 
@@ -1117,12 +1132,12 @@ class FloatingHudView(
         if (hasPartner) {
             val names = listOf(topName, "+ ${top!!.partnerName}")
             fitTextSize(names.maxByOrNull { textPaint.measureText(it) }!!, room, u(23f), u(15f))
-            say(canvas, ellipsize(names[0], room), textX, hero.top + u(65f), textPaint)
-            say(canvas, ellipsize(names[1], room), textX, hero.top + u(90f), textPaint)
+            moveText(canvas, "$id name", ellipsize(names[0], room), textX, hero.top + u(65f))
+            moveText(canvas, "$id name2", ellipsize(names[1], room), textX, hero.top + u(90f))
             y = hero.top + u(112f)
         } else {
             fitTextSize(topName, room, u(31f), u(19f))
-            say(canvas, ellipsize(topName, room), textX, hero.top + u(72f), textPaint)
+            moveText(canvas, "$id name", ellipsize(topName, room), textX, hero.top + u(72f))
             y = hero.top + u(95f)
         }
 
@@ -1136,8 +1151,35 @@ class FloatingHudView(
             y += u(20f)
         }
         if (hasFooter) drawHeroFooter(canvas, RectF(hero.left, footerTop, hero.right, hero.bottom), replies, activeTeam, counter)
+        if (panel != null) canvas.restore()
+        motion.owner = 0
+        drawMoving()
+    }
 
-        // #2 – #4 in one list
+    /** Texts and portraits of the suggestions, drawn after the surfaces they lie on: one that moves up passes above the list. */
+    private val moving = ArrayList<() -> Unit>()
+
+    private fun drawMoving() {
+        moving.forEach { it() }
+        moving.clear()
+    }
+
+    private fun moveText(canvas: Canvas, id: String, text: String, x: Float, y: Float) {
+        val g = motion.glide(id, floatArrayOf(x, y, textPaint.textSize))
+        val p = Paint(textPaint).apply { textSize = g[2] }
+        moving.add { motion.part = id; say(canvas, text, g[0], g[1], p); motion.part = null }
+    }
+
+    private fun movePortrait(canvas: Canvas, id: String, key: String, name: String, r: RectF, radius: Float) {
+        val g = motion.glide(id, floatArrayOf(r.left, r.top, r.right, r.bottom, radius))
+        moving.add { motion.part = id; drawRoundedBitmap(canvas, bitmapCache.get("b:$key"), RectF(g[0], g[1], g[2], g[3]), g[4], cSurface, name.take(2)); motion.part = null }
+    }
+
+    /** #2 – #4 in one list. */
+    private fun drawAlternatives(
+        canvas: Canvas, area: RectF, hero: RectF, snap: com.slesdrafts.slengine.model.DraftSnapshot?, isBanPhase: Boolean,
+        bans: List<com.slesdrafts.slengine.model.BanRecommendation>, picks: List<com.slesdrafts.slengine.model.PickRecommendation>, teamBefore: Double, activeTeam: TeamColor?,
+    ) {
         val list = RectF(area.left, hero.bottom + u(8f), area.right, area.bottom)
         class Alt(val key: String, val name: String, val partnerKey: String?, val partnerName: String?, val value: String, val valueColor: Int, val reason: String, val replies: List<String>)
         val altCount = if (list.height() < u(150f)) 2 else 3
@@ -1157,6 +1199,8 @@ class FloatingHudView(
         for ((i, alt) in alts.withIndex()) {
             val row = RectF(list.left, list.top + i * rowH, list.right, list.top + (i + 1) * rowH)
             if (i > 0) hairline(canvas, row.left + u(14f), row.right - u(14f), row.top)
+            val id = if (alt.partnerKey != null) "${alt.key}+${alt.partnerKey}" else alt.key
+            motion.glide("$id card", floatArrayOf(row.left, row.top, row.right, row.bottom))
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.color = cSubtle
             textPaint.textSize = u(15f)
@@ -1167,7 +1211,7 @@ class FloatingHudView(
                 textPaint.textAlign = Paint.Align.RIGHT
                 textPaint.color = alt.valueColor
                 textPaint.textSize = u(21f)
-                say(canvas, alt.value, end, row.centerY() + u(7.5f), textPaint)
+                moveText(canvas, "$id number", alt.value, end, row.centerY() + u(7.5f))
                 end -= max(u(52f), textPaint.measureText(alt.value)) + u(10f)
             }
             // What the other team answers.
@@ -1179,13 +1223,15 @@ class FloatingHudView(
 
             val s = min(u(42f), rowH - u(12f))
             val p1 = RectF(row.left + u(33f), row.centerY() - s / 2f, row.left + u(33f) + s, row.centerY() + s / 2f)
-            drawRoundedBitmap(canvas, bitmapCache.get("b:${alt.key}"), p1, u(11f), cElevated, alt.name.take(2))
+            movePortrait(canvas, "$id picture", alt.key, alt.name, p1, u(11f))
             var nameX = p1.right + u(10f)
             if (alt.partnerKey != null) {
                 val p2 = RectF(p1.right - u(6f), p1.top, p1.right - u(6f) + s, p1.bottom)
-                fillPaint.color = cSurface
-                canvas.drawRoundRect(RectF(p2.left - u(2.5f), p2.top - u(2.5f), p2.right + u(2.5f), p2.bottom + u(2.5f)), u(13f), u(13f), fillPaint)
-                drawRoundedBitmap(canvas, bitmapCache.get("b:${alt.partnerKey}"), p2, u(11f), cElevated, (alt.partnerName ?: "?").take(2))
+                if (!motion.onTheWay("$id card")) moving.add {
+                    fillPaint.color = cSurface
+                    canvas.drawRoundRect(RectF(p2.left - u(2.5f), p2.top - u(2.5f), p2.right + u(2.5f), p2.bottom + u(2.5f)), u(13f), u(13f), fillPaint)
+                }
+                movePortrait(canvas, "$id second", alt.partnerKey, alt.partnerName ?: "?", p2, u(11f))
                 nameX = p2.right + u(10f)
             }
             val nameW = end - u(4f) - nameX
@@ -1195,7 +1241,7 @@ class FloatingHudView(
             val twoLines = second.isNotEmpty() && rowH > u(46f)
             textPaint.color = cWhite
             fitTextSize(alt.name, nameW, u(if (alt.partnerKey != null) 17f else 19f), u(14f))
-            say(canvas, ellipsize(alt.name, nameW), nameX, if (twoLines) row.centerY() - u(2f) else row.centerY() + u(6.5f), textPaint)
+            moveText(canvas, "$id name", ellipsize(alt.name, nameW), nameX, if (twoLines) row.centerY() - u(2f) else row.centerY() + u(6.5f))
             if (twoLines) {
                 if (alt.partnerKey == null) textPaint.color = cLightMuted
                 fitTextSize(second, nameW, u(if (alt.partnerKey != null) 17f else 15.5f), u(13f))
@@ -1232,7 +1278,7 @@ class FloatingHudView(
             drawRoundedBitmap(canvas, bitmapCache.get("b:$k"), box, u(16f), cSurface, name.take(2))
             return
         }
-        motion.image(bmp to f, r.centerX(), r.bottom, dp(1f), solid = false) { (b, f), a, _ ->
+        motion.figure(bmp to f, r.centerX(), r.bottom, dp(1f)) { (b, f), a ->
             val scale = minOf(r.height() / 610f, r.height() / f.height, r.width() * 1.12f / f.width)
             val w = f.width * scale
             val h = f.height * scale
@@ -1793,11 +1839,7 @@ class FloatingHudView(
             clipPath.reset()
             clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW)
             canvas.clipPath(clipPath)
-            motion.image(bmp, rect.centerX(), rect.centerY(), dp(1f)) { b, a, below ->
-                imgPaint.alpha = (a * 255).toInt()
-                canvas.drawBitmap(b, null, RectF(rect).apply { offset(0f, below * rect.height()) }, imgPaint)
-                imgPaint.alpha = 255
-            }
+            motion.portrait(canvas, bmp, HudMotion.Place(RectF(rect), radius), dp(1f))
             canvas.restore()
         } else {
             fillPaint.color = fallbackBg

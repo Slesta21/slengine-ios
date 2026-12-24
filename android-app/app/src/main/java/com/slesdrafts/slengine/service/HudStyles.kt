@@ -12,6 +12,7 @@ import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.ColorUtils
 import com.slesdrafts.slengine.R
 import com.slesdrafts.slengine.model.BrawlerCatalog
 import com.slesdrafts.slengine.model.DraftPhase
@@ -249,6 +250,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         c = canvas
         hits.clear()
         menuAt = null
+        hud.motion.travels = !wholeScreen
         when (style) {
             OverlayStyle.SOCKEL, OverlayStyle.INSEL -> block()
             OverlayStyle.FUGE -> rail()
@@ -256,6 +258,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             OverlayStyle.SPIEL -> inGame(w, h).forEach { it.draw() }
             else -> if (interlude) interlude(fresh!!) else if (model().mode == HudModel.Mode.DONE) endScreen() else band()
         }
+        hud.motion.travellers(canvas, 1f, bg)
     }
 
     // Small helpers, all in dp.
@@ -295,35 +298,19 @@ internal class HudStyles(private val hud: FloatingHudView) {
         return type.measureText(s)
     }
 
-    private fun cover(bmp: Bitmap, r: RectF, focusY: Float) {
-        val k = max(r.width() / bmp.width, r.height() / bmp.height)
-        val w = bmp.width * k
-        val h = bmp.height * k
-        val x = r.left - (w - r.width()) / 2f
-        val y = r.top - (h - r.height()) * focusY
-        c.drawBitmap(bmp, null, RectF(x, y, x + w, y + h), image)
-    }
-
-    private fun picture(key: String, clip: Path, r: RectF, focusY: Float = .3f, alpha: Int = 255) {
+    private fun picture(key: String, clip: Path, r: RectF, focusY: Float = .3f, alpha: Int = 255, radius: Float = 0f, skew: Float = 0f, remark: Boolean = false) {
         val k = BrawlerCatalog.canonicalKey(key)
         val bmp = hud.bitmap("b:$k")
         c.save()
         c.clipPath(clip)
-        c.drawColor(el)
-        if (bmp != null) hud.motion.image(bmp, r.centerX(), r.centerY(), 1f) { b, a, below ->
-            image.alpha = (alpha * a).toInt()
-            val at = RectF(r).apply { offset(0f, below * r.height()) }
-            c.save()
-            if (below > 0f) { c.clipRect(at); c.drawColor(el) }
-            cover(b, at, focusY)
-            c.restore()
-        } else text(k.take(2), r.centerX(), r.centerY(), min(r.height(), r.width()) * .34f, muted, Paint.Align.CENTER)
-        image.alpha = 255
+        if (alpha > 0) c.drawColor(el)
+        if (bmp != null) hud.motion.portrait(c, bmp, HudMotion.Place(r, radius, skew, focusY, remark = remark), 1f, alpha)
+        else text(k.take(2), r.centerX(), r.centerY(), min(r.height(), r.width()) * .34f, muted, Paint.Align.CENTER)
         c.restore()
     }
 
     private fun icon(key: String, r: RectF, radius: Float = r.width() * .24f, ring: Int = 0, alpha: Int = 255) {
-        picture(key, Path().apply { addRoundRect(r, radius, radius, Path.Direction.CW) }, r, .3f, alpha)
+        picture(key, Path().apply { addRoundRect(r, radius, radius, Path.Direction.CW) }, r, .3f, alpha, radius)
         if (ring != 0) {
             stroke.color = ring
             stroke.strokeWidth = 1.6f
@@ -771,7 +758,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
                 text(m.title, 128f, 112f, 15f, if (m.calculating) green else white, Paint.Align.CENTER, 236f)
                 text(m.sub, 128f, 133f, 11f, if (hud.state.evaluationError != null) red else muted, Paint.Align.CENTER, 236f, face = bold)
             }
-            card == 2 -> duels(m)
+            card == 2 -> { dealt.clear(); duels(m) }
             m.mode == HudModel.Mode.DONE -> if (card == 0) result(m) else course(RectF(14f, 40f, 246f, 176f), true)
             card == 1 && m.mode == HudModel.Mode.PICK -> tree(m)
             else -> hand(m)
@@ -805,48 +792,43 @@ internal class HudStyles(private val hud: FloatingHudView) {
         stroke.strokeJoin = Paint.Join.MITER
     }
 
-    /** The better a suggestion, the bigger its card. */
+    /** The cards on the table and the ones that are just leaving, with their rank. */
+    private val dealt = LinkedHashMap<String, Triple<HudMove, Int, FloatArray>>()
+
+    /** The better a suggestion, the bigger its card. A card keeps its identity: it moves up, new ones are dealt from below. */
     private fun hand(m: HudModel) {
         val best = max(.1, m.top.value)
         val xs = floatArrayOf(8f, 88f, 194f)
-        val w0 = 108f
-        val h0 = 180f
-        for (i in m.moves.indices.reversed()) {
-            val v = m.moves[i]
+        val now = m.moves.mapIndexed { i, v ->
             val q = if (m.mode == HudModel.Mode.BAN) floatArrayOf(1f, .84f, .54f)[i] else sqrt((v.value / best).coerceIn(.0, 1.0)).toFloat().coerceIn(if (i == 1) .72f else .5f, floatArrayOf(1f, .9f, .56f)[i])
-            val w = w0 * q
-            val h = h0 * q
+            val w = 108f * q
+            val h = 180f * q
             // The small second card moves out from under the first one, so its number stays free.
             val x = if (i == 1) max(xs[1], 188f - w) else xs[i]
-            val r = RectF(x, 192f - h, x + w, 192f)
-            c.save()
-            if (i == 1) c.rotate(4f, r.centerX(), r.bottom)
-            box(RectF(r.left - 2f, r.top - 2f, r.right + 2f, r.bottom + 2f), 13f, bg)
-            c.clipPath(Path().apply { addRoundRect(r, 12f, 12f, Path.Direction.CW) })
-            c.drawColor(if (i == 0) white else el)
-            val foot = if (i == 0) 36f else h * .2f
-            val ph = (h - foot) / v.keys.size
-            v.keys.forEachIndexed { j, k ->
-                val p = RectF(r.left, r.top + j * ph, r.right, r.top + (j + 1) * ph - if (j < v.keys.size - 1) 1.5f else 0f)
-                picture(k, Path().apply { addRect(p, Path.Direction.CW) }, p, .32f)
-                if (i == 0) {
-                    val nw = min(width(v.names[j], 11.5f), w - 14f) + 11f
-                    box(RectF(p.left - 6f, p.bottom - 17f, p.left + nw, p.bottom + 6f), 6f, bg)
-                    if (j == v.keys.size - 1) { fill.color = white; c.drawRect(p.left, p.bottom, p.right, p.bottom + 7f, fill) } else { picture(v.keys[j + 1], Path().apply { addRect(RectF(r.left, p.bottom + 1.5f, r.right, p.bottom + 7f), Path.Direction.CW) }, RectF(r.left, p.bottom + 1.5f, r.right, p.bottom + ph), .32f) }
-                    text(v.names[j], p.left + 5f, p.bottom - 8f, 11.5f, white, room = w - 14f)
-                }
+            val ban = m.mode == HudModel.Mode.BAN
+            val size = if (i == 0) 25f else if (ban) 13f else if (i == 1) 20f else 14f
+            val mid = when {
+                i == 0 -> if (v.replies.isNotEmpty()) 30f else w / 2
+                i == 1 -> if (ban) w / 2 + 9f else w - 9f - min(width(v.gain, size), w - 10f) / 2
+                else -> w / 2
             }
-            val fy = r.bottom - foot / 2
-            val reply = v.replies.firstOrNull()
-            if (i == 0) {
-                text(v.gain, r.left + if (reply != null) 30f else w / 2, fy, 25f, ink, Paint.Align.CENTER, if (reply != null) 54f else w - 12f)
-                if (reply != null) {
-                    glyph(Glyph.Next, r.left + 66f, fy, 13f, ink)
-                    round(reply, r.right - 19f, fy, 28f, if (m.enemy) blue else red)
-                }
-            } else if (m.mode == HudModel.Mode.BAN) text(v.name, r.centerX() + if (i == 1) 9f else 0f, fy, 13f, white, Paint.Align.CENTER, w - (if (i == 1) 26f else 6f), .6f)
-            else text(v.gain, if (i == 1) r.right - 9f else r.centerX(), fy, if (i == 1) 20f else 14f, white, if (i == 1) Paint.Align.RIGHT else Paint.Align.CENTER, w - 10f)
-            c.restore()
+            val room = if (i == 0) (if (v.replies.isNotEmpty()) 54f else w - 12f) else if (ban) w - (if (i == 1) 26f else 6f) else w - 10f
+            v.keys.joinToString("+") to Triple(v, i, floatArrayOf(x, 192f - h, w, h, if (i == 1) 4f else 0f, if (i == 0) 1f else 0f, if (i == 0) 36f else h * .2f, size, mid, room))
+        }.toMap()
+        val gone = if (!hud.motion.moving) emptyMap() else dealt.filterKeys { it !in now }
+        dealt.clear()
+        for ((k, d) in gone) {
+            val (v, i, at) = d
+            val out = if (at[1] >= 200f) at else at.copyOf().also { it[1] = 210f }
+            val g = hud.motion.glide("card $k", out)
+            if (!hud.motion.onTheWay("card $k")) continue
+            dealt[k] = Triple(v, i, out)
+            card(k, v, i, g, m)
+        }
+        for ((k, d) in now.entries.toList().reversed()) {
+            val (v, i, at) = d
+            dealt[k] = d
+            card(k, v, i, hud.motion.glide("card $k", at, at.copyOf().also { it[1] = 210f }), m)
         }
         tag(m, 12f, 16f)
         val hover = hud.hovered()
@@ -859,6 +841,45 @@ internal class HudStyles(private val hud: FloatingHudView) {
             percent(chance(it), 249f, 24f, 25f, if (m.enemy) red else green, Paint.Align.RIGHT)
             text(tx("statt", "from") + " ${m.blue}", 249f, 45f, 11f, muted, Paint.Align.RIGHT, 56f, face = bold)
         }
+    }
+
+    /** [g]: x, y, width, height, rotation, 1 = first card (light foot, with name), height of the foot, size, middle and room of the number. */
+    private fun card(key: String, v: HudMove, rank: Int, g: FloatArray, m: HudModel) {
+        val r = RectF(g[0], g[1], g[0] + g[2], g[1] + g[3])
+        val w = r.width()
+        val first = g[5]
+        val foot = g[6]
+        fun part(name: String) { hud.motion.part = "$key $name" }
+        c.save()
+        c.rotate(g[4], r.centerX(), r.bottom)
+        box(RectF(r.left - 2f, r.top - 2f, r.right + 2f, r.bottom + 2f), 13f, bg)
+        c.clipPath(Path().apply { addRoundRect(r, 12f, 12f, Path.Direction.CW) })
+        c.drawColor(ColorUtils.blendARGB(el, white, first))
+        val ph = (r.height() - foot) / v.keys.size
+        v.keys.forEachIndexed { j, k ->
+            val p = RectF(r.left, r.top + j * ph, r.right, r.top + (j + 1) * ph - if (j < v.keys.size - 1) 1.5f else 0f)
+            part("picture $j")
+            picture(k, Path().apply { addRect(p, Path.Direction.CW) }, p, .32f, remark = true)
+            if (first > .02f) {
+                val nw = min(width(v.names[j], 11.5f), w - 14f) + 11f
+                box(RectF(p.left - 6f, p.bottom - 17f, p.left + nw, p.bottom + 6f), 6f, ColorUtils.setAlphaComponent(bg, (first * 255).toInt()))
+                if (j == v.keys.size - 1) { fill.color = ColorUtils.blendARGB(el, white, first); c.drawRect(p.left, p.bottom, p.right, p.bottom + 7f, fill) }
+                else { part("edge $j"); picture(v.keys[j + 1], Path().apply { addRect(RectF(r.left, p.bottom + 1.5f, r.right, p.bottom + 7f), Path.Direction.CW) }, RectF(r.left, p.bottom + 1.5f, r.right, p.bottom + ph), .32f, remark = true) }
+                part("name $j")
+                text(v.names[j], p.left + 5f, p.bottom - 8f, 11.5f, ColorUtils.setAlphaComponent(white, (first * 255).toInt()), room = w - 14f)
+            }
+        }
+        val fy = r.bottom - foot / 2
+        part("number")
+        text(if (rank > 0 && m.mode == HudModel.Mode.BAN) v.name else v.gain, r.left + g[8], fy, g[7], ColorUtils.blendARGB(white, ink, first), Paint.Align.CENTER, g[9], if (rank > 0 && m.mode == HudModel.Mode.BAN) .6f else .72f)
+        val reply = v.replies.firstOrNull()
+        if (rank == 0 && reply != null) {
+            glyph(Glyph.Next, r.left + 66f, fy, 13f, ColorUtils.setAlphaComponent(ink, (first * 255).toInt()))
+            part("reply")
+            round(reply, r.right - 19f, fy, 28f, if (m.enemy) blue else red)
+        }
+        hud.motion.part = null
+        c.restore()
     }
 
     /** Suggestion → reply of the other team → chance; thicker = better. */
@@ -1005,8 +1026,8 @@ internal class HudStyles(private val hud: FloatingHudView) {
     }
 
     /** [seen] = width of the picture inside the plate (plates at the right edge run out of the window). */
-    private fun head(key: String, x: Float, w: Float, y: Float, h: Float, focusY: Float = .3f, seen: Float = w) =
-        picture(key, slanted(x, w, y, h), RectF(at(x, y + h), y, at(x + seen, y), y + h), focusY)
+    private fun head(key: String, x: Float, w: Float, y: Float, h: Float, focusY: Float = .3f, seen: Float = w, remark: Boolean = false) =
+        picture(key, slanted(x, w, y, h), RectF(at(x, y + h), y, at(x + seen, y), y + h), focusY, skew = h * slant, remark = remark)
 
     private class Tab(val label: String, val face: String?, val grade: PickGrade? = null, val color: Int = 0)
 
@@ -1039,7 +1060,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             var tx0 = at(x, 14f) + 10f
             t.grade?.let { gradeIcon(it, tx0 + 6f, 14f, 12f); tx0 += 16f }
             text(t.label, tx0, 14f, 13f, if (i == 0) ink else if (t.color != 0) t.color else if (t.grade != null) t.grade.colorHex.toInt() else white)
-            if (t.face != null) head(t.face, x + w - 46f, 46f, 0f, 28f, .42f)
+            if (t.face != null) head(t.face, x + w - 46f, 46f, 0f, 28f, .42f, remark = true)
             x += w + 2f
         }
         plate(x, 34f, 0f, 28f, bg)

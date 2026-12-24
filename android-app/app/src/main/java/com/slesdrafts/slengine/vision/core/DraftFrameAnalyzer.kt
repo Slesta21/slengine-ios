@@ -277,18 +277,21 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                 baselineDraftLuma = null
             }
         }
-        var r = gameRect ?: rememberedRect(frame)?.also { cacheRect(it, w, h, frame) } ?: return EMPTY_RESULT
-
-        var result = readDraft(normalizeColors(frame, r), r, lockedPicksBySlot, lockedBanKeys)
-        // With our window over two red boxes the search can also end up at a wrong place.
-        if (!result.isDraftScreen) rememberedRect(frame)?.let { known ->
-            val again = readDraft(normalizeColors(frame, known), known, lockedPicksBySlot, lockedBanKeys)
-            if (!again.isDraftScreen) return@let
-            result = again
-            r = known
-            cacheRect(known, w, h, frame)
+        var r = gameRect
+        var result = r?.let { readDraft(normalizeColors(frame, it), it, lockedPicksBySlot, lockedBanKeys) } ?: EMPTY_RESULT
+        // With our window over the red boxes the search finds nothing or a wrong place.
+        if (!result.isDraftScreen) {
+            fun read(at: GameRect) = readDraft(normalizeColors(frame, at), at, lockedPicksBySlot, lockedBanKeys)
+            val known = rememberedRects(frame).firstNotNullOfOrNull { at -> read(at).takeIf { it.isDraftScreen }?.let { at to it } }
+                ?: phoneRects(frame).map { it to read(it) }.filter { it.second.isDraftScreen }
+                    .maxByOrNull { (_, found) -> found.picks.filter { it.matchedKey != null }.map { it.matchScore }.sum() }
+            if (known != null) {
+                r = known.first
+                result = known.second
+                cacheRect(known.first, w, h, frame)
+            }
         }
-        if (result.isDraftScreen) {
+        if (result.isDraftScreen && r != null) {
             remember(r, w, h)
             val gameLuma = if (activeCropRect != null) luma.first else measureFrameBrightness(frame, cachedNormalizedRect).first
             if (gameLuma < 155.0) {
@@ -348,12 +351,33 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
     private fun isRemembered(r: GameRect, w: Int, h: Int) =
         r.normalized(w, h).let { n -> places.any { it.w == w && it.h == h && it.seen >= 3 && near(it.rect, n, 0.002) } }
 
-    private fun rememberedRect(frame: RgbaFrame): GameRect? {
+    /** Where drafts were read before, as far as the part outside our window still fits. */
+    private fun rememberedRects(frame: RgbaFrame): List<GameRect> {
         val w = frame.width
         val h = frame.height
         return places.filter { it.w == w && it.h == h && it.seen >= 3 }.sortedByDescending { it.seen }
             .map { GameRect(it.rect.x * w, it.rect.y * h, it.rect.width * w, it.rect.height * h, it.wide, false) }
-            .firstOrNull { stillThereUnderHud(frame, it, countProbesAndEdges(frame, it)) }
+            .filter { stillThereUnderHud(frame, it, countProbesAndEdges(frame, it)) }
+    }
+
+    /**
+     * On a phone the draft is always as large as the height of the screen allows; only its distance from the left
+     * edge differs (cutout). So the place is known even if our window lay over the red team from the start. If all
+     * of the red team is hidden, several distances fit about equally well; the likeliest comes first.
+     */
+    private fun phoneRects(frame: RgbaFrame): List<GameRect> {
+        val h = frame.height.toDouble()
+        if (occ.isEmpty() || frame.width / h !in 1.9..2.5) return emptyList()
+        val fits = (0..PHONE_LEFT_STEPS).map { GameRect(it * PHONE_LEFT_STEP * h, PHONE_TOP * h, PHONE_WIDTH * h, PHONE_HEIGHT * h, true, false) }
+            .filter { stillThereUnderHud(frame, it, countProbesAndEdges(frame, it)) }
+        if (fits.isEmpty()) return emptyList()
+        // The red boxes repeat, so single points also fit one box further: the even areas between them decide.
+        val areas = fits.map { panelCoverage(frame, { x -> it.x + x / REF_W * it.w }, { y -> it.y + y / REF_H * it.h }) }
+        val red = areas.maxOf { it.first }
+        val possible = fits.indices.filter { areas[it].first >= red - 0.03 }
+        val bluest = possible.maxOf { areas[it].second }
+        val best = possible.filter { areas[it].second >= bluest - 0.03 }.let { it[it.size / 2] }
+        return listOf(fits[best]) + possible.filterIndexed { n, _ -> n % 3 == 0 }.map { fits[it] }
     }
 
     private var realignIn = REALIGN_EVERY
@@ -922,7 +946,10 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val blauN = BLUE_POINTS.count { q -> val c = mittel(q[0], q[1]); teamBlau(c[0], c[1], c[2]) }
         val blueNeeded = max(1, min(2, BLUE_POINTS.count(::seen)))
         // The whole red block lies under our window: at a place where drafts were read before, the blue rows are enough.
-        if (rotN == 0 && blauN >= 4 && RED_POINTS.none(::seen) && PHONE_RED_POINTS.none(::seen) && isRemembered(r, w, h)) redNeeded = 0
+        // So they are where every phone shows the draft, if all that is visible of them is blue.
+        val redHidden = rotN == 0 && RED_POINTS.none(::seen) && PHONE_RED_POINTS.none(::seen)
+        val allBlue = blauN >= 3 && blauN == BLUE_POINTS.count(::seen)
+        if (redHidden && (blauN >= 4 && isRemembered(r, w, h) || allBlue && r.isWidePhone && r.h == PHONE_HEIGHT * h)) redNeeded = 0
 
         val mapColors = MAP_COLOR_POINTS.map { mittel(it[0], it[1]) }
         val modeHint = detectModeFromColors(mapColors)
@@ -1645,6 +1672,12 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             "-0.048,-0.052,0.007,0.022,0.022,0.109,0.022,0.022,0.108,0.022,0.022,0.108,0.022,0.022,0.108,0.002,0.001,0.079,-0.041,-0.044,0.016,-0.013,-0.015,0.058,-0.073,-0.077,-0.029,-0.073,-0.077,-0.029",
         ).joinToString(",").split(",").map { it.toFloat() }.toFloatArray()
         private const val REALIGN_EVERY = 10
+        /** [phoneRect], in heights of the screen; measured on the phone pictures of the tests. */
+        private const val PHONE_TOP = -0.0015
+        private const val PHONE_WIDTH = 1.7765
+        private const val PHONE_HEIGHT = 1.241
+        private const val PHONE_LEFT_STEP = 0.004
+        private const val PHONE_LEFT_STEPS = 35
 
         private val EMPTY_RESULT = FrameAnalysisResult(
             gameRect = null, isDraftScreen = false, isBanPhase = false, isPickPhase = false,

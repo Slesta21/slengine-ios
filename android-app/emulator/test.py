@@ -362,8 +362,10 @@ def _():
         a = overlay_rect()
         sh(f"input swipe {int(a[0] + 60 * unit)} {int(a[1] + 20 * unit)} {x} {y} 900")
         time.sleep(1)
-    adb("pull", frames, f"{OUT}/frames", check=False)
-    sh(f"rm -rf {frames}", check=False)
+    # Android 15 does not let adb pull from Android/data, so the pictures are copied out first.
+    sh(f"cp -r {frames} /sdcard/Download/test-frames", check=False)
+    adb("pull", "/sdcard/Download/test-frames", f"{OUT}/frames", check=False)
+    sh(f"rm -rf {frames} /sdcard/Download/test-frames", check=False)
     if bad:
         raise SystemExit("The draft was lost: " + ", ".join(bad))
 
