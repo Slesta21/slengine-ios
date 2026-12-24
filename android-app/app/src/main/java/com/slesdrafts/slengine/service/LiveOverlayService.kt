@@ -395,6 +395,20 @@ class LiveOverlayService : Service() {
         }
     }
 
+    private var draftSeen = false
+
+    /** Emulator test only: the test creates this folder over adb. Without it no picture is ever written. */
+    private fun keepTestFrame(nowMs: Long) {
+        val dir = java.io.File(getExternalFilesDir(null) ?: return, "test-frames")
+        if (!dir.isDirectory) return
+        runCatching {
+            val b = Bitmap.createBitmap(frameBuffer.pixels, frameBuffer.width, frameBuffer.height, Bitmap.Config.ARGB_8888)
+            java.io.File(dir, "$nowMs-$nonDraftStreak.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            b.recycle()
+            android.util.Log.i("SlengineLive", "kept $nowMs-$nonDraftStreak hud=$hudNormRects")
+        }.onFailure { android.util.Log.w("SlengineLive", "test frame", it) }
+    }
+
     private fun processCapturedBitmap(bitmap: Bitmap, nowMs: Long) {
         // This picture may still show the window at its old place.
         if (nowMs - lastHudMoveMs < 250L) return
@@ -411,11 +425,15 @@ class LiveOverlayService : Service() {
 
         if (!analysis.isDraftScreen) {
             nonDraftStreak++
+            if (nonDraftStreak == 4) android.util.Log.i("SlengineLive", "draft: lost")
+            if (nonDraftStreak == 4 || nonDraftStreak == 16) keepTestFrame(nowMs)
             tracker.update(analysis, null)
             if (nonDraftStreak >= 4) publishAreas(null)
             return
         }
 
+        if (nonDraftStreak >= 4 || !draftSeen) android.util.Log.i("SlengineLive", "draft: found")
+        draftSeen = true
         nonDraftStreak = 0
 
         // 1) Map recognition: name in the game font (website Build 867), then ML Kit OCR, then 480-dim vectors

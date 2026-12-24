@@ -325,6 +325,53 @@ def _():
         raise SystemExit("The window still lets taps through")
 
 
+@part("again and again")  # turning, switching and dragging many times: the draft is found every time
+def _():
+    frames = f"/sdcard/Android/data/{PKG}/files/test-frames"
+    sh(f"mkdir -p {frames} && chmod 777 {frames}", check=False)
+
+    def state():
+        l = [x for x in adb("logcat", "-d", "-s", "SlengineLive", check=False).splitlines() if "draft: " in x]
+        return l[-1].split("draft: ")[1].strip() if l else "never"
+
+    def seen(wait=10):  # the last word counts, once it stays the same for two seconds
+        end = time.time() + wait
+        while time.time() < end:
+            if state() == "found":
+                time.sleep(2)
+                if state() == "found":
+                    return True
+            time.sleep(0.5)
+        return False
+
+    bad = []
+    for i in range(24):
+        app()
+        time.sleep(2)
+        tablet = i % 2 == 1
+        sh("wm size 1396x2000; wm density 320" if tablet else "wm size 923x2000; wm density 370")
+        screen("ipad-pick-knockout-flaringphoenix.jpg" if tablet else "phone-pick-gemgrab-gemfort-hover.jpg", 3)
+        if not seen():
+            bad.append(f"{i} after switching")
+            shot(f"again-{i}-switch")
+            continue
+        x0, y0, x1, y1 = overlay_rect()
+        unit = (x1 - x0) / 448
+        x, y = int(x0 + 60 * unit), int(y0 + 20 * unit)
+        sh(f"input swipe {x} {y} {int(75 * unit)} {720 if tablet else 480} 900")
+        time.sleep(3)
+        if not seen():
+            bad.append(f"{i} after dragging")
+            shot(f"again-{i}-drag")
+        a = overlay_rect()
+        sh(f"input swipe {int(a[0] + 60 * unit)} {int(a[1] + 20 * unit)} {x} {y} 900")
+        time.sleep(1)
+    adb("pull", frames, f"{OUT}/frames", check=False)
+    sh(f"rm -rf {frames}", check=False)
+    if bad:
+        raise SystemExit("The draft was lost: " + ", ".join(bad))
+
+
 @part("stop live")
 def _():
     app()

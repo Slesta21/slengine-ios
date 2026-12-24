@@ -83,7 +83,7 @@ jobs:
     name: Use the APK on an emulator (Android ${{ matrix.api }})
     needs: build-apk
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     permissions:
       contents: read
     strategy:
