@@ -47,6 +47,7 @@ class DraftStateTracker {
 
     // 6 ban slots (0..2 = Blue, 3..5 = Red) + score-weighted 4-frame sliding vote history
     private val banSlots = Array(6) { SlotState() }
+    private val emptyBanStreak = IntArray(6)
     private val banVotes = HashMap<String, MutableList<Vote>>()
 
     private var nonDraftStreak = 0
@@ -138,6 +139,7 @@ class DraftStateTracker {
         for (i in 0 until 6) {
             slots[i] = SlotState()
             banSlots[i] = SlotState()
+            emptyBanStreak[i] = 0
             unlockMissCounts[i] = 0
             unreadStreak[i] = 0
             staleSelection[i] = 0
@@ -160,6 +162,9 @@ class DraftStateTracker {
 
         if (!analysis.isDraftScreen) {
             nonDraftStreak++
+            // Without a map there was no draft: the red "Exit" of the player search was once read as three bans of
+            // the enemy, which then stood in the real draft.
+            if (nonDraftStreak >= 3 && currentMap == null) { reset(); return null }
             // Keep a finished draft while the match plays; reset an incomplete one only after ≥ 48 frames.
             if (nonDraftStreak >= 48 && phase != DraftPhase.FINISHED) {
                 reset()
@@ -482,8 +487,17 @@ class DraftStateTracker {
             val r = readings[i]
             val prev = banSlots[i]
             val key = r.matchedKey
-            if (!r.hasSymbol || key == null) continue
             val id = "b$i"
+            // A ban never goes away again: a place that stays empty in the ban phase was read wrongly.
+            val gone = phase == DraftPhase.BAN && r.isEmpty && !r.isHidden && prev.brawlerKey != null && !immediate
+            emptyBanStreak[i] = if (gone) emptyBanStreak[i] + 1 else 0
+            if (emptyBanStreak[i] >= 5) {
+                banSlots[i] = SlotState()
+                banVotes.remove(id)
+                emptyBanStreak[i] = 0
+                continue
+            }
+            if (!r.hasSymbol || key == null) continue
 
             // Self-correction on locked bans: replace a wrong ban once 3 frames agree (≥ 0.78).
             val prevKey = prev.brawlerKey

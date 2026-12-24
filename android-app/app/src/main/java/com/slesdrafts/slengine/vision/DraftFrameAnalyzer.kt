@@ -66,7 +66,9 @@ data class BanReading(
     val isEmpty: Boolean,
     val hasSymbol: Boolean,
     val matchedKey: String?,
-    val matchScore: Float
+    val matchScore: Float,
+    /** Under our own window: no information. */
+    val isHidden: Boolean = false
 )
 
 data class FrameAnalysisResult(
@@ -141,7 +143,7 @@ class DraftFrameAnalyzer {
             isBanPhase = r.isBanPhase,
             isPickPhase = r.isPickPhase,
             picks = r.picks.map { SlotReading(it.isEmpty, it.isLocked, it.teamColorRatio, it.greenRatio, it.matchedKey, it.matchScore, it.isHidden) },
-            bans = r.bans.map { BanReading(it.isEmpty, it.isLocked, it.matchedKey, it.matchScore) },
+            bans = r.bans.map { BanReading(it.isEmpty, it.isLocked, it.matchedKey, it.matchScore, it.centerVector.isEmpty()) },
             detectedFirstPick = r.detectedFirstPick,
             detectedTurnTeam = r.detectedTurnTeam,
             modeColorHint = r.modeColorHint,
