@@ -291,6 +291,26 @@ class MainScreenShotTest {
         File(out, "overlay-gross.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
     private fun overlay(s: OverlayStyle) = shot("overlay-${s.id}", OverlayHudState(settings = SlengineSettings(overlayStyle = s, tapThrough = s == OverlayStyle.INSEL)), "Dein Overlay", tab = Tab.Overlay)
+    /** The notice before the first use: in every language both buttons are on the screen, on a small phone too. */
+    @Test @Config(qualifiers = "w320dp-h480dp-xhdpi") fun ownRiskNotice() {
+        SlesLang.load(File("src/main/assets/sprachen.json").readText())
+        var lang by mutableStateOf("en"); var accepted = 0; var left = 0
+        rule.setContent { SlengineTheme(lang != "de", lang) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { OwnRiskCard({ accepted++ }, { left++ }) } } }
+        for (l in listOf("en", "de", "fr", "uk", "ja", "ar")) {
+            SlesLang.set(l); lang = l; rule.waitForIdle()
+            rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Verstanden, auf eigene Gefahr", "I understand, at my own risk")).onLast().performClick()
+            rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("App schließen", "Close app")).onLast().performClick()
+            rule.waitForIdle()
+            System.getenv("SLES_SHOTS")?.let { out ->
+                val view = rule.activity.window.decorView
+                val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
+                File(out, "hinweis-$l.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+        }
+        SlesLang.set("de")
+        assertEquals(6 to 6, accepted to left)
+    }
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun mapSheet() = shot("map", OverlayHudState(snapshot = draft(0, 0, 0)), "Map wählen", Panel.Map)
     @Test @Config(qualifiers = "w320dp-h1500dp-xhdpi") fun narrow() {
         val d = draft(2, 2)

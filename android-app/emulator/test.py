@@ -188,7 +188,15 @@ adb("logcat", "-c", check=False)
 @part("first start and pages")  # phone language (English)
 def _():
     app()
+    need("Before you start", 60); shot("notice")
+    tap("Close app"); time.sleep(2)
+    app(); need("Before you start", 60)  # not accepted: it asks again
+    tap("I understand, at my own risk")
     need("Start live", 60)
+    sh(f"am force-stop {PKG}"); app()
+    need("Start live", 60)
+    if find("Before you start", 2):
+        raise SystemExit("The notice comes a second time")
     time.sleep(4)
     shot("start")
     if find("Allow", 1):

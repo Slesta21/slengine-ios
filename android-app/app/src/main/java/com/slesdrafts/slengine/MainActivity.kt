@@ -32,6 +32,7 @@ import com.slesdrafts.slengine.engine.SlengineSessionStore
 import com.slesdrafts.slengine.service.LiveOverlayService
 import com.slesdrafts.slengine.ui.MainActions
 import com.slesdrafts.slengine.ui.MainScreen
+import com.slesdrafts.slengine.ui.OwnRiskNotice
 import com.slesdrafts.slengine.ui.SlengineTheme
 import kotlinx.coroutines.launch
 
@@ -104,6 +105,7 @@ class MainActivity : ComponentActivity() {
                         onOpenUrl = { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
                     )
                 )
+                OwnRiskNotice(onLeave = { finish() })
             }
         }
     }
