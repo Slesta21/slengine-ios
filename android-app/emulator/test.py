@@ -177,6 +177,9 @@ if os.path.exists("old.apk"):
         adb("logcat", "-b", "crash", "-c", check=False)
         install("-r", APK)
         app()
+        need("Before you start|Start live|Live starten", 60)  # who comes from a version without the notice gets it now
+        if find("Before you start", 2):
+            tap("I have read this and use Slengine at my own risk."); tap("Continue")
         need("Start live|Live starten", 60)
         shot("updated")
     adb("uninstall", PKG, check=False)
