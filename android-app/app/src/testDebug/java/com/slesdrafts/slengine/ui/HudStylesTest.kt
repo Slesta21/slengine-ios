@@ -371,6 +371,47 @@ class HudStylesTest {
         }
     }
 
+    /** The own pick clicks into place, and in the result the charts grow; both end exactly where they stand still, and neither moves with reduced animations. */
+    private fun moments(name: String, style: OverlayStyle, from: OverlayHudState, to: OverlayHudState, reduced: Boolean = false, card: Int = 0) {
+        val activity = Robolectric.setupActivity(ComponentActivity::class.java)
+        val v = FloatingHudView(activity, { _, _ -> }, { _, _ -> }, {}, {}, {}, {})
+        v.prefs.edit().putInt("hud_card", card).apply()
+        fun set(s: OverlayHudState) = v.updateState(s.copy(settings = s.settings.copy(overlayStyle = style, pickMessage = name == "meldung", overlayFigures = false, reduceMotion = reduced)))
+        fun run(ms: Long) = ShadowLooper.idleMainLooper(ms, TimeUnit.MILLISECONDS)
+        fun pixels(b: Bitmap) = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        set(to); activity.setContentView(v)
+        repeat(12) { windows(v); Thread.sleep(20); run(100) }
+        // The pictures come from another thread; with many tests at once that can take a moment.
+        val needed = to.snapshot!!.let { it.bluePicks + it.redPicks }.map { "b:" + BrawlerCatalog.canonicalKey(it) }
+        for (n in 0 until 500) { if (needed.all { v.bitmap(it) != null }) break; Thread.sleep(20); run(20) }
+        assertTrue("$name $style pictures", needed.all { v.bitmap(it) != null })
+        set(from)
+        repeat(12) { windows(v); Thread.sleep(20); run(100) }
+        set(to)
+        val frames = List(26) { windows(v).also { run(40) } }
+        val end = pixels(frames.last())
+        System.getenv("SLES_SHOTS")?.let { dir -> if (!reduced) for (i in frames.indices) File(dir, "moment-$name-${style.id}-%02d.png".format(i)).outputStream().use { frames[i].compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        val moving = frames.count { !pixels(it).contentEquals(end) }
+        if (reduced) assertEquals("$name $style stands still", 0, moving) else {
+            assertTrue("$name $style moves: $moving", moving in 10..22)
+            v.motion.enter()
+            repeat(6) { windows(v); run(100) }
+            assertTrue("$name $style ends clean", pixels(windows(v)).contentEquals(end))
+        }
+    }
+    @Test fun ownPickClicksIntoPlace() {
+        val after = states[0].second.let { it.copy(snapshot = it.snapshot!!.copy(myBlueSlot = 1)) }
+        val d = after.snapshot!!
+        val hover = after.copy(snapshot = d.copy(bluePicks = d.bluePicks.take(1), hoveringBlue = d.bluePicks[1]))
+        for (reduced in listOf(false, true)) moments("einrasten", OverlayStyle.KLASSISCH, hover, after, reduced)
+    }
+    @Test fun resultGrows() {
+        val before = states[2].second
+        val end = states[4].second
+        for (style in listOf(OverlayStyle.KLASSISCH, OverlayStyle.UEBERTRAGUNG)) for (reduced in listOf(false, true)) moments("ergebnis", style, before, end, reduced)
+        for (card in 0..1) moments("ergebnis$card", OverlayStyle.KARTEN, before, end, card = card)
+    }
+
     private fun everyChange(figures: Boolean, styles: List<OverlayStyle>) {
         val bad = ArrayList<String>()
         for (style in styles) {

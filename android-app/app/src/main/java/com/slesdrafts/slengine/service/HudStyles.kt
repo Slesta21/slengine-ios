@@ -307,19 +307,19 @@ internal class HudStyles(private val hud: FloatingHudView) {
         return type.measureText(s)
     }
 
-    private fun picture(key: String, clip: Path, r: RectF, focusY: Float = .3f, alpha: Int = 255, radius: Float = 0f, skew: Float = 0f, remark: Boolean = false) {
+    private fun picture(key: String, clip: Path, r: RectF, focusY: Float = .3f, alpha: Int = 255, radius: Float = 0f, skew: Float = 0f, remark: Boolean = false, own: Boolean = false) {
         val k = BrawlerCatalog.canonicalKey(key)
         val bmp = hud.bitmap("b:$k")
         c.save()
         c.clipPath(clip)
         if (alpha > 0) c.drawColor(el)
-        if (bmp != null) hud.motion.portrait(c, bmp, HudMotion.Place(r, radius, skew, focusY, remark = remark), 1f, alpha)
+        if (bmp != null) hud.motion.portrait(c, bmp, HudMotion.Place(r, radius, skew, focusY, remark = remark, own = own), 1f, alpha)
         else text(k.take(2), r.centerX(), r.centerY(), min(r.height(), r.width()) * .34f, muted, Paint.Align.CENTER)
         c.restore()
     }
 
-    private fun icon(key: String, r: RectF, radius: Float = r.width() * .24f, ring: Int = 0, alpha: Int = 255) {
-        picture(key, Path().apply { addRoundRect(r, radius, radius, Path.Direction.CW) }, r, .3f, alpha, radius)
+    private fun icon(key: String, r: RectF, radius: Float = r.width() * .24f, ring: Int = 0, alpha: Int = 255, own: Boolean = false) {
+        picture(key, Path().apply { addRoundRect(r, radius, radius, Path.Direction.CW) }, r, .3f, alpha, radius, own = own)
         if (ring != 0) {
             stroke.color = ring
             stroke.strokeWidth = 1.6f
@@ -538,7 +538,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         var x = r.left + 10f
         if (withIcon) {
             val s = min(r.height() - 10f, 56f)
-            icon(h.brawlerKey, RectF(x - 4f, r.centerY() - s / 2, x - 4f + s, r.centerY() + s / 2), ring = if (h.team == TeamColor.BLUE) blue else red)
+            icon(h.brawlerKey, RectF(x - 4f, r.centerY() - s / 2, x - 4f + s, r.centerY() + s / 2), ring = if (h.team == TeamColor.BLUE) blue else red, own = hud.isOwnPick(h))
             x += s + 6f
         }
         val name = BrawlerCatalog.displayName(h.brawlerKey)
@@ -646,7 +646,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         fun label(t: String, cx: Float, room: Float) = text(t, cx, h - 21f, 11f, white, Paint.Align.CENTER, room)
         when {
             msg != null && m.mode != HudModel.Mode.DONE -> {
-                icon(msg.brawlerKey, square(b / 2, iy, s), ring = if (msg.team == TeamColor.BLUE) blue else red)
+                icon(msg.brawlerKey, square(b / 2, iy, s), ring = if (msg.team == TeamColor.BLUE) blue else red, own = hud.isOwnPick(msg))
                 if (!dock) label(hud.formatPoints(msg.shownPoints / 100.0), b / 2, b - 8f)
             }
             m.mode == HudModel.Mode.DONE -> {
@@ -763,7 +763,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
                     percent(chance(top.chance), cx, 16f, 15f, white, Paint.Align.CENTER)
                     text(tx("statt", "from") + " ${m.blue}", cx, 32f, 10f, muted, Paint.Align.CENTER, 38f, face = bold)
                 }
-                if (msg != null) icon(msg.brawlerKey, square(cx, 88f, 37f), ring = if (msg.team == TeamColor.BLUE) blue else red) else top.keys.forEachIndexed { i, k ->
+                if (msg != null) icon(msg.brawlerKey, square(cx, 88f, 37f), ring = if (msg.team == TeamColor.BLUE) blue else red, own = hud.isOwnPick(msg)) else top.keys.forEachIndexed { i, k ->
                     val half = 84f / top.keys.size
                     if (!(figures && figure(k, RectF(1f, 47f + i * half, 45f, 47f + (i + 1) * half), if (top.partner != null) 1.25f else 1f))) icon(k, square(cx, if (top.partner != null) 67f + i * 42f else 88f, 37f))
                 }
@@ -1071,7 +1071,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             val y = 98f + i * 24f
             text(l, 14f, y, 13f, white)
             fill.color = outcomeColor(i)
-            c.drawRoundRect(RectF(42f, y - 8f, 42f + max(4f, 150f * p / most), y + 8f), 3f, 3f, fill)
+            c.drawRoundRect(RectF(42f, y - 8f, 42f + max(4f, 150f * p / most * hud.motion.rise("outcomes", i)), y + 8f), 3f, 3f, fill)
             text("$p%", 50f + max(4f, 150f * p / most), y, 13f, white)
         }
     }
@@ -1091,6 +1091,10 @@ internal class HudStyles(private val hud: FloatingHudView) {
         val span = max(12, all.max() - all.min())
         fun y(v: Int) = bottom - (bottom - top) * (v - all.min()) / span
         var last = 50
+        // In the result the course draws itself from the first pick to the last.
+        val up = if (labels) hud.motion.rise("course", 2) else 1f
+        c.save()
+        if (up < 1f) c.clipRect(x0 - 4f, top - 30f, x0 - 4f + (values.size * dx + 8f) * up, bottom + 8f)
         values.forEachIndexed { i, v ->
             stroke.color = if (teams[i] == TeamColor.BLUE) blue else red
             stroke.strokeWidth = if (labels) 4f else 3f
@@ -1101,6 +1105,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             if (labels) text("$v", xa + dx * .55f, y(v) - 13f, 15f, white, Paint.Align.CENTER)
             last = v
         }
+        c.restore()
     }
 
     // ── Broadcast: a band with one slant everywhere ──
@@ -1291,6 +1296,9 @@ internal class HudStyles(private val hud: FloatingHudView) {
         val from = 0f
         val total = 565f - at(0f, 92f)
         var x = from
+        val up = hud.motion.rise("outcomes")
+        c.save()
+        if (up < 1f) c.clipRect(0f, 76f, 565f * up, 108f)
         o.forEachIndexed { i, (l, p) ->
             // Every outcome keeps room for its text; the rest is shared by probability.
             val w = 62f + (total - 4 * 62f) * p / max(1, o.sumOf { it.second })
@@ -1300,6 +1308,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             text("$p%", left + lw + 5f, 92f, 13.5f, ink, room = w - lw - 14f, face = bold)
             x += w
         }
+        c.restore()
 
         val snap = s.snapshot
         val picks = (snap?.bluePicks ?: emptyList()).take(3) + (snap?.redPicks ?: emptyList()).take(3)

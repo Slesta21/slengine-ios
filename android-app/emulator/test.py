@@ -410,6 +410,9 @@ def _():
             time.sleep(0.5)
         return False
 
+    def why():  # what the app itself saw, for the search
+        print(f"-- {i}: " + "\n   ".join(adb("logcat", "-d", "-s", "SlengineLive", check=False).splitlines()[-7:]))
+
     bad = []
     for i in range(24):
         app()
@@ -419,6 +422,7 @@ def _():
         screen("ipad-pick-knockout-flaringphoenix.jpg" if tablet else "phone-pick-gemgrab-gemfort-hover.jpg", 3)
         if not seen():
             bad.append(f"{i} after switching")
+            why()
             shot(f"again-{i}-switch")
             continue
         x0, y0, x1, y1 = overlay_rect()
@@ -428,6 +432,7 @@ def _():
         time.sleep(3)
         if not seen():
             bad.append(f"{i} after dragging")
+            why()
             shot(f"again-{i}-drag")
         a = overlay_rect()
         sh(f"input swipe {int(a[0] + 60 * unit)} {int(a[1] + 20 * unit)} {x} {y} 900")

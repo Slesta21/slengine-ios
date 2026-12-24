@@ -389,6 +389,7 @@ class FloatingHudView(
         val compactChanged = (state.settings.compactOverlay != newState.settings.compactOverlay)
         val styleChanged = state.settings.overlayStyle != newState.settings.overlayStyle
         state = newState
+        motion.ownPick = ownPick()
         if (styleChanged) {
             val st = newState.settings.overlayStyle
             uiScale = prefs.getFloat(st.scaleKey, st.defaultScale).coerceIn(MIN_SCALE, MAX_SCALE)
@@ -1549,7 +1550,7 @@ class FloatingHudView(
                 val x = box.left + padX + i * (bw + gapX)
                 val h = max(u(4f), barMax * probs[i] / max(1, probs.max()))
                 fillPaint.color = cols[i]
-                canvas.drawRoundRect(RectF(x, barBottom - h, x + bw, barBottom), u(6f), u(6f), fillPaint)
+                canvas.drawRoundRect(RectF(x, barBottom - max(u(4f), h * motion.rise("outcomes", i)), x + bw, barBottom), u(6f), u(6f), fillPaint)
                 textPaint.color = cWhite
                 textPaint.textSize = u(16f)
                 say(canvas, "${probs[i]} %", x + bw / 2f, barBottom - h - u(5f), textPaint)
@@ -1637,7 +1638,7 @@ class FloatingHudView(
 
             if (i < picks.size) {
                 val k = BrawlerCatalog.canonicalKey(picks[i])
-                drawRoundedBitmap(canvas, bitmapCache.get("b:$k"), sRect, dp(10f), cBg, k.take(2))
+                drawRoundedBitmap(canvas, bitmapCache.get("b:$k"), sRect, dp(10f), cBg, k.take(2), own = isMy)
                 if (isMy) {
                     drawTinyBadge(canvas, sRect.left + dp(2f), sRect.top + dp(2f), if (eng) L("YOU") else "DU", cWhite, Color.BLACK)
                 }
@@ -1875,20 +1876,25 @@ class FloatingHudView(
         }
     }
 
+    /** Is this rating about the pick of the player? */
+    internal fun isOwnPick(h: PickHistoryEntry) = h.team == TeamColor.BLUE && ownPick() == BrawlerCatalog.canonicalKey(h.brawlerKey)
+    private fun ownPick(): String? = state.snapshot?.let { d -> d.myBlueSlot?.let(d.bluePicks::getOrNull) }?.let(BrawlerCatalog::canonicalKey)
+
     private fun drawRoundedBitmap(
         canvas: Canvas,
         bmp: Bitmap?,
         rect: RectF,
         radius: Float,
         fallbackBg: Int,
-        initials: String
+        initials: String,
+        own: Boolean = false
     ) {
         if (bmp != null && !bmp.isRecycled) {
             canvas.save()
             clipPath.reset()
             clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW)
             canvas.clipPath(clipPath)
-            motion.portrait(canvas, bmp, HudMotion.Place(RectF(rect), radius), dp(1f))
+            motion.portrait(canvas, bmp, HudMotion.Place(RectF(rect), radius, own = own), dp(1f))
             canvas.restore()
         } else {
             fillPaint.color = fallbackBg

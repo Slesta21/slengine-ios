@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
 internal class HudMotion(private val view: View, private val repeat: () -> Unit, private val redraw: Runnable, private val allowed: () -> Boolean) {
     private class Roll(var from: Float, var to: Int, var since: Long)
     /** Frame of a portrait: corners, slant (px the upper edge lies further right), part of the picture. */
-    class Place(val r: RectF, val radius: Float = 0f, val skew: Float = 0f, val focus: Float = .5f, remark: Boolean = false) {
+    class Place(val r: RectF, val radius: Float = 0f, val skew: Float = 0f, val focus: Float = .5f, remark: Boolean = false, val own: Boolean = false) {
         val area get() = r.width() * r.height()
         /** Reply and counter (small circles, tabs) are remarks about a brawler, not a suggestion or a pick: they do not travel. */
         val stays = remark || radius >= r.width() * .45f
@@ -37,6 +37,8 @@ internal class HudMotion(private val view: View, private val repeat: () -> Unit,
         var changed = -1
         var place: Place? = null
         var oldPlace: Place? = null
+        /** The own pick clicks into place at this moment. */
+        var landAt = 0L
         /** Its portrait travels here from this place. */
         var from: Place? = null
         val time get() = if (from != null) FLY_MS else OUT_MS + IN_MS
@@ -60,6 +62,11 @@ internal class HudMotion(private val view: View, private val repeat: () -> Unit,
     private val slots = HashMap<Long, Slot>()
     private class Glide(var from: FloatArray, var to: FloatArray, var since: Long, var frame: Int)
     private val glides = HashMap<String, Glide>()
+    /** The pick of the player. A new one clicks into place once, wherever it is drawn first within a moment. */
+    var ownPick: String? = null
+        set(v) { if (v != field) { field = v; ownSince = if (v == null) 0L else SystemClock.uptimeMillis() } }
+    private var ownSince = 0L
+    private val rises = HashMap<String, Slot>()
     /** Set while something is drawn that moves as a whole: its parts are then known by name instead of by place. */
     var part: String? = null
     /** Whose texts are being drawn: those of another suggestion at the same place are not the old version of these. */
@@ -79,6 +86,7 @@ internal class HudMotion(private val view: View, private val repeat: () -> Unit,
         rolls.clear()
         slots.clear()
         glides.clear()
+        rises.clear()
         dirty = true
     }
 
@@ -101,6 +109,7 @@ internal class HudMotion(private val view: View, private val repeat: () -> Unit,
             settle = false
             slots.values.removeAll { it.frame != frame }
             glides.values.removeAll { it.frame != frame }
+            rises.values.removeAll { it.frame != frame }
             if (busy) again(redraw)
         }
         fadeIn(canvas) { picture!!.draw(canvas) }
@@ -126,6 +135,17 @@ internal class HudMotion(private val view: View, private val repeat: () -> Unit,
         g.frame = frame
         if (now - g.since < GLIDE_MS) busy = true
         return at(g)
+    }
+
+    /** 0…1 for the [n]-th part of a chart that has just come up, each a little after the one before; 1 when it stands. */
+    fun rise(id: String, n: Int = 0): Float {
+        if (!recording) return 1f
+        val s = rises.getOrPut(id) { Slot(id, frame).also { it.since = if (settle) 0L else now } }
+        s.frame = frame
+        val t = (now - s.since - n * RISE_STEP_MS) / RISE_MS
+        if (t >= 1f) return 1f
+        busy = true
+        return ease(t)
     }
 
     /** Not there yet. */
@@ -212,7 +232,14 @@ internal class HudMotion(private val view: View, private val repeat: () -> Unit,
     fun portrait(canvas: Canvas, bmp: Bitmap, place: Place, unit: Float, alpha: Int = 255) {
         val r = place.r
         val slot = slot(1, r.centerX(), r.centerY(), unit, bmp, null)
-        slots[id(1, r.centerX(), r.centerY(), unit)]?.takeIf { recording && it.value === bmp }?.place = place
+        slots[id(1, r.centerX(), r.centerY(), unit)]?.takeIf { recording && it.value === bmp }?.let { s ->
+            s.place = place
+            if (place.own && ownSince > 0L) {
+                // It may still be on its way here.
+                if (!settle && now - ownSince < 2_000L) s.landAt = now + if (s.changed == frame) (FLY_MS * LAND).toLong() else 0L
+                ownSince = 0L
+            }
+        }
         if (slot == null) { cover(canvas, bmp, r, place.focus, alpha); return }
         val old = slot.old as Bitmap?
         val t = (now - slot.since).toFloat()
@@ -253,6 +280,7 @@ internal class HudMotion(private val view: View, private val repeat: () -> Unit,
     /** The portraits on their way, above everything else; to be called at the end of the drawing. */
     fun travellers(canvas: Canvas, unit: Float, edge: Int) {
         if (!recording) return
+        landing(canvas, unit)
         for (s in slots.values) {
             val a = s.from ?: continue
             val b = s.place ?: continue
@@ -273,6 +301,22 @@ internal class HudMotion(private val view: View, private val repeat: () -> Unit,
             canvas.clipPath(shape(r, radius, skew))
             cover(canvas, s.value as Bitmap, r, mix(a.focus, b.focus), 255)
             canvas.restore()
+        }
+    }
+
+    /** A bright frame opens around the own pick and is gone again: it counts now. */
+    private fun landing(canvas: Canvas, unit: Float) {
+        for (s in slots.values) {
+            val p = s.place ?: continue
+            if (s.landAt == 0L || s.frame != frame || !p.own) continue
+            val t = (now - s.landAt) / LANDING_MS
+            if (t >= 1f) { s.landAt = 0L; continue }
+            busy = true
+            if (t < 0f) continue
+            val out = 5f * unit * ease(t)
+            ring.strokeWidth = 2.5f * unit * (1f - t) + .5f * unit
+            ring.alpha = (255 * (1f - t)).toInt()
+            canvas.drawPath(shape(RectF(p.r.left - out, p.r.top - out, p.r.right + out, p.r.bottom + out), p.radius + out, p.skew), ring)
         }
     }
 
@@ -297,6 +341,7 @@ internal class HudMotion(private val view: View, private val repeat: () -> Unit,
     }
 
     private val brush = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFFFFFFF.toInt() }
     private val image = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     private fun again(r: Runnable) {
@@ -313,5 +358,8 @@ internal class HudMotion(private val view: View, private val repeat: () -> Unit,
         const val LAND = .7f
         const val APPEAR_MS = 220f
         const val ROLL_MS = 450f
+        const val RISE_MS = 520f
+        const val RISE_STEP_MS = 70L
+        const val LANDING_MS = 420f
     }
 }

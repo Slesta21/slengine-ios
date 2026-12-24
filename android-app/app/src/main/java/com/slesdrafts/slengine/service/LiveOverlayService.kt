@@ -249,6 +249,8 @@ class LiveOverlayService : Service() {
         seesThrough = false
         MirrorRelay.server.isIngestActive = true
         rebuildVirtualDisplay()
+        mainHandler.removeCallbacks(watchPictures)
+        mainHandler.postDelayed(watchPictures, StillScreen.EVERY_MS)
     }
 
     /**
@@ -378,6 +380,30 @@ class LiveOverlayService : Service() {
     }
 
     @Volatile private var lastImageMs = 0L
+    private val stillScreen = StillScreen()
+
+    /**
+     * Android sends no pictures of a screen that stands still. If the last one was skipped (the window had just moved, a
+     * flash, still busy), the draft would stay unread until something moves. So a new picture is asked for after a pause.
+     */
+    private val watchPictures = object : Runnable {
+        override fun run() {
+            if (mediaProjection == null) return
+            mainHandler.postDelayed(this, StillScreen.EVERY_MS)
+            // While only the game is recorded (or that is being found out), redrawing our window brings nothing.
+            if (inPicture != null && inPicture?.answer != true) return
+            val v = hudView?.takeIf { it.visibility == View.VISIBLE } ?: return
+            when (stillScreen.next(SystemClock.elapsedRealtime() - lastImageMs)) {
+                StillScreen.Step.NOTHING -> {}
+                StillScreen.Step.REDRAW -> v.invalidate()
+                StillScreen.Step.RECONNECT -> imageReader?.let { r ->
+                    android.util.Log.i("SlengineLive", "no picture for ${SystemClock.elapsedRealtime() - lastImageMs} ms, connecting the surface again")
+                    runCatching { virtualDisplay?.surface = null; virtualDisplay?.surface = r.surface }
+                    v.invalidate()
+                }
+            }
+        }
+    }
 
     /** After a rotation: if no picture arrives, connect the surface once more. */
     private fun checkCapture(reader: ImageReader, since: Long, tries: Int) {
