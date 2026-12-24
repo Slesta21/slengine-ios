@@ -549,7 +549,7 @@ class LiveOverlayService : Service() {
         // 1) Map recognition: name in the game font (website Build 867), then ML Kit OCR, then 480-dim vectors
         var mapResult: MapRecognitionResult? = null
         val ocrInterval = when {
-            tracker.currentMapInfo == null || tracker.hasPendingMapSwitch -> 550L
+            tracker.currentMapInfo == null || tracker.hasPendingMapSwitch || tracker.isMapOutdated -> 550L
             analysis.isBanPhase -> 1400L
             else -> 3200L
         }
@@ -558,7 +558,7 @@ class LiveOverlayService : Service() {
             val byName = runCatching { mapNameMatcher.match(analysis.mapNameText, analysis.modeColorHint) }.getOrNull()
             if (byName?.sure == true) mapResult = MapRecognitionResult(byName.map, byName.score, byName.map.name)
             // Reading the text is the most expensive step of all: with a known map only a check now and then.
-            val ocrPause = if (tracker.currentMapInfo == null || tracker.hasPendingMapSwitch) 900L else 15_000L
+            val ocrPause = if (tracker.currentMapInfo == null || tracker.hasPendingMapSwitch || tracker.isMapOutdated) 900L else 15_000L
             if (mapResult == null && nowMs - lastTextMs >= ocrPause) analysis.mapHeaderNormalizedRect?.let { rect ->
                 lastTextMs = nowMs
                 frameBuffer.cropBitmap(rect)?.let { crop ->

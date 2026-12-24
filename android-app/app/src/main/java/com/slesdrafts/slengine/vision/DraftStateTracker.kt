@@ -88,6 +88,25 @@ class DraftStateTracker {
 
     val isFinished: Boolean get() = phase == DraftPhase.FINISHED
 
+    /** A new draft began and its map was not read yet; until then [currentMapInfo] is the map of the last one. */
+    var isMapOutdated = false
+        private set
+    private var outdatedFrames = 0
+    /** How long the draft was off the screen before this ban phase (someone left, lobby, a fight). */
+    private var awayFrames = 0
+    private var banHeaderStreak = 0
+
+    /**
+     * With picks on the board: is this ban phase a new draft? The yellow "BAN A BRAWLER" is proof. Without it, it may be
+     * the "Final preparation" after the last pick, which looks the same but for the headline.
+     */
+    private fun isNewDraft(): Boolean = when {
+        phase == DraftPhase.FINISHED -> banHeaderStreak >= 3 || awayFrames >= 30 && banPhaseStreak >= 18
+        awayFrames >= 6 -> banHeaderStreak >= 3 || banPhaseStreak >= 18
+        // In a running draft one picture may flicker.
+        else -> banPhaseStreak >= 18
+    }
+
     /** A pick is locked in the game, visible, and still not readable for about two seconds. */
     val hasUnreadablePick: Boolean get() = phase == DraftPhase.PICK && unreadStreak.any { it >= 10 }
 
@@ -129,6 +148,9 @@ class DraftStateTracker {
         firstPickLockedByPick = false
         fpCandidate = null
         fpCandidateCount = 0
+        isMapOutdated = false
+        awayFrames = 0
+        banHeaderStreak = 0
         clearSlots()
         nonDraftStreak = 0
         banPhaseStreak = 0
@@ -176,8 +198,11 @@ class DraftStateTracker {
             return null
         }
 
+        awayFrames = maxOf(awayFrames, nonDraftStreak)
+        banHeaderStreak = if (analysis.isBanPhase && analysis.hasBanHeader) banHeaderStreak + 1 else 0
         nonDraftStreak = 0
         frameMapRecognized = mapResult != null
+        if (mapResult != null) isMapOutdated = false
 
         // 1) Map (instant initial lock; 2–3 frame confirmation when switching to a new map)
         if (mapResult != null) {
@@ -248,10 +273,11 @@ class DraftStateTracker {
         if (analysis.isBanPhase) {
             banPhaseStreak++
             if ((phase == DraftPhase.PICK || phase == DraftPhase.FINISHED) && hasLockedPicks()) {
-                // With picks locked, a brief flash can make `isBanPhase` flicker: only ≥ 18 consecutive
-                // ban-phase frames (~3 s) start a new draft.
-                if (immediate || banPhaseStreak >= 18) {
+                // The ban phase stands almost still, so Android sends about one picture a second there: always asking
+                // for 18 of them kept the old result on the screen for most of the bans.
+                if (immediate || isNewDraft()) {
                     resetForNewDraft(currentMap)
+                    isMapOutdated = mapResult == null
                     phase = DraftPhase.BAN
                     updateBans(analysis.bans, immediate)
                 }
@@ -261,6 +287,7 @@ class DraftStateTracker {
             }
         } else if (analysis.isPickPhase) {
             banPhaseStreak = 0
+            awayFrames = 0
             // A finished draft is frozen (prep / loadout frames drop the checkmarks).
             if (phase == DraftPhase.FINISHED && !immediate) {
                 enforceUniqueness()
@@ -313,6 +340,8 @@ class DraftStateTracker {
 
     private fun buildSnapshotIfMapReady(): DraftSnapshot? {
         val map = currentMap ?: return null
+        // Not with the map of the last draft, unless the new one cannot be read.
+        if (isMapOutdated && ++outdatedFrames <= 4) return null
         val bluePicks = (0 until 3).mapNotNull { if (slots[it].status == SlotStatus.LOCKED) slots[it].brawlerKey else null }
         val redPicks = (3 until 6).mapNotNull { if (slots[it].status == SlotStatus.LOCKED) slots[it].brawlerKey else null }
         val hoveringBlue = selected(0 until 3)
@@ -351,6 +380,10 @@ class DraftStateTracker {
         fpCandidate = null
         fpCandidateCount = 0
         clearSlots()
+        isMapOutdated = false
+        outdatedFrames = 0
+        awayFrames = 0
+        banHeaderStreak = 0
         banPhaseStreak = 0
         emptyBoardStreak = 0
         nonDraftStreak = 0

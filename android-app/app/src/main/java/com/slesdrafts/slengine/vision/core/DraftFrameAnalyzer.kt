@@ -83,6 +83,8 @@ class FrameAnalysisResult(
     /** The map name in the header box as a soft text mask (null: unreadable or under the HUD). */
     val mapNameText: SoftText? = null,
     val areas: DraftAreas? = null,
+    /** The yellow "BAN A BRAWLER" at the top: surely the ban phase, not the "Final preparation". */
+    val hasBanHeader: Boolean = false,
 )
 
 /**
@@ -1251,7 +1253,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                 gameRect = r, isDraftScreen = true, isBanPhase = true, isPickPhase = false,
                 picks = emptyList(), bans = banReadings, detectedFirstPick = erstB, detectedTurnTeam = null,
                 modeColorHint = modeHint, mapHeaderNormalizedRect = mapCrop,
-                blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors, mapNameText = mapNameText, areas = areas,
+                blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors, mapNameText = mapNameText, areas = areas, hasBanHeader = banKopf,
                 diagnosticSummary = "$layoutTag $w×$h · Ban-Phase · Bans:$banMatched/6 · R:$rotN B:$blauN",
             )
         }

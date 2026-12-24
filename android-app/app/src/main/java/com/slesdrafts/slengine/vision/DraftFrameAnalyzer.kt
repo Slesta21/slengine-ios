@@ -87,7 +87,8 @@ data class FrameAnalysisResult(
     val diagnosticSummary: String = "",
     val isTransientFlash: Boolean = false,
     val mapNameText: com.slesdrafts.slengine.vision.core.SoftText? = null,
-    val areas: com.slesdrafts.slengine.vision.core.DraftAreas? = null
+    val areas: com.slesdrafts.slengine.vision.core.DraftAreas? = null,
+    val hasBanHeader: Boolean = false
 ) {
     companion object {
         val EMPTY = FrameAnalysisResult(
@@ -154,6 +155,7 @@ class DraftFrameAnalyzer {
             isTransientFlash = r.isTransientFlash,
             mapNameText = r.mapNameText,
             areas = r.areas,
+            hasBanHeader = r.hasBanHeader,
         )
     }
 }

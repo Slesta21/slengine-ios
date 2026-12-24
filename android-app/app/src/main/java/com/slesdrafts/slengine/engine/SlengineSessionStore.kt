@@ -215,7 +215,8 @@ object SlengineSessionStore {
             }
             if (newDraftSeenSince == 0L || now - lastNewDraftSeenAt > 3_000L) newDraftSeenSince = now
             lastNewDraftSeenAt = now
-            if (now - newDraftSeenSince < 3_000L) {
+            // The tracker has already made sure of a ban phase over several pictures.
+            if (effectiveSnap.phase != DraftPhase.BAN && now - newDraftSeenSince < 3_000L) {
                 _state.update { it.copy(diagnosticText = diagnostic) }
                 return
             }
@@ -230,6 +231,7 @@ object SlengineSessionStore {
             _state.update {
                 it.copy(
                     pickHistory = emptyList(),
+                    evaluation = null,
                     newDraftBannerMap = effectiveSnap.mapName,
                     eloEstimate = accountService.lobbyEloEstimate
                 )
@@ -312,11 +314,12 @@ object SlengineSessionStore {
     /**
      * iOS 003f2f4 `LiveDraftHold.shouldKeepHeld` (website `lvSperren`, live-ui.js Build 336): a complete draft
      * is released only by a ban phase, or, if that was missed, by another map with brawlers the held draft
-     * doesn't have. Never without a map read in this frame.
+     * doesn't have. The map name is read only every second or so, so a frame without it says nothing: asking for it in
+     * every frame held the old result for good.
      */
     internal fun shouldKeepHeld(held: DraftSnapshot, incoming: DraftSnapshot): Boolean {
         if (held.totalPicks == 0) return false
-        if (!incoming.mapRecognized || incoming.mapKey.isEmpty()) return true
+        if (incoming.mapKey.isEmpty()) return true
         if (incoming.phase == DraftPhase.BAN) return false
         val inKeys = heldKeys(incoming)
         if (held.mapKey.isNotEmpty() && held.mapKey != incoming.mapKey && inKeys.isNotEmpty() &&
