@@ -225,6 +225,69 @@ struct SlengineFactors: Codable, Equatable {
     }
 }
 
+/// Looks of the floating window (same names as in the Android app).
+enum OverlayStyle: String, Codable, CaseIterable {
+    case classic = "klassisch", broadcast = "uebertragung", cards = "karten", island = "insel", dock = "sockel", rail = "fuge"
+
+    func name(english: Bool) -> String {
+        switch self {
+        case .classic: return english ? L("Classic") : "Klassisch"
+        case .broadcast: return english ? L("Broadcast") : "Übertragung"
+        case .cards: return english ? L("Cards") : "Karten"
+        case .island: return english ? L("Island") : "Insel"
+        case .dock: return english ? L("Dock") : "Sockel"
+        case .rail: return english ? L("Side rail") : "Seitenleiste"
+        }
+    }
+
+    /// In two words, for whom a look is made.
+    func purpose(english: Bool) -> String {
+        switch self {
+        case .classic: return english ? L("Shows everything") : "Zeigt alles"
+        case .broadcast: return english ? L("For streams") : "Für Streams"
+        case .cards: return english ? L("With matchups") : "Mit Duellen"
+        case .island: return english ? L("Small and brief") : "Klein und knapp"
+        case .dock: return english ? L("Very flat") : "Ganz flach"
+        case .rail: return english ? L("Narrow") : "Schmal"
+        }
+    }
+}
+
+/// How the floating window looks and behaves.
+struct OverlayLook: Codable, Equatable {
+    var style: OverlayStyle = .classic
+    /// Full-body figures instead of the flat icons at the suggestion.
+    var figures = false
+    /// Together with `figures`: the figure leans out of the coloured tile of the flat icon.
+    var mix = false
+    /// Every brawler in the colour of its own icon.
+    var colors = false
+    var names = true
+    /// Short message with the rating after every pick.
+    var pickMessage = true
+    /// A thin strip while the match plays, the whole window with the next draft.
+    var slimInMatch = true
+    var reduceMotion = false
+    /// Cards: 0 suggestions, 1 what happens next, 2 duels.
+    var card = 0
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func flag(_ k: CodingKeys, _ fallback: Bool) -> Bool { (try? c.decodeIfPresent(Bool.self, forKey: k)) ?? fallback }
+        style = (try? c.decodeIfPresent(OverlayStyle.self, forKey: .style)) ?? .classic
+        figures = flag(.figures, false)
+        mix = flag(.mix, false)
+        colors = flag(.colors, false)
+        names = flag(.names, true)
+        pickMessage = flag(.pickMessage, true)
+        slimInMatch = flag(.slimInMatch, true)
+        reduceMotion = flag(.reduceMotion, false)
+        card = min(2, max(0, (try? c.decodeIfPresent(Int.self, forKey: .card)) ?? 0))
+    }
+}
+
 struct SlengineSettings: Codable, Equatable {
     var style: SlengineStyle = .zahlen
     var model: SlengineModelKind = .ranked
@@ -238,9 +301,10 @@ struct SlengineSettings: Codable, Equatable {
     var onlyFavorites: Bool = false
     var favoriteBrawlerKeys: [String] = []
     var voiceCallouts: Bool = false
+    var overlay = OverlayLook()
 
     private enum CodingKeys: String, CodingKey {
-        case style, model, factors, rankBlue, rankRed, english, lang, onlyPower11, onlyFavorites, favoriteBrawlerKeys, voiceCallouts
+        case style, model, factors, rankBlue, rankRed, english, lang, onlyPower11, onlyFavorites, favoriteBrawlerKeys, voiceCallouts, overlay
     }
 
     init() {}
@@ -269,6 +333,7 @@ struct SlengineSettings: Codable, Equatable {
         onlyFavorites = (try? c.decodeIfPresent(Bool.self, forKey: .onlyFavorites)) ?? false
         favoriteBrawlerKeys = (try? c.decodeIfPresent([String].self, forKey: .favoriteBrawlerKeys)) ?? []
         voiceCallouts = (try? c.decodeIfPresent(Bool.self, forKey: .voiceCallouts)) ?? false
+        overlay = (try? c.decodeIfPresent(OverlayLook.self, forKey: .overlay)) ?? OverlayLook()
     }
 }
 

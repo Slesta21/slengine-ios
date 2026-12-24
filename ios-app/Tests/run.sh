@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")/.."
 OUT="$(mktemp -d)"
 "${SWIFTC:-swiftc}" -swift-version 5 -o "$OUT/tests" \
-  Shared/Models/*.swift Shared/Engine/*.swift Shared/IPC/LiveBridgePayload.swift \
+  Shared/Models/*.swift Shared/Engine/*.swift Shared/IPC/LiveBridgePayload.swift Shared/Hud/*.swift \
   Shared/Vision/DraftReadings.swift Shared/Vision/DraftStateTracker.swift \
   $(ls Shared/Live/*.swift 2>/dev/null) Tests/*.swift
 SLES_RESOURCES="$PWD/Resources" "$OUT/tests"

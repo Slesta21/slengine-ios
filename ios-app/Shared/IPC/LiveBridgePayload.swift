@@ -10,6 +10,22 @@ struct LiveAlternativeItem: Codable, Hashable {
     var partnerName: String? = nil
     /// Win-chance points gained vs. the current state (e.g. "+2,1"), shown instead of `winPercent`.
     var deltaText: String? = nil
+    /// What the other team most likely picks after it.
+    var reply: String? = nil
+}
+
+/// One pick against another; positive points are good for Blue.
+struct LiveDuel: Codable, Hashable {
+    let own: String
+    let enemy: String
+    let points: Double
+}
+
+/// Chance of Blue on this map after one pick.
+struct LiveCourseStep: Codable, Hashable {
+    let team: String
+    let key: String
+    let chance: Double
 }
 
 struct LiveLineStep: Codable, Hashable {
@@ -90,6 +106,12 @@ struct LiveBridgePayload: Codable, Equatable {
     var isMyTurnNow: Bool? = nil
     /// How much each pick was weaker than the best one (0…1).
     var pickLosses: [String: Double]? = nil
+    /// What the other team most likely picks after the first suggestion.
+    var topReply: String? = nil
+    /// The strongest counter that the other team can still take.
+    var openCounterKey: String? = nil
+    var duels: [LiveDuel]? = nil
+    var course: [LiveCourseStep]? = nil
 
     /// The number at a rated pick: a clearly weaker one shows what the better pick was worth, never a plus.
     var shownDeltas: [String: Double] {
@@ -109,6 +131,8 @@ struct LiveBridgePayload: Codable, Equatable {
         if let top = topPickKey { keys.append(top) }
         if let partner = topPartnerKey { keys.append(partner) }
         if let danger = dangerCounterKey { keys.append(danger) }
+        if let counter = openCounterKey { keys.append(counter) }
+        if let reply = topReply { keys.append(reply) }
         keys.append(contentsOf: pickBetterKeys.values)
         keys.append(contentsOf: expectedLine.map(\.key))
         keys.append(contentsOf: alternatives.map(\.key))
@@ -190,6 +214,8 @@ struct LiveBridgePayload: Codable, Equatable {
         var nextTopReasons: [String] = []
         var nextLine: [LiveLineStep] = []
         var nextAlts: [LiveAlternativeItem] = []
+        var nextReply: String? = nil
+        var keepsTop = false
 
         // Only carry suggestions over while it is still the SAME turn (same team, solo vs. duo unchanged).
         // A new turn (e.g. pick 1 -> duo picks 2+3) shows "calculating" instead of the previous team's
@@ -220,6 +246,8 @@ struct LiveBridgePayload: Codable, Equatable {
                 nextTopReasons = prev.topPickReasons
                 nextLine = prev.expectedLine
                 nextAlts = filteredAlts
+                nextReply = prev.topReply
+                keepsTop = true
             } else if prev.topPickIsBan == (draft.phase == .ban), let promoted = filteredAlts.first {
                 // Immediately promote #2 if #1 just got banned or picked!
                 nextTopKey = promoted.key
@@ -228,6 +256,7 @@ struct LiveBridgePayload: Codable, Equatable {
                 nextTopReasons = promoted.reason.isEmpty ? [] : [promoted.reason]
                 nextLine = []
                 nextAlts = Array(filteredAlts.dropFirst())
+                nextReply = promoted.reply
             }
         }
 
@@ -285,7 +314,11 @@ struct LiveBridgePayload: Codable, Equatable {
             myBlueSlot: draft.myBlueSlot ?? (sameMap ? previous?.myBlueSlot : nil),
             onlyFavoritesActive: previous?.onlyFavoritesActive,
             isMyTurnNow: draft.myBlueSlot != nil ? draft.isMyOwnPickTurn : nil,
-            pickLosses: sameMap ? previous?.pickLosses : nil
+            pickLosses: sameMap ? previous?.pickLosses : nil,
+            topReply: nextReply.flatMap { usedKeys.contains(BrawlerCatalog.canonicalKey($0)) ? nil : $0 },
+            openCounterKey: keepsTop ? previous?.openCounterKey.flatMap { usedKeys.contains(BrawlerCatalog.canonicalKey($0)) ? nil : $0 } : nil,
+            duels: sameMap ? previous?.duels : nil,
+            course: sameMap ? previous?.course : nil
         )
     }
 
@@ -330,6 +363,8 @@ struct LiveBridgePayload: Codable, Equatable {
                 betters[k] = b
             }
         }
+        let course = history.map { LiveCourseStep(team: $0.team.rawValue, key: $0.brawlerKey, chance: $0.blueChanceAfter) }
+        let duels = (evaluation.matchups?.cells ?? []).map { LiveDuel(own: $0.ownKey, enemy: $0.enemyKey, points: $0.edgePoints) }
         let blueAcc = SlengineAnalytics.teamAccuracy(history: history, team: .blue)
         let redAcc = SlengineAnalytics.teamAccuracy(history: history, team: .red)
 
@@ -419,7 +454,9 @@ struct LiveBridgePayload: Codable, Equatable {
                 myBlueSlot: draft.myBlueSlot,
                 onlyFavoritesActive: onlyFavoritesActive,
                 isMyTurnNow: false,
-                pickLosses: losses
+                pickLosses: losses,
+                duels: duels,
+                course: course
             )
         }
 
@@ -436,7 +473,8 @@ struct LiveBridgePayload: Codable, Equatable {
                 counterGain: rec.counterRankGain,
                 partnerKey: altPartnerKey,
                 partnerName: altPartnerName,
-                deltaText: SlengineAnalytics.formatPoints(min(0, rec.winChance - (top?.winChance ?? rec.winChance)), english: english)
+                deltaText: SlengineAnalytics.formatPoints(min(0, rec.winChance - (top?.winChance ?? rec.winChance)), english: english),
+                reply: rec.reply(to: evaluation.activeTeam)
             )
         }
 
@@ -465,6 +503,10 @@ struct LiveBridgePayload: Codable, Equatable {
             dangerName = BrawlerCatalog.displayName(for: threat.counterKey)
             dangerCost = SlengineAnalytics.formatPoints(-(threat.points / 100.0), english: english)
         }
+
+        // The other team has to pick again, otherwise nobody can counter.
+        let later = draft.pickOrder.dropFirst(draft.totalPicks + (evaluation.isDoublePick ? 2 : 1))
+        let canCounter = later.contains { $0 != evaluation.activeTeam }
 
         // Compute instant 0 ms hover pre-grade (`lvVorNote` from live-ui.js line 380)
         let hoverBluePre = Self.computeHoverPreGrade(
@@ -540,7 +582,11 @@ struct LiveBridgePayload: Codable, Equatable {
             myBlueSlot: draft.myBlueSlot,
             onlyFavoritesActive: onlyFavoritesActive,
             isMyTurnNow: draft.myBlueSlot != nil ? draft.isMyOwnPickTurn : nil,
-            pickLosses: losses
+            pickLosses: losses,
+            topReply: top?.reply(to: evaluation.activeTeam),
+            openCounterKey: canCounter ? dangerKey : nil,
+            duels: duels,
+            course: course
         )
     }
 
@@ -596,7 +642,7 @@ struct LiveBridgePayload: Codable, Equatable {
                         displayName: alt.name,
                         winChance: pct,
                         instantChance: pct,
-                        expectedLine: [],
+                        expectedLine: alt.reply.map { [LineStep(side: team == .red ? "a" : "b", key: $0)] } ?? [],
                         gamesCount: 0,
                         reasons: reasons,
                         partnerKey: alt.partnerKey,
@@ -619,7 +665,9 @@ struct LiveBridgePayload: Codable, Equatable {
             recommendations: recs,
             banRecommendations: banRecs,
             topAdvantage: nil,
-            matchups: nil,
+            matchups: duels.flatMap { d in
+                d.isEmpty ? nil : MatchupSummary(tau: 0, cells: d.map { MatchupCell(ownKey: $0.own, enemyKey: $0.enemy, edgePoints: $0.points) }, topThreatToUs: nil)
+            },
             latencyMs: 0,
             p11LostWinPoints: p11LostWinPoints,
             p11SkippedBestName: p11SkippedBestName

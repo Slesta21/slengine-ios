@@ -179,6 +179,12 @@ struct PickRecommendation: Identifiable, Hashable {
         return expectedLine
     }
 
+    /// What the other team most likely picks right after this (website `gegDanach`).
+    func reply(to team: TeamColor?) -> String? {
+        guard let step = nextSteps.first, let team else { return nil }
+        return (step.side == "a") == (team == .blue) ? nil : step.key
+    }
+
     var id: String {
         if let p = partnerKey { return "\(key)+\(p)" }
         return key
