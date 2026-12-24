@@ -84,11 +84,18 @@ class MainScreenShotTest {
 
     private val account = ConnectedAccount("TEST", "Testspieler", 61234, 9400, 7, mapOf("MANDY" to 11, "MAX" to 11), emptySet())
 
+    /** Draws until the texts in the previews have faded in. */
+    private fun settle() = repeat(12) {
+        rule.runOnUiThread { rule.activity.window.decorView.run { draw(android.graphics.Canvas(Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888))) } }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(60, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
     private fun shot(name: String, state: OverlayHudState, expect: String, panel: Panel = Panel.None, manual: Boolean = false, tab: Tab = Tab.Draft) {
         rule.setContent { SlengineTheme(state.settings.english, state.settings.language) { MainContent(state, true, null, MainActions(), panel, manual, tab) } }
         rule.waitForIdle()
         assertTrue("„$expect“ fehlt", rule.onAllNodesWithText(expect, substring = true).fetchSemanticsNodes().isNotEmpty())
         val out = System.getenv("SLES_SHOTS") ?: return
+        settle()
         val view = rule.activity.window.decorView
         val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
@@ -199,6 +206,9 @@ class MainScreenShotTest {
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun languageSheet() = shot("sprache", OverlayHudState(), "Українська", Panel.Language, tab = Tab.Settings)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun manualPage() = draft(2, 2).let { shot("hand", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4)), "Von Hand", manual = true) }
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayClassic() = overlay(OverlayStyle.KLASSISCH)
+    /** The whole page at once, every picture and option on it. */
+    @Test @Config(qualifiers = "w400dp-h2900dp-xhdpi") fun overlayPage() = shot("overlay-seite", OverlayHudState(settings = SlengineSettings(overlayFigures = true)), "Durchtippen", tab = Tab.Overlay)
+    @Test @Config(qualifiers = "w400dp-h2900dp-xhdpi") fun overlayPageEnglish() = shot("overlay-seite-en", OverlayHudState(settings = SlengineSettings(english = true, overlayStyle = OverlayStyle.KARTEN)), "Tap through", tab = Tab.Overlay)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayBroadcast() = overlay(OverlayStyle.UEBERTRAGUNG)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayCards() = overlay(OverlayStyle.KARTEN)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayIsland() = overlay(OverlayStyle.INSEL)

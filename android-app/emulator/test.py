@@ -56,6 +56,16 @@ def find(pattern, wait=20):
     return None
 
 
+def all_of(pattern):
+    """The middle of everything on the screen with this text."""
+    hits = []
+    for n in nodes():
+        if re.fullmatch(pattern, n.get("text") or ""):
+            x0, y0, x1, y1 = map(int, re.findall(r"\d+", n.get("bounds")))
+            hits.append(((x0 + x1) // 2, (y0 + y1) // 2))
+    return hits
+
+
 def need(pattern, wait=20):
     p = find(pattern, wait)
     if p is None:
@@ -272,6 +282,20 @@ def _():
         raise SystemExit(f"After covering only {found} of 5 picks are left")
 
 
+def gallery(look):
+    """Chooses a look: the gallery is swiped until its card can be seen."""
+    down = find("Style", 5)
+    for step in range(12):
+        hits = [p for p in all_of(look) if p[1] > (down[1] if down else 0)]
+        if hits:
+            sh(f"input tap {hits[0][0]} {hits[0][1]}"); time.sleep(1)
+            return
+        y = (down[1] if down else 900) + 200
+        a, b = (150, 750) if step < 6 else (750, 150)  # to the first card, then to the last
+        sh(f"input swipe {a} {y} {b} {y} 300"); time.sleep(1)
+    raise SystemExit(f"The look {look} was not found")
+
+
 @part("other looks")  # every look while Live is running: its windows are there and still read the draft
 def _():
     sh("wm size 923x2000; wm density 370")
@@ -279,7 +303,7 @@ def _():
     for look in ("Broadcast", "Cards", "Island", "Dock", "Side rail", "In game", "Classic"):
         app()
         tap("Overlay")
-        tap(look)
+        gallery(look)
         screen("phone-pick-gemgrab-gemfort-hover.jpg", 9)
         shot("look-" + look.lower().replace(" ", "-"))
         n = windows()
@@ -302,7 +326,7 @@ def _():
     def switch():
         app()
         tap("Overlay")
-        for _ in range(8):
+        for _ in range(16):
             if find("Tap through", 1):
                 break
             sh("input swipe 460 1500 460 900 300")
@@ -414,8 +438,8 @@ def _():
     screen("ipad-pick-knockout-flaringphoenix.jpg", 3)
     app()
     tap("Overlay")
-    for _ in range(6):
-        if find("Read through the window", 2):
+    for _ in range(16):
+        if find("Read through the window", 1):
             break
         sh("input swipe 600 1500 600 900 300")
     tap("Read through the window")

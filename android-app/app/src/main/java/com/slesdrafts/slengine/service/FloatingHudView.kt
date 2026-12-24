@@ -165,7 +165,7 @@ class FloatingHudView(
         others?.forEach { it.invalidate() }
     }
 
-    internal val motion: HudMotion = HudMotion(this, { super.invalidate(); others?.forEach { it.invalidate() } }, Runnable { invalidate() })
+    internal val motion: HudMotion = HudMotion(this, { super.invalidate(); onRedraw?.invoke(); others?.forEach { it.invalidate() } }, Runnable { invalidate() })
     /** Null while the constructor of View runs, which may already ask for a new picture. */
     private val started: HudMotion? = motion
 
@@ -250,13 +250,11 @@ class FloatingHudView(
     }
 
     /** Limited by memory, not by number: the game runs next to it. A full draft with figures needs about half. */
-    private val bitmapCache = object : LruCache<String, Bitmap>(24 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap) = max(1, value.allocationByteCount / 1024)
-    }
+    private val bitmapCache = Pictures.cache
 
     /** Memory is short: keep the pictures used last. */
     fun dropUnusedPictures() = bitmapCache.trimToSize(12 * 1024)
-    private val inFlight = Collections.synchronizedSet(HashSet<String>())
+    private val inFlight = Pictures.inFlight
 
     internal var state: OverlayHudState = OverlayHudState()
     var isMinimized: Boolean = false
@@ -481,20 +479,26 @@ class FloatingHudView(
         }
     }
 
+    /** Small portraits for the sketched brawler list of the previews. */
+    internal fun prefetchSmall(keys: List<String>) = keys.forEach { prefetchUrl("s:$it", BrawlerCatalog.portraitUrl(it), 96) }
+
     private fun prefetchFigure(key: String) {
         val canon = BrawlerCatalog.canonicalKey(key)
         prefetchUrl("f:$canon", com.slesdrafts.slengine.model.FigureCatalog.of(canon)?.url, 400)
     }
 
     private fun prefetchUrl(cacheId: String, url: String?, size: Int = 256) {
-        if (url.isNullOrEmpty() || bitmapCache.get(cacheId) != null || !inFlight.add(cacheId)) return
+        if (url.isNullOrEmpty() || bitmapCache.get(cacheId) != null) return
+        // Several windows (previews) may wait for the same picture: it is loaded once and all of them are told.
+        val waiting = inFlight[cacheId]
+        if (waiting != null) { waiting.add(this); return }
+        inFlight[cacheId] = Collections.newSetFromMap(java.util.WeakHashMap<FloatingHudView, Boolean>()).also { it.add(this) }
         // Same loader as the app: pictures stay on the phone and show up at once in the next draft.
         context.imageLoader.enqueue(
-            ImageRequest.Builder(context).data(url).allowHardware(false).size(size).memoryCachePolicy(coil.request.CachePolicy.DISABLED).target(
+            ImageRequest.Builder(context.applicationContext ?: context).data(url).allowHardware(false).size(size).memoryCachePolicy(coil.request.CachePolicy.DISABLED).target(
                 onSuccess = {
-                    inFlight.remove(cacheId)
                     bitmapCache.put(cacheId, it.toBitmap())
-                    invalidate()
+                    inFlight.remove(cacheId)?.forEach { v -> v.invalidate() }
                 },
                 onError = { inFlight.remove(cacheId) }
             ).build()
@@ -1928,4 +1932,12 @@ class FloatingHudView(
         const val MIN_SCALE = OverlayStyle.MIN_SCALE
         const val MAX_SCALE = OverlayStyle.MAX_SCALE
     }
+}
+
+/** Pictures of the window and its previews (main thread), kept once for all of them. */
+private object Pictures {
+    val cache = object : LruCache<String, Bitmap>(24 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = max(1, value.allocationByteCount / 1024)
+    }
+    val inFlight = HashMap<String, MutableSet<FloatingHudView>>()
 }

@@ -212,16 +212,17 @@ fun SettingsPage(
         item("title") { PageTitle(t("Einstellungen", "Settings")) }
         item("you") {
             Card(padding = 0.dp, gap = 0.dp) {
-                LinkRow(t("Profil und Favoriten", "Profile and favorites"), state.account?.name ?: t("Noch nicht verbunden", "Not connected yet"), onProfile)
+                LinkRow(Glyph.Person, t("Profil und Favoriten", "Profile and favorites"), state.account?.name ?: t("Noch nicht verbunden", "Not connected yet"), onProfile)
                 Hairline()
-                LinkRow(t("Overlay", "Overlay"), t(settings.overlayStyle.labelDe, settings.overlayStyle.labelEn), onOverlay)
+                LinkRow(Glyph.Layers, t("Overlay", "Overlay"), t(settings.overlayStyle.labelDe, settings.overlayStyle.labelEn), onOverlay)
                 Hairline()
-                LinkRow(t("Sprache", "Language"), SlesLang.all.firstOrNull { it.first == settings.language }?.second ?: "English", onLanguage)
+                LinkRow(Glyph.Globe, t("Sprache", "Language"), SlesLang.all.firstOrNull { it.first == settings.language }?.second ?: "English", onLanguage)
             }
         }
         item("more") {
             Card(padding = 14.dp) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable { more = !more }, verticalAlignment = Alignment.CenterVertically) {
+                    GlyphIcon(Glyph.Sliders, 20.dp, modifier = Modifier.padding(end = 12.dp))
                     Column(Modifier.weight(1f)) {
                         GroupTitle(t("Genauer einstellen", "Fine-tune"))
                         Text(t("Spieldaten, was zählt, Ränge", "Game data, what counts, ranks"), color = SlesColors.TextSecondary, fontSize = 13.sp)
@@ -246,6 +247,7 @@ fun SettingsPage(
             val context = androidx.compose.ui.platform.LocalContext.current
             Card(padding = 14.dp) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
+                    GlyphIcon(Glyph.Help, 20.dp, modifier = Modifier.padding(end = 12.dp))
                     Column(Modifier.weight(1f)) {
                         GroupTitle(t("Klappt nicht?", "Not working?"))
                         Text(t("Fenster fehlt oder verschwindet", "Window is missing or disappears"), color = SlesColors.TextSecondary, fontSize = 13.sp)
@@ -265,10 +267,10 @@ fun SettingsPage(
         }
         item("about") {
             Card(padding = 0.dp, gap = 0.dp) {
-                LinkRow("slesdrafts.com", t("Meta, Pläne und deine Ranked-Auswertung", "Meta, plans and your ranked stats")) { onOpenUrl("https://slesdrafts.com") }
+                LinkRow(Glyph.Link, "slesdrafts.com", t("Meta, Pläne und deine Ranked-Auswertung", "Meta, plans and your ranked stats")) { onOpenUrl("https://slesdrafts.com") }
                 Hairline()
                 val url = state.updateUrl
-                LinkRow("Version ${SlesdraftsApp.versionName}", if (url != null) t("Neue Version da", "New version available") else t("Neue Versionen gibt es auf GitHub", "New versions are on GitHub")) { onOpenUrl(url ?: Updates.PAGE) }
+                LinkRow(Glyph.Download, "Version ${SlesdraftsApp.versionName}", if (url != null) t("Neue Version da", "New version available") else t("Neue Versionen gibt es auf GitHub", "New versions are on GitHub")) { onOpenUrl(url ?: Updates.PAGE) }
             }
         }
         item("legal") {
@@ -292,8 +294,9 @@ private fun HelpItem(title: String, text: String) = Column(Modifier.fillMaxWidth
 }
 
 @Composable
-private fun LinkRow(title: String, sub: String, onClick: () -> Unit) {
+private fun LinkRow(icon: Glyph, title: String, sub: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        GlyphIcon(icon, 20.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             GroupTitle(title)
             Text(sub, color = SlesColors.TextSecondary, fontSize = 13.sp)
