@@ -1939,7 +1939,7 @@ class FloatingHudView(
 }
 
 /** Pictures of the window and its previews (main thread), kept once for all of them. */
-private object Pictures {
+internal object Pictures {
     val cache = object : LruCache<String, Bitmap>(24 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = max(1, value.allocationByteCount / 1024)
     }

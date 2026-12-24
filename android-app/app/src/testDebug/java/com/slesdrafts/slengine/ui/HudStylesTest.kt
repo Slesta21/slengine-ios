@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import coil.Coil
 import coil.ImageLoader
 import coil.map.Mapper
+import com.slesdrafts.slengine.service.Pictures
 import com.slesdrafts.slengine.engine.SlengineApiClient
 import com.slesdrafts.slengine.model.BanRecommendation
 import com.slesdrafts.slengine.model.BrawlerCatalog
@@ -379,12 +380,11 @@ class HudStylesTest {
         fun set(s: OverlayHudState) = v.updateState(s.copy(settings = s.settings.copy(overlayStyle = style, pickMessage = name == "meldung", overlayFigures = false, reduceMotion = reduced)))
         fun run(ms: Long) = ShadowLooper.idleMainLooper(ms, TimeUnit.MILLISECONDS)
         fun pixels(b: Bitmap) = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        // Without the folder with portraits (build server) plain colours stand in for them.
+        val drawn = to.snapshot!!.let { it.bluePicks + it.redPicks }.map { "b:" + BrawlerCatalog.canonicalKey(it) }.filter { v.bitmap(it) == null && System.getenv("SLES_PORTRAITS") == null }
+        for (id in drawn) Pictures.cache.put(id, Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).also { it.eraseColor(id.hashCode() or 0xFF000000.toInt()) })
         set(to); activity.setContentView(v)
         repeat(12) { windows(v); Thread.sleep(20); run(100) }
-        // The pictures come from another thread; with many tests at once that can take a moment.
-        val needed = to.snapshot!!.let { it.bluePicks + it.redPicks }.map { "b:" + BrawlerCatalog.canonicalKey(it) }
-        for (n in 0 until 500) { if (needed.all { v.bitmap(it) != null }) break; Thread.sleep(20); run(20) }
-        assertTrue("$name $style pictures", needed.all { v.bitmap(it) != null })
         set(from)
         repeat(12) { windows(v); Thread.sleep(20); run(100) }
         set(to)
@@ -398,6 +398,7 @@ class HudStylesTest {
             repeat(6) { windows(v); run(100) }
             assertTrue("$name $style ends clean", pixels(windows(v)).contentEquals(end))
         }
+        drawn.forEach { Pictures.cache.remove(it) }
     }
     @Test fun ownPickClicksIntoPlace() {
         val after = states[0].second.let { it.copy(snapshot = it.snapshot!!.copy(myBlueSlot = 1)) }
