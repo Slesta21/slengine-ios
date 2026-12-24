@@ -214,6 +214,32 @@ class MainScreenShotTest {
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun manualPage() = draft(2, 2).let { shot("hand", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4)), "Von Hand", manual = true) }
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayClassic() = overlay(OverlayStyle.KLASSISCH)
     /** The whole page at once, every picture and option on it. */
+    /** Any state in any order on the start page: nothing may end the app. */
+    private fun chaos(seed: Int, manual: Boolean) {
+        val rnd = kotlin.random.Random(seed)
+        val all = BrawlerCatalog.all.map { it.key }
+        val evals = listOf(eval("pick", draft(2, 2)), eval("duo", draft(1, 2)), eval("p6", draft(3, 2)), eval("ende", draft(3, 3)), eval("ban", draft(0, 0, 3)))
+        fun one(): OverlayHudState {
+            val a = rnd.nextInt(4); val b = rnd.nextInt(4); val k = all.shuffled(rnd); val ban = rnd.nextInt(7)
+            val phase = if (rnd.nextInt(4) == 0) DraftPhase.entries.random(rnd) else if (a + b == 6) DraftPhase.FINISHED else if (a + b == 0) DraftPhase.BAN else DraftPhase.PICK
+            val d = DraftSnapshot("BELLESROCK", "Belle's Rock", "KNOCKOUT", phase, TeamColor.entries.random(rnd), k.take(a), k.drop(3).take(b), k.drop(6).take(ban), k.drop(6).take(minOf(3, ban)), k.drop(6).take(ban).drop(3), hoveringBlue = k[20].takeIf { rnd.nextBoolean() }, myBlueSlot = rnd.nextInt(4).takeIf { it < 3 })
+            val e = evals.random(rnd).let { e -> e.copy(blueWinChance = listOf(.01, .5, .99).random(rnd), activeTeam = if (rnd.nextInt(3) > 0) d.currentTurnTeam else null, picks = e.picks.shuffled(rnd).take(listOf(0, 1, 3, 40).random(rnd)), bans = k.take(rnd.nextInt(4)).map { BanRecommendation(it, it, "", .0) }) }
+            return OverlayHudState(isLiveActive = rnd.nextBoolean(), snapshot = d.takeIf { rnd.nextInt(9) > 0 }, evaluation = e.takeIf { rnd.nextInt(6) > 0 }, pickHistory = history.shuffled(rnd).take(rnd.nextInt(7)), isEvaluating = rnd.nextBoolean(),
+                evaluationError = "x".takeIf { rnd.nextInt(4) == 0 }, account = account.takeIf { rnd.nextBoolean() }, eloEstimate = EloEstimate(listOf(48, 31, -22, -41).take(rnd.nextInt(5)), rnd.nextBoolean(), "").takeIf { rnd.nextBoolean() }, comfortKeys = k.take(3).toSet())
+        }
+        var s by mutableStateOf(one())
+        rule.setContent { SlengineTheme(true, "en") { MainContent(s, true, null, MainActions(), Panel.None, manual, Tab.Draft) } }
+        repeat(60) { n ->
+            val next = one()
+            try { s = next; rule.waitForIdle(); if (n % 4 == 0) settle() } catch (e: Throwable) {
+                throw AssertionError("seed $seed n $n ${next.snapshot} eval ${next.evaluation?.activeTeam} ${next.evaluation?.picks?.size}/${next.evaluation?.bans?.size} history ${next.pickHistory.size} elo ${next.eloEstimate}", e)
+            }
+        }
+    }
+    @Test @Config(qualifiers = "w400dp-h2400dp-xhdpi") fun chaosLive() = chaos(1, false)
+    @Test @Config(qualifiers = "w400dp-h2400dp-xhdpi") fun chaosByHand() = chaos(2, true)
+    @Test @Config(qualifiers = "w820dp-h1180dp-xhdpi") fun chaosTablet() = chaos(3, false)
+
     @Test @Config(qualifiers = "w400dp-h1500dp-xhdpi") fun overlayPage() = overlayPage(false)
     @Test @Config(qualifiers = "w400dp-h1500dp-xhdpi") fun overlayPageEnglish() = overlayPage(true)
     @Test @Config(qualifiers = "w360dp-h1500dp-420dpi") fun overlayPageSmallPhone() = overlayPage(true, "klein")

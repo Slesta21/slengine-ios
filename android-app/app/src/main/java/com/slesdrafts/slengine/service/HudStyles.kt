@@ -66,7 +66,8 @@ internal class HudMove(
     val replies: List<String>, val reason: String,
 ) {
     val keys get() = listOfNotNull(key, partner)
-    val names get() = listOfNotNull(name, partnerName)
+    /** As many as [keys]. */
+    val names get() = listOfNotNull(name, partner?.let { partnerName?.ifEmpty { null } ?: BrawlerCatalog.displayName(it) })
 }
 
 internal class HudModel(

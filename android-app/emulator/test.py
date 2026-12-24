@@ -85,6 +85,9 @@ def alive():
     if PKG in log:
         shot("crash")
         raise SystemExit("CRASH\n" + log[-6000:])
+    failed = adb("logcat", "-d", "-s", "SlengineLive:E", check=False)
+    if "reading a picture failed" in failed:
+        raise SystemExit("A picture could not be read\n" + failed[-6000:])
 
 
 def overlay():

@@ -247,6 +247,7 @@ object SlengineSessionStore {
         _state.update {
             it.copy(
                 snapshot = effectiveSnap,
+                evaluation = it.evaluation?.without(effectiveSnap),
                 diagnosticText = diagnostic,
                 statusText = when (effectiveSnap.phase) {
                     DraftPhase.BAN -> "${effectiveSnap.mapName} · " + tx("Ban-Phase", "Ban Phase")
@@ -331,7 +332,7 @@ object SlengineSessionStore {
         }
         gradeMissingPicks(snapshot)
         lastDraftMapKey = snapshot.mapKey
-        _state.update { it.copy(snapshot = snapshot) }
+        _state.update { it.copy(snapshot = snapshot, evaluation = it.evaluation?.without(snapshot)) }
         triggerEvaluate(snapshot, force = true)
     }
 
@@ -514,8 +515,7 @@ object SlengineSessionStore {
                         if (entry == null) { failed.add(job); continue }
                         gradeBasis[job.id] = basis(job.before)
                         _state.update { cur ->
-                            val others = cur.pickHistory.filterNot { gradeId(it.brawlerKey, it.team) == job.id }
-                            cur.copy(pickHistory = (others + entry).sortedBy { it.pickNumber })
+                            cur.copy(pickHistory = withGrade(cur.pickHistory, entry, cur.snapshot))
                         }
                         archiveIfFinished()
                     }
@@ -526,6 +526,19 @@ object SlengineSessionStore {
                 if (run == draftRun) gradesInFlight -= ids.toSet()
             }
         }
+    }
+
+    /**
+     * Adds a rating. If a pick was first read wrongly, the rating of the wrong brawler goes at the same moment:
+     * not earlier, because a pick can disappear from the reading for a second.
+     */
+    internal fun withGrade(history: List<PickHistoryEntry>, entry: PickHistoryEntry, now: DraftSnapshot?): List<PickHistoryEntry> {
+        val id = gradeId(entry.brawlerKey, entry.team)
+        val there = now?.let { d -> (d.bluePicks.map { gradeId(it, TeamColor.BLUE) } + d.redPicks.map { gradeId(it, TeamColor.RED) }).toSet() }
+        return (history.filterNot { h ->
+            val old = gradeId(h.brawlerKey, h.team)
+            old == id || (there != null && id in there && h.team == entry.team && old !in there)
+        } + entry).sortedBy { it.pickNumber }
     }
 
     /** A new draft: ratings still being loaded for the old one are dropped. */

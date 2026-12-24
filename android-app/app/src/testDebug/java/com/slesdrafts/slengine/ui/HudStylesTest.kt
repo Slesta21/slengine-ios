@@ -182,6 +182,64 @@ class HudStylesTest {
         assertTrue("still something of another brawler: $bad", bad.isEmpty())
     }
 
+    /** Any state, any order: no combination of draft, answer, message and settings may end the app. */
+    private fun chaos(style: OverlayStyle, seed: Int) {
+        val rnd = kotlin.random.Random(seed)
+        val all = BrawlerCatalog.all.map { it.key }
+        val evals = listOf("solo", "duo", "gegner", "ban", "fertig").map { n -> states.first { it.first == n }.second.evaluation }
+        fun one(): OverlayHudState {
+            val a = rnd.nextInt(4); val b = rnd.nextInt(4)
+            val keys = all.shuffled(rnd)
+            val ban = rnd.nextInt(7)
+            val phase = if (rnd.nextInt(4) > 0) (if (a + b == 6) DraftPhase.FINISHED else if (a + b == 0) DraftPhase.BAN else DraftPhase.PICK) else DraftPhase.entries.random(rnd)
+            val snap = DraftSnapshot(if (rnd.nextInt(8) == 0) "GEMFORT" else "BELLESROCK", if (rnd.nextInt(8) == 0) "" else "Belle's Rock", "KNOCKOUT", phase, if (rnd.nextBoolean()) TeamColor.BLUE else TeamColor.RED,
+                keys.take(a), keys.drop(3).take(b), keys.drop(6).take(ban), keys.drop(6).take(minOf(3, ban)), keys.drop(6).take(ban).drop(3),
+                hoveringBlue = keys.drop(20 + rnd.nextInt(3)).first().takeIf { rnd.nextBoolean() }, hoveringRed = "UNKNOWNKEY".takeIf { rnd.nextInt(4) == 0 }, myBlueSlot = rnd.nextInt(4).takeIf { it < 3 })
+            val e = evals.random(rnd)?.let { e ->
+                e.copy(blueWinChance = listOf(.01, .3, .5, .62, .99).random(rnd), activeTeam = if (rnd.nextInt(3) > 0) snap.currentTurnTeam else listOf(null, TeamColor.BLUE, TeamColor.RED).random(rnd),
+                    picks = e.picks.shuffled(rnd).take(listOf(0, 1, 2, 3, 40).random(rnd)).map { p -> if (rnd.nextInt(3) == 0) p.copy(partnerKey = listOf(null, "", "MAX").random(rnd), partnerName = listOf(null, "", "Max").random(rnd), reasons = emptyList(), nextPicks = emptyList()) else p },
+                    bans = keys.take(rnd.nextInt(5)).map { BanRecommendation(it, BrawlerCatalog.displayName(it), "", 0.0) })
+            }?.takeIf { rnd.nextInt(7) > 0 }
+            return OverlayHudState(isLiveActive = true, statusText = "", snapshot = snap.takeIf { rnd.nextInt(12) > 0 }, evaluation = e, pickHistory = history.shuffled(rnd).take(rnd.nextInt(7)),
+                eloEstimate = EloEstimate(listOf(48, 31, -22, -41).take(rnd.nextInt(5)), rnd.nextBoolean(), "").takeIf { rnd.nextBoolean() }, account = account.takeIf { rnd.nextBoolean() },
+                evaluationError = "x".takeIf { rnd.nextInt(5) == 0 }, notice = HudNotice(HudNotice.Kind.entries.random(rnd), rnd.nextInt(4), rnd.nextBoolean()).takeIf { rnd.nextInt(4) == 0 },
+                settings = SlengineSettings(english = rnd.nextBoolean(), onlyPower11 = rnd.nextBoolean(), overlayStyle = style, overlayFigures = rnd.nextBoolean(), overlayNames = rnd.nextBoolean(), pickMessage = rnd.nextInt(4) > 0,
+                    tapThrough = rnd.nextBoolean(), reduceMotion = rnd.nextInt(3) == 0, compactOverlay = rnd.nextInt(4) == 0))
+        }
+        val bad = LinkedHashMap<String, String>()
+        for (attached in listOf(true, false)) {
+            val activity = Robolectric.setupActivity(ComponentActivity::class.java)
+            val v = FloatingHudView(activity, { _, _ -> }, { _, _ -> }, {}, {}, {}, {})
+            if (attached) activity.setContentView(v)
+            if (attached) v.setAreas(areas)
+            repeat(180) { n ->
+                val s = one()
+                try {
+                    if (n % 9 == 4) v.styles.setMenu(rnd.nextBoolean())
+                    if (n % 23 == 7) v.setMinimized(rnd.nextBoolean())
+                    if (n % 13 == 5) v.previewScale(listOf(OverlayStyle.MIN_SCALE, 1f, OverlayStyle.MAX_SCALE).random(rnd))
+                    if (n == 60) v.setAreas(areas)
+                    v.updateState(s)
+                    val (w, h) = v.desiredSizePx()
+                    tapAt(v, rnd.nextInt(w).toFloat() / 2, rnd.nextInt(h).toFloat() / 2)
+                    ShadowLooper.idleMainLooper(rnd.nextLong(5, 250), TimeUnit.MILLISECONDS)
+                    if (!v.isMinimized) windows(v)
+                } catch (e: Throwable) {
+                    val at = e.stackTrace.firstOrNull { "slengine" in it.className && "Test" !in it.className }
+                    bad.putIfAbsent("${e.javaClass.simpleName} $at", "${e.message?.take(120)} seed $seed n $n ${s.snapshot?.phase} ${s.snapshot?.bluePicks?.size}+${s.snapshot?.redPicks?.size} eval ${s.evaluation?.activeTeam} ${s.evaluation?.picks?.size}/${s.evaluation?.bans?.size}")
+                }
+            }
+        }
+        assertTrue("${style.id}: " + bad.entries.joinToString("\n"), bad.isEmpty())
+    }
+    @Test fun chaosClassic() = chaos(OverlayStyle.KLASSISCH, 1)
+    @Test fun chaosBroadcast() = chaos(OverlayStyle.UEBERTRAGUNG, 2)
+    @Test fun chaosCards() = chaos(OverlayStyle.KARTEN, 3)
+    @Test fun chaosIsland() = chaos(OverlayStyle.INSEL, 4)
+    @Test fun chaosDock() = chaos(OverlayStyle.SOCKEL, 5)
+    @Test fun chaosRail() = chaos(OverlayStyle.FUGE, 6)
+    @Test fun chaosInGame() = chaos(OverlayStyle.SPIEL, 7)
+
     @Test fun broadcast() = all(OverlayStyle.UEBERTRAGUNG)
     @Test fun dock() = all(OverlayStyle.SOCKEL)
     @Test fun island() = all(OverlayStyle.INSEL)

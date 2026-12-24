@@ -333,6 +333,10 @@ class LiveOverlayService : Service() {
             visionHandler?.post {
                 try {
                     processCapturedBitmap(bitmap, width, now)
+                } catch (e: RuntimeException) {
+                    // One picture that cannot be read must not end Live in the middle of a draft; the next one comes at once.
+                    android.util.Log.e("SlengineLive", "reading a picture failed", e)
+                    analyzer.resetCache()
                 } finally {
                     ocrRecognizer.closeIfIdle()
                     isProcessingFrame = false

@@ -261,6 +261,14 @@ data class SlengineEvaluation(
         return p.lastPickDanger?.copy(ownKey = p.key) ?: dangerWarning
     }
 
+    /** Without what has been picked or banned since: until the next answer (or without a connection) nobody is told to take it. */
+    fun without(snap: DraftSnapshot): SlengineEvaluation {
+        val taken = (snap.bluePicks + snap.redPicks + snap.bans).map { BrawlerCatalog.canonicalKey(it) }.toSet()
+        fun gone(key: String?) = !key.isNullOrEmpty() && BrawlerCatalog.canonicalKey(key) in taken
+        if (picks.none { gone(it.key) || gone(it.partnerKey) } && bans.none { gone(it.key) }) return this
+        return copy(picks = picks.filterNot { gone(it.key) || gone(it.partnerKey) }, bans = bans.filterNot { gone(it.key) })
+    }
+
     val bluePercent: Int get() = Math.round(blueWinChance * 100.0).toInt().coerceIn(1, 99)
     val redPercent: Int get() = 100 - bluePercent
 

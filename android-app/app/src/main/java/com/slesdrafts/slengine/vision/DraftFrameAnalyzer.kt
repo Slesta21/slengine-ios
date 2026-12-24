@@ -40,6 +40,7 @@ class ArgbFrameBuffer {
         if (width < 16 || height < 16 || pixels.size < width * height) return null
         val x0 = floor(normRect.left * width).toInt().coerceIn(0, width - 2)
         val y0 = floor(normRect.top * height).toInt().coerceIn(0, height - 2)
+        if (width - x0 < 8 || height - y0 < 8) return null // nothing to read at the very edge, and an empty range would end the app
         val cw = (normRect.width() * width).roundToInt().coerceIn(8, width - x0)
         val ch = (normRect.height() * height).roundToInt().coerceIn(8, height - y0)
         val out = IntArray(cw * ch)
