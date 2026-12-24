@@ -335,6 +335,8 @@ data class SlengineSettings(
     val tapThrough: Boolean = false,
     /** Android 14+: Live may record a single app; then our window is not in the picture and hides nothing. */
     val seeThrough: Boolean = false,
+    /** For slow phones: the floating window and its pictures in the app change at once, without transitions. */
+    val reduceMotion: Boolean = false,
     val overlayStyle: OverlayStyle = OverlayStyle.KLASSISCH
 ) {
     val language: String get() = if (!english) "de" else if (lang != "de" && SlesLang.all.any { it.first == lang }) lang else "en"

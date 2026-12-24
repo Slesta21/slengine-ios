@@ -4,7 +4,13 @@ import android.app.Application
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.foundation.background
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import coil.Coil
 import coil.ImageLoader
@@ -27,6 +33,7 @@ import com.slesdrafts.slengine.model.SlesLang
 import com.slesdrafts.slengine.model.TeamColor
 import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -207,8 +214,41 @@ class MainScreenShotTest {
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun manualPage() = draft(2, 2).let { shot("hand", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4)), "Von Hand", manual = true) }
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayClassic() = overlay(OverlayStyle.KLASSISCH)
     /** The whole page at once, every picture and option on it. */
-    @Test @Config(qualifiers = "w400dp-h2900dp-xhdpi") fun overlayPage() = shot("overlay-seite", OverlayHudState(settings = SlengineSettings(overlayFigures = true)), "Durchtippen", tab = Tab.Overlay)
-    @Test @Config(qualifiers = "w400dp-h2900dp-xhdpi") fun overlayPageEnglish() = shot("overlay-seite-en", OverlayHudState(settings = SlengineSettings(english = true, overlayStyle = OverlayStyle.KARTEN)), "Tap through", tab = Tab.Overlay)
+    @Test @Config(qualifiers = "w400dp-h1500dp-xhdpi") fun overlayPage() = overlayPage(false)
+    @Test @Config(qualifiers = "w400dp-h1500dp-xhdpi") fun overlayPageEnglish() = overlayPage(true)
+    @Test @Config(qualifiers = "w360dp-h1500dp-420dpi") fun overlayPageSmallPhone() = overlayPage(true, "klein")
+    @Test @Config(qualifiers = "w412dp-h1500dp-420dpi") fun overlayPagePixel() = overlayPage(true, "pixel")
+
+    /** Goes through the page like a finger: every look, on every tab, then every switch. */
+    private fun overlayPage(en: Boolean, name: String = if (en) "en" else "de") {
+        var s by mutableStateOf(SlengineSettings(english = en))
+        rule.setContent { SlengineTheme(en, s.language) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.background(SlesColors.Background)) { OverlayPage(s) { s = it(s) } } } }
+        fun tap(de: String, eng: String) { rule.onAllNodesWithText(if (en) eng else de).onLast().performClick(); rule.waitForIdle() }
+        fun picture(what: String) {
+            settle()
+            val out = System.getenv("SLES_SHOTS") ?: return
+            val view = rule.activity.window.decorView
+            val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
+            File(out, "seite-$name-$what.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        for (look in OverlayStyle.entries) {
+            tap("Stil", "Style")
+            tap(look.labelDe, look.labelEn)
+            assertEquals(look, s.overlayStyle)
+            if (look == OverlayStyle.UEBERTRAGUNG) picture("stil")
+            tap("Anzeige", "Display")
+            tap("3D-Figuren", "3D figures"); tap("Ohne Namen", "Without names")
+            if (look == OverlayStyle.SOCKEL) picture("anzeige") else settle()
+            tap("Flache Icons", "Flat icons"); tap("Mit Namen", "With names")
+        }
+        tap("Verhalten", "Behavior")
+        tap("Durchtippen", "Tap through"); assertTrue(s.tapThrough); picture("verhalten")
+        tap("Durch das Fenster lesen", "Read through the window"); assertTrue(s.seeThrough); settle()
+        tap("Reduzierte Animationen", "Reduced animations"); assertTrue(s.reduceMotion); settle()
+        tap("Stil", "Style"); tap(OverlayStyle.INSEL.labelDe, OverlayStyle.INSEL.labelEn); settle()
+        assertEquals(OverlayStyle.INSEL, s.overlayStyle)
+    }
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayBroadcast() = overlay(OverlayStyle.UEBERTRAGUNG)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayCards() = overlay(OverlayStyle.KARTEN)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayIsland() = overlay(OverlayStyle.INSEL)

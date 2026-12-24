@@ -67,7 +67,7 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         if (at == PreviewScene.Rated && scene != at) hud.updateState(example(s, PreviewScene.Next))
         if (scene != at) since = SystemClock.uptimeMillis()
         scene = at
-        moving = moves && ValueAnimator.areAnimatorsEnabled()
+        moving = moves && !s.reduceMotion && ValueAnimator.areAnimatorsEnabled()
         hud.updateState(example(s, at))
         hud.previewScale(scale ?: hud.prefs.getFloat(style.scaleKey, style.defaultScale))
         val area = hud.parts().sumOf { it.width().toDouble() * it.height() } / (W * d * H * d)
@@ -99,9 +99,17 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         val ratio = width / height.toFloat()
         val w = minOf(maxOf(r.width(), r.height() * ratio), W, H * ratio)
         val h = w / ratio
-        val l = (r.centerX() - w / 2).coerceIn(0f, W - w)
-        val t = (r.centerY() - h / 2).coerceIn(0f, H - h)
+        // Rounding can make the cut-out a hair larger than the screen; an empty range would end the app.
+        val l = (r.centerX() - w / 2).coerceIn(0f, maxOf(0f, W - w))
+        val t = (r.centerY() - h / 2).coerceIn(0f, maxOf(0f, H - h))
         return RectF(l, t, l + w, t + h)
+    }
+
+    /** What [onDraw] shows now, for the test of all sizes. */
+    internal fun area(): RectF {
+        val (w, h) = hud.desiredSizePx()
+        val (x, y) = place(w / d, h / d)
+        return cut(RectF(x, y, x + w / d, y + h / d))
     }
 
     override fun onDraw(canvas: Canvas) {

@@ -2,9 +2,7 @@ package com.slesdrafts.slengine.ui
 
 import android.animation.ValueAnimator
 import android.os.Build
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +25,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,7 +46,7 @@ private const val RATIO = PreviewView.W / PreviewView.H
 /** Which moment of a draft the large picture shows. */
 private val MOMENTS = listOf(PreviewScene.Ban, PreviewScene.Next, PreviewScene.Rated)
 
-/** Choose the floating window by looking at it: every look and every option is shown by the real window. */
+/** Choose the floating window by looking at it: the real window on top shows every change below at once. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit) {
@@ -55,22 +54,25 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
     val prefs = LocalContext.current.getSharedPreferences("slengine_hud", Context.MODE_PRIVATE)
     var scale by remember(style) { mutableFloatStateOf(prefs.getFloat(style.scaleKey, style.defaultScale)) }
     fun resize(v: Float) { scale = v; prefs.edit().putFloat(style.scaleKey, v).apply() }
+    val moves = remember(settings.reduceMotion) { !settings.reduceMotion && ValueAnimator.areAnimatorsEnabled() }
     val pager = rememberPagerState(style.ordinal) { OverlayStyle.entries.size }
     val now by rememberUpdatedState(style)
     LaunchedEffect(pager.settledPage) { OverlayStyle.entries[pager.settledPage].let { s -> if (s != now) onUpdate { it.copy(overlayStyle = s) } } }
-    LaunchedEffect(style) { if (pager.settledPage != style.ordinal) pager.animateScrollToPage(style.ordinal) }
-    val gallery = rememberLazyListState(style.ordinal)
-    LaunchedEffect(style) { if (gallery.layoutInfo.visibleItemsInfo.none { it.index == style.ordinal && it.offset >= 0 && it.offset + it.size <= gallery.layoutInfo.viewportEndOffset }) gallery.animateScrollToItem(style.ordinal) }
+    LaunchedEffect(style) { if (pager.settledPage != style.ordinal) { if (moves) pager.animateScrollToPage(style.ordinal) else pager.scrollToPage(style.ordinal) } }
 
-    val moves = remember { ValueAnimator.areAnimatorsEnabled() }
     // The draft goes on by itself until a moment is chosen by hand.
-    var held by remember { mutableStateOf(!moves) }
+    var held by remember { mutableStateOf(false) }
     var moment by remember { mutableIntStateOf(1) }
-    if (!held) WhileVisible(Unit) { while (true) { delay(3_600); moment = (moment + 1) % MOMENTS.size } }
+    /** What was just switched on is played in the large picture. */
+    var demo by remember { mutableStateOf<PreviewScene?>(null) }
+    if (moves && !held && demo == null) WhileVisible(Unit) { while (true) { delay(3_600); moment = (moment + 1) % MOMENTS.size } }
     var covered by remember { mutableIntStateOf(0) }
+    val scene = demo ?: MOMENTS[moment]
+    val shown = if (scene == PreviewScene.Scan) settings.copy(tapThrough = false) else settings
 
     var large by remember { mutableStateOf(false) }
     if (large) FullSize(settings, scale, MOMENTS[moment]) { large = false }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
 
     Page {
         item("title") { PageTitle(t("Dein Overlay", "Your overlay"), t("So liegt es über dem Spiel. Wischen zum Wechseln, antippen für volle Größe.", "This is how it lies over the game. Swipe to switch, tap for full size.")) }
@@ -79,86 +81,108 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 HorizontalPager(pager, Modifier.fillMaxWidth().aspectRatio(RATIO).clip(shape).border(1.dp, SlesColors.HairlineStrong, shape)) { i ->
                     val s = OverlayStyle.entries[i]
-                    OverlayPreview(settings, s, if (s == style) scale else null, Modifier.fillMaxSize().clickable(onClickLabel = t("Volle Größe", "Full size")) { large = true },
-                        scene = MOMENTS[moment], onCovered = if (s == style) ({ covered = it }) else null)
+                    OverlayPreview(shown, s, if (s == style) scale else null, Modifier.fillMaxSize().clickable(onClickLabel = t("Volle Größe", "Full size")) { large = true },
+                        scene = scene, moving = moves, onCovered = if (s == style) ({ covered = it }) else null)
                 }
-                Segmented(listOf(t("Ban-Phase", "Ban phase"), t("Dein Pick", "Your pick"), t("Bewertung", "Rating")), moment, Modifier.fillMaxWidth(), 40.dp) { moment = it; held = true }
+                Segmented(listOf(t("Ban-Phase", "Ban phase"), t("Dein Pick", "Your pick"), t("Bewertung", "Rating")), if (demo == null) moment else -1, Modifier.fillMaxWidth(), 40.dp) { moment = it; held = true; demo = null }
             }
         }
-        item("looks") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Section(t("Stil", "Style"))
-                LazyRow(state = gallery, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(OverlayStyle.entries, { it.id }) { s -> LookCard(settings, s, s == style) { onUpdate { it.copy(overlayStyle = s) } } }
+        item("tabs") { Tabs(listOf(t("Stil", "Style"), t("Anzeige", "Display"), t("Verhalten", "Behavior")), tab) { tab = it; demo = null } }
+        when (tab) {
+            0 -> items(OverlayStyle.entries.chunked(2), { it[0].id }) { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { s -> LookCard(settings, s, s == style, Modifier.weight(1f)) { onUpdate { it.copy(overlayStyle = s) } } }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
-                Text(describe(style), color = SlesColors.TextSecondary, fontSize = 14.sp, lineHeight = 19.sp, modifier = Modifier.padding(horizontal = 4.dp))
             }
-        }
-        item("size") {
-            Card(padding = 14.dp, gap = 6.dp) {
-                val label = t("Größe", "Size")
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    if (covered > 0) Text(t("Verdeckt", "Covers") + " $covered %", color = SlesColors.TextSecondary, fontSize = 13.sp)
+            1 -> {
+                item("size") { SizeCard(style, scale, covered, { scale = it }) { resize(it) } }
+                item("pictures") {
+                    Group(t("Vorschläge", "Suggestions")) {
+                        Pair2(
+                            { m -> ChoiceCard(t("Flache Icons", "Flat icons"), !settings.overlayFigures, m, settings.copy(overlayFigures = false), scale) { onUpdate { it.copy(overlayFigures = false) } } },
+                            { m -> ChoiceCard(t("3D-Figuren", "3D figures"), settings.overlayFigures, m, settings.copy(overlayFigures = true), scale) { onUpdate { it.copy(overlayFigures = true) } } },
+                        )
+                    }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Slider(
-                        scale, { scale = it }, Modifier.weight(1f).semantics { contentDescription = label },
-                        valueRange = OverlayStyle.MIN_SCALE..OverlayStyle.MAX_SCALE,
-                        onValueChangeFinished = { resize(scale) },
-                        colors = SliderDefaults.colors(thumbColor = SlesColors.TextPrimary, activeTrackColor = SlesColors.TextPrimary, inactiveTrackColor = SlesColors.Hairline),
-                    )
-                    val usual = kotlin.math.abs(scale - style.defaultScale) < .005f
-                    Text(if (usual) "Standard" else "${Math.round(scale * 100)} %", color = if (usual) SlesColors.TextSecondary else SlesColors.TextPrimary, fontSize = 13.sp,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !usual, onClickLabel = "Standard") { resize(style.defaultScale) }.padding(vertical = 8.dp))
+                item("names") {
+                    Group(t("Brawler-Namen", "Brawler names")) {
+                        Pair2(
+                            { m -> ChoiceCard(t("Mit Namen", "With names"), settings.overlayNames, m, settings.copy(overlayNames = true), scale) { onUpdate { it.copy(overlayNames = true) } } },
+                            { m -> ChoiceCard(t("Ohne Namen", "Without names"), !settings.overlayNames, m, settings.copy(overlayNames = false), scale) { onUpdate { it.copy(overlayNames = false) } } },
+                        )
+                    }
                 }
-                Text(
-                    if (style == OverlayStyle.SPIEL) t("Der runde Knopf öffnet im Spiel das Menü.", "In the game, the round button opens the menu.")
-                    else t("Im Spiel: mit einem Finger verschieben, mit zwei Fingern Größe ändern, an den rechten Rand wischen zum Weglegen.", "In the game: move it with one finger, resize it with two, swipe it to the right edge to put it aside."),
-                    color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
             }
-        }
-        item("pictures") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Section(t("Vorschläge", "Suggestions"))
-                Pair2(
-                    { m -> ChoiceCard(t("Flache Icons", "Flat icons"), !settings.overlayFigures, true, m, settings.copy(overlayFigures = false), scale) { onUpdate { it.copy(overlayFigures = false) } } },
-                    { m -> ChoiceCard(t("3D-Figuren", "3D figures"), settings.overlayFigures, false, m, settings.copy(overlayFigures = true), scale) { onUpdate { it.copy(overlayFigures = true) } } },
-                )
+            else -> item("behavior") {
+                fun play(on: Boolean, s: PreviewScene) { demo = if (on) s else null }
+                Card(padding = 0.dp, gap = 0.dp) {
+                    SwitchRow(t("Meldung nach jedem Pick", "Message after each pick"), t("Sagt sofort, wie gut der Pick war.", "Says at once how good the pick was."), settings.pickMessage, Tag.Recommended) { v ->
+                        onUpdate { it.copy(pickMessage = v) }; demo = null; moment = MOMENTS.indexOf(PreviewScene.Rated); held = true
+                    }
+                    Hairline()
+                    SwitchRow(t("Durchtippen", "Tap through"), t("Tipper gehen durch das Fenster ins Spiel. Zum Bedienen auf das Schloss am Fenster tippen.", "Taps go through the window into the game. To use the window, tap its lock."), settings.tapThrough, Tag.Recommended) { v ->
+                        onUpdate { it.copy(tapThrough = v) }; play(v, PreviewScene.Tap)
+                    }
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        Hairline()
+                        SwitchRow(
+                            t("Durch das Fenster lesen", "Read through the window"),
+                            if (settings.seeThrough) t("Beim nächsten Live-Start in Android „Eine App“ und dann Brawl Stars wählen. So verdeckt das Fenster nichts mehr.", "At the next Live start, choose “A single app” in Android, then Brawl Stars. The window then hides nothing.")
+                            else t("Liest den Draft auch unter dem Fenster.", "Also reads the draft underneath the window."),
+                            settings.seeThrough, Tag.Trial) { v -> onUpdate { it.copy(seeThrough = v) }; play(v, PreviewScene.Scan) }
+                    }
+                    Hairline()
+                    SwitchRow(t("Reduzierte Animationen", "Reduced animations"), t("Für langsame Geräte: Das Fenster wechselt sofort, ohne Übergänge.", "For slow devices: the window changes at once, without transitions."), settings.reduceMotion) { v -> onUpdate { it.copy(reduceMotion = v) } }
+                }
             }
-        }
-        item("names") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Section(t("Brawler-Namen", "Brawler names"))
-                Pair2(
-                    { m -> ChoiceCard(t("Mit Namen", "With names"), settings.overlayNames, true, m, settings.copy(overlayNames = true), scale) { onUpdate { it.copy(overlayNames = true) } } },
-                    { m -> ChoiceCard(t("Ohne Namen", "Without names"), !settings.overlayNames, false, m, settings.copy(overlayNames = false), scale) { onUpdate { it.copy(overlayNames = false) } } },
-                )
-            }
-        }
-        item("message") {
-            var rated by remember { mutableStateOf(true) }
-            if (moves) WhileVisible(style) { while (true) { delay(if (rated) 4_200 else 1_400); rated = !rated } }
-            FeatureCard(
-                t("Meldung nach jedem Pick", "Message after each pick"), t("Sagt sofort, wie gut der Pick war.", "Says at once how good the pick was."),
-                settings.pickMessage, Tag.Recommended, { v -> onUpdate { it.copy(pickMessage = v) } },
-            ) { m -> OverlayPreview(settings.copy(pickMessage = true, tapThrough = false), style, scale, m, scene = if (rated) PreviewScene.Rated else PreviewScene.Next, close = true) }
-        }
-        item("tap") {
-            FeatureCard(
-                t("Durchtippen", "Tap through"), t("Tipper gehen durch das Fenster ins Spiel. Zum Bedienen auf das Schloss am Fenster tippen.", "Taps go through the window into the game. To use the window, tap its lock."),
-                settings.tapThrough, Tag.Recommended, { v -> onUpdate { it.copy(tapThrough = v) } },
-            ) { m -> OverlayPreview(settings.copy(tapThrough = true), style, scale, m, scene = PreviewScene.Tap, moving = moves) }
-        }
-        if (Build.VERSION.SDK_INT >= 34) item("through") {
-            FeatureCard(
-                t("Durch das Fenster lesen", "Read through the window"),
-                if (settings.seeThrough) t("Beim nächsten Live-Start in Android „Eine App“ und dann Brawl Stars wählen. So verdeckt das Fenster nichts mehr.", "At the next Live start, choose “A single app” in Android, then Brawl Stars. The window then hides nothing.")
-                else t("Liest den Draft auch unter dem Fenster.", "Also reads the draft underneath the window."),
-                settings.seeThrough, Tag.Trial, { v -> onUpdate { it.copy(seeThrough = v) } },
-            ) { m -> OverlayPreview(settings.copy(tapThrough = false), style, scale, m, scene = PreviewScene.Scan, moving = moves) }
         }
     }
+}
+
+@Composable
+private fun SizeCard(style: OverlayStyle, scale: Float, covered: Int, onMove: (Float) -> Unit, onSet: (Float) -> Unit) = Card(padding = 14.dp, gap = 6.dp) {
+    val label = t("Größe", "Size")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        if (covered > 0) Text(t("Verdeckt", "Covers") + " $covered %", color = SlesColors.TextSecondary, fontSize = 13.sp)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Slider(
+            scale, onMove, Modifier.weight(1f).semantics { contentDescription = label },
+            valueRange = OverlayStyle.MIN_SCALE..OverlayStyle.MAX_SCALE,
+            onValueChangeFinished = { onSet(scale) },
+            colors = SliderDefaults.colors(thumbColor = SlesColors.TextPrimary, activeTrackColor = SlesColors.TextPrimary, inactiveTrackColor = SlesColors.Hairline),
+        )
+        val usual = kotlin.math.abs(scale - style.defaultScale) < .005f
+        Text(if (usual) "Standard" else "${Math.round(scale * 100)} %", color = if (usual) SlesColors.TextSecondary else SlesColors.TextPrimary, fontSize = 13.sp,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !usual, onClickLabel = "Standard") { onSet(style.defaultScale) }.padding(vertical = 8.dp))
+    }
+    Text(
+        if (style == OverlayStyle.SPIEL) t("Der runde Knopf öffnet im Spiel das Menü.", "In the game, the round button opens the menu.")
+        else t("Im Spiel: mit einem Finger verschieben, mit zwei Fingern Größe ändern, an den rechten Rand wischen zum Weglegen.", "In the game: move it with one finger, resize it with two, swipe it to the right edge to put it aside."),
+        color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+}
+
+/** The three parts of the page; quieter than [Segmented], which belongs to the picture above. */
+@Composable
+private fun Tabs(names: List<String>, selected: Int, onSelect: (Int) -> Unit) = Box(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+    Hairline(Modifier.align(Alignment.BottomCenter))
+    Row(Modifier.fillMaxWidth()) {
+        names.forEachIndexed { i, name ->
+            val on = i == selected
+            Box(Modifier.weight(1f).height(48.dp).selectable(on, role = Role.Tab) { onSelect(i) }, contentAlignment = Alignment.Center) {
+                Text(name, color = if (on) SlesColors.TextPrimary else SlesColors.TextSecondary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                if (on) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp).background(SlesColors.TextPrimary))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Group(title: String, content: @Composable () -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+    content()
 }
 
 /** Runs only while the page is really in front: nothing moves behind the game. */
@@ -167,9 +191,6 @@ private fun WhileVisible(key: Any, block: suspend () -> Unit) {
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(key, owner) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { block() } }
 }
-
-@Composable
-private fun Section(text: String) = Text(text, fontSize = 20.sp, letterSpacing = (-0.4).sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, top = 8.dp))
 
 private enum class Tag { Recommended, Trial }
 
@@ -197,17 +218,15 @@ private fun Modifier.card(selected: Boolean): Modifier {
     return clip(shape).background(SlesColors.Surface).border(if (selected) 2.dp else 1.dp, if (selected) SlesColors.TextPrimary else SlesColors.Hairline, shape)
 }
 
-/** One look in the gallery: the whole screen with the window on it, what it is good for, and whether it is on. */
+/** One look: the whole screen with the window on it, what it is good for, and whether it is on. */
 @Composable
-private fun LookCard(settings: SlengineSettings, s: OverlayStyle, selected: Boolean, onClick: () -> Unit) {
-    Column(Modifier.width(196.dp).card(selected).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun LookCard(settings: SlengineSettings, s: OverlayStyle, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(modifier.card(selected).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OverlayPreview(settings.copy(tapThrough = false), s, null, Modifier.fillMaxWidth().aspectRatio(RATIO).clip(RoundedCornerShape(11.dp)))
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(t(s.labelDe, s.labelEn), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                Box(Modifier.height(21.dp), contentAlignment = Alignment.CenterStart) {
-                    if (s == OverlayStyle.KLASSISCH) TagLabel(Tag.Recommended) else Text(purpose(s), color = SlesColors.TextSecondary, fontSize = 12.5.sp, maxLines = 1)
-                }
+                Text(purpose(s), color = SlesColors.TextSecondary, fontSize = 12.5.sp, maxLines = 1)
             }
             Chosen(selected)
         }
@@ -221,34 +240,27 @@ private fun Pair2(a: @Composable (Modifier) -> Unit, b: @Composable (Modifier) -
 
 /** One of two variants, shown by the window of the chosen look. */
 @Composable
-private fun ChoiceCard(label: String, selected: Boolean, recommended: Boolean, modifier: Modifier, shown: SlengineSettings, scale: Float, onClick: () -> Unit) {
+private fun ChoiceCard(label: String, selected: Boolean, modifier: Modifier, shown: SlengineSettings, scale: Float, onClick: () -> Unit) {
     Column(modifier.card(selected).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OverlayPreview(shown.copy(tapThrough = false), shown.overlayStyle, scale, Modifier.fillMaxWidth().aspectRatio(1.35f).clip(RoundedCornerShape(11.dp)), close = true)
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(label, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                Box(Modifier.height(21.dp), contentAlignment = Alignment.CenterStart) { if (recommended) TagLabel(Tag.Recommended) }
-            }
+            Text(label, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
             Chosen(selected)
         }
     }
 }
 
-/** An option that is on or off, with a moving example of what it does. */
+/** An option that is on or off; the large picture on top shows what it does. */
 @Composable
-private fun FeatureCard(label: String, text: String, on: Boolean, tag: Tag, onChange: (Boolean) -> Unit, example: @Composable (Modifier) -> Unit) {
-    Column(Modifier.fillMaxWidth().card(false).toggleable(on, role = Role.Switch, onValueChange = onChange).padding(8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        example(Modifier.fillMaxWidth().aspectRatio(RATIO).clip(RoundedCornerShape(11.dp)))
-        Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                TagLabel(tag)
-                Text(label, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(text, color = SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 18.5.sp)
-            }
-            Toggle(on)
+private fun SwitchRow(label: String, text: String, on: Boolean, tag: Tag? = null, onChange: (Boolean) -> Unit) =
+    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange).padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+            Text(text, color = SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 18.5.sp)
+            if (tag != null) Box(Modifier.padding(top = 3.dp)) { TagLabel(tag) }
         }
+        Toggle(on)
     }
-}
 
 /** About as large as in the game: on a phone held upright the picture is turned. */
 @Composable
@@ -262,17 +274,6 @@ private fun FullSize(settings: SlengineSettings, scale: Float, scene: PreviewSce
             OverlayPreview(settings, settings.overlayStyle, scale, size, turned, scene)
         }
     }
-
-@Composable
-private fun describe(s: OverlayStyle) = when (s) {
-    OverlayStyle.KLASSISCH -> t("Alles auf einer Karte: Draft, Vorschläge und Siegchance.", "Everything on one card: draft, suggestions and win chance.")
-    OverlayStyle.UEBERTRAGUNG -> t("Breites Band wie im Turnier-Stream.", "A wide band like in a tournament stream.")
-    OverlayStyle.KARTEN -> t("Vorschläge als Karten, dazu die Antwort und die Duelle.", "Suggestions as cards, plus the reply and the matchups.")
-    OverlayStyle.INSEL -> t("Kleine Leiste mit dem besten Pick.", "A small bar with the best pick.")
-    OverlayStyle.SOCKEL -> t("Flache Leiste am unteren Rand.", "A flat bar at the bottom edge.")
-    OverlayStyle.FUGE -> t("Schmale Spalte zwischen Teams und Brawlern.", "A narrow column between teams and brawlers.")
-    OverlayStyle.SPIEL -> t("Kleine Schilder direkt an den Picks.", "Small labels right at the picks.")
-}
 
 /** In two words, for whom a look is made. */
 @Composable

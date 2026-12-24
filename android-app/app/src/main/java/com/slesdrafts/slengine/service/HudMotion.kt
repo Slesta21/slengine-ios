@@ -17,9 +17,9 @@ import kotlin.math.roundToInt
  * count. A brawler that was already there and only changes places (second suggestion becomes the first, the suggestion is
  * picked) travels from the old place to the new one. Everything else stands still. One recorded picture serves all windows of a look, so they stay in step and a
  * frame costs the same with one window or with ten.
- * Stands still when animations are switched off in Android, and wherever the view is only drawn as a picture.
+ * Stands still when animations are switched off in Android or in our settings, and wherever the view is only drawn as a picture.
  */
-internal class HudMotion(private val view: View, private val repeat: () -> Unit, private val redraw: Runnable) {
+internal class HudMotion(private val view: View, private val repeat: () -> Unit, private val redraw: Runnable, private val allowed: () -> Boolean) {
     private class Roll(var from: Float, var to: Int, var since: Long)
     /** Frame of a portrait: corners, slant (px the upper edge lies further right), part of the picture. */
     class Place(val r: RectF, val radius: Float = 0f, val skew: Float = 0f, val focus: Float = .5f, remark: Boolean = false) {
@@ -65,7 +65,7 @@ internal class HudMotion(private val view: View, private val repeat: () -> Unit,
     /** Whose texts are being drawn: those of another suggestion at the same place are not the old version of these. */
     var owner = 0
     private val next = Runnable { repeat() }
-    private val enabled get() = view.isAttachedToWindow && ValueAnimator.areAnimatorsEnabled()
+    private val enabled get() = allowed() && view.isAttachedToWindow && ValueAnimator.areAnimatorsEnabled()
 
     /** The window appears, or appears elsewhere: fade in, without a trace of what it showed before. */
     fun enter() {

@@ -165,7 +165,7 @@ class FloatingHudView(
         others?.forEach { it.invalidate() }
     }
 
-    internal val motion: HudMotion = HudMotion(this, { super.invalidate(); onRedraw?.invoke(); others?.forEach { it.invalidate() } }, Runnable { invalidate() })
+    internal val motion: HudMotion = HudMotion(this, { super.invalidate(); onRedraw?.invoke(); others?.forEach { it.invalidate() } }, Runnable { invalidate() }, { !state.settings.reduceMotion })
     /** Null while the constructor of View runs, which may already ask for a new picture. */
     private val started: HudMotion? = motion
 
@@ -184,6 +184,7 @@ class FloatingHudView(
 
     /** Fades the message about a pick in and out; returns the current opacity (0…255). */
     internal fun keepFading(): Int {
+        if (state.settings.reduceMotion) return 255
         val t = android.os.SystemClock.uptimeMillis() - freshSince
         val alpha = minOf(t / 180f, (FRESH_MS - t) / 220f).coerceIn(0f, 1f)
         if (alpha < 1f) postOnAnimation(redraw) else { removeCallbacks(redraw); postDelayed(redraw, (FRESH_MS - 220L - t).coerceAtLeast(16L)) }
@@ -1705,10 +1706,7 @@ class FloatingHudView(
 
     /** "Just picked": figure, name, rating and, after a weak pick, what would have been better. Fades in and out. */
     private fun drawPickMessage(canvas: Canvas, r: RectF, h: PickHistoryEntry) {
-        val t = android.os.SystemClock.uptimeMillis() - freshSince
-        val alpha = minOf(t / 180f, (FRESH_MS - t) / 220f).coerceIn(0f, 1f)
-        if (alpha < 1f || t < 180L) postInvalidateOnAnimation() else postInvalidateDelayed((FRESH_MS - 220L - t).coerceAtLeast(16L))
-        val layer = canvas.saveLayerAlpha(r.left - dp(1f), r.top - dp(1f), r.right + dp(1f), r.bottom + dp(1f), (alpha * 255).toInt())
+        val layer = canvas.saveLayerAlpha(r.left - dp(1f), r.top - dp(1f), r.right + dp(1f), r.bottom + dp(1f), keepFading())
         val eng = state.settings.english
         card(canvas, r, dp(11f), cElevated, if (h.team == TeamColor.BLUE) cBlue else cRed)
         val name = BrawlerCatalog.displayName(h.brawlerKey)

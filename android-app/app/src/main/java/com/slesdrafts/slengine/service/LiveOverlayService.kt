@@ -674,6 +674,11 @@ class LiveOverlayService : Service() {
         val x0 = p.x
         val y0 = p.y
         moveAnimator?.cancel()
+        if (SlengineSessionStore.state.value.settings.reduceMotion) {
+            placeOverlay(x, y)
+            if (remember) savePosition()
+            return
+        }
         moveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 220L
             interpolator = DecelerateInterpolator()

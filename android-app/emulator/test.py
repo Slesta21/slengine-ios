@@ -295,18 +295,30 @@ def _():
         raise SystemExit(f"After covering only {found} of 5 picks are left")
 
 
-def gallery(look):
-    """Chooses a look: the gallery is swiped until its card can be seen."""
-    down = find("Style", 5)
-    for step in range(12):
-        hits = [p for p in all_of(look) if p[1] > (down[1] if down else 0)]
+def to(text, tab):
+    """Opens a tab of the overlay page and scrolls until the text can be seen; returns its place."""
+    for _ in range(3):  # from the top: the page keeps its place
+        sh("input swipe 460 900 460 1600 200"); time.sleep(.4)
+    for _ in range(8):
+        if find(tab, 1):
+            break
+        sh("input swipe 460 1500 460 900 300"); time.sleep(1)
+    tap(tab)
+    for _ in range(8):
+        # The last hit: the page may name the same thing further up, too.
+        hits = [p for p in all_of(text) if p[1] < 2100]
         if hits:
-            sh(f"input tap {hits[0][0]} {hits[0][1]}"); time.sleep(1)
-            return
-        y = (down[1] if down else 900) + 200
-        a, b = (150, 750) if step < 6 else (750, 150)  # to the first card, then to the last
-        sh(f"input swipe {a} {y} {b} {y} 300"); time.sleep(1)
-    raise SystemExit(f"The look {look} was not found")
+            return max(hits, key=lambda p: p[1])
+        sh("input swipe 460 1500 460 1000 300"); time.sleep(1)
+    raise SystemExit(f"{text} was not found on the tab {tab}")
+
+
+def gallery(look):
+    """Chooses a look, then opens the examples of it on the next tab: they must not end the app."""
+    x, y = to(look, "Style")[:2]
+    sh(f"input tap {x} {y}"); time.sleep(1)
+    to("Without names", "Display")
+    alive()
 
 
 @part("other looks")  # every look while Live is running: its windows are there and still read the draft
@@ -339,12 +351,8 @@ def _():
     def switch():
         app()
         tap("Overlay")
-        for _ in range(16):
-            if find("Tap through", 1):
-                break
-            sh("input swipe 460 1500 460 900 300")
-            time.sleep(1)
-        tap("Tap through", 3)
+        x, y = to("Tap through", "Behavior")[:2]
+        sh(f"input tap {x} {y}"); time.sleep(1)
         screen("phone-pick-gemgrab-gemfort-hover.jpg", 6)
 
     screen("phone-pick-gemgrab-gemfort-hover.jpg", 6)
@@ -451,11 +459,8 @@ def _():
     screen("ipad-pick-knockout-flaringphoenix.jpg", 3)
     app()
     tap("Overlay")
-    for _ in range(16):
-        if find("Read through the window", 1):
-            break
-        sh("input swipe 600 1500 600 900 300")
-    tap("Read through the window")
+    x, y = to("Read through the window", "Behavior")[:2]
+    sh(f"input tap {x} {y}"); time.sleep(1)
     shot("through-setting")
     tap("Draft")
     if not find("Start live", 3):  # the last draft is still open
