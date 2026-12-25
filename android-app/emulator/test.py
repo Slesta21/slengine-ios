@@ -103,6 +103,7 @@ def tap(pattern, wait=20):
     top = None if pattern in ("Draft", "Overlay", "History", "Settings") else bar_top()
     if top and y > top:
         print(f"  „{pattern}“ at {x},{y} is still under the bar, which begins at {top}")
+        shot("under-the-bar")
     sh(f"input tap {x} {y}")
     time.sleep(1.5)
 
@@ -284,7 +285,11 @@ def _():
         time.sleep(1)
     sh("svc wifi disable; svc data disable")  # a short gap in the network: the app has to recover on its own
     time.sleep(3)
+    shot("manual-before-pick")
+    print("  8-Bit at", all_of("8-Bit"), "bar at", bar_top())
     tap("8-Bit", 3)
+    shot("manual-after-pick")
+    print("  after the tap:", texts()[:24])
     for _ in range(4):
         sh("input swipe 460 700 460 1600 200")
     need("No connection to the Slengine", 40)
@@ -421,6 +426,7 @@ def to(text, tab):
         hits = settled(lambda: [p for p in all_of(text) if p[1] < top])
         if hits:
             return max(hits, key=lambda p: p[1])
+        print(f"  „{text}“ at {all_of(text)}, bar at {top}, page at {[(k, all_of(k)) for k in ('Style', 'Suggestions', 'Tap through', 'Hide during the match')]}")
         sh("input swipe 460 1500 460 1000 300"); time.sleep(1)
     shot("not-found")
     print("  on the screen:", texts())
