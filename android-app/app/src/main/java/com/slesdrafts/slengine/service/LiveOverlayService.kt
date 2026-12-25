@@ -1188,6 +1188,8 @@ class LiveOverlayService : Service() {
             launch {
                 appInFront.collect {
                     ownAppInFront = it
+                    // Whoever opens the app during a match looks for the window: back in the game it is there again.
+                    if (it) matchHiding.show()
                     showWindows()
                 }
             }

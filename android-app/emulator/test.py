@@ -93,12 +93,31 @@ def bar_top():
     return min(y for _, y in p) - 130 if p and all_of("Settings") and all_of("Overlay") else None
 
 
+def drag(y0, y1):
+    """Scrolls with a slow finger. Of a quick swipe the emulator without a graphics card draws one or two steps only, and
+    the page moves 70 instead of 500 pixels."""
+    sh(f"input swipe 460 {y0} 460 {y1} 1500"); time.sleep(.6)
+
+
+def to_top():
+    """Up until nothing moves any more."""
+    last = None
+    for _ in range(12):
+        now = [(n.get("text"), n.get("bounds")) for n in nodes()]
+        if now == last:
+            break
+        last = now
+        drag(800, 1600)
+
+
 def tap(pattern, wait=20):
     x, y = need(pattern, wait)
     top = None if pattern in ("Draft", "Overlay", "History", "Settings") else bar_top()
-    if top and y > top:
-        sh("input swipe 460 1400 460 1000 400"); time.sleep(1)
-        need(pattern, wait)
+    for _ in range(12):
+        if not top or y <= top:
+            break
+        drag(1400, 1000)
+        x, y = need(pattern, wait)
     x, y = settled(lambda: need(pattern, wait))
     top = None if pattern in ("Draft", "Overlay", "History", "Settings") else bar_top()
     if top and y > top:
@@ -278,20 +297,16 @@ def _():
     app()
     tap("Manual"); need("Enter bans")
     tap("Go to picks")
-    for _ in range(6):  # the list of brawlers is further down
+    for _ in range(15):  # the list of brawlers is further down
         if find("8-Bit", 1):
             break
-        sh("input swipe 460 1500 460 800 400")
-        time.sleep(1)
+        drag(1500, 900)
     sh("svc wifi disable; svc data disable")  # a short gap in the network: the app has to recover on its own
     time.sleep(3)
     shot("manual-before-pick")
-    print("  8-Bit at", all_of("8-Bit"), "bar at", bar_top())
     tap("8-Bit", 3)
     shot("manual-after-pick")
-    print("  after the tap:", texts()[:24])
-    for _ in range(4):
-        sh("input swipe 460 700 460 1600 200")
+    to_top()
     need("No connection to the Slengine", 40)
     shot("manual-offline")
     sh("svc wifi enable; svc data enable")
@@ -413,21 +428,19 @@ def _():
 
 def to(text, tab):
     """Opens a tab of the overlay page and scrolls until the text can be seen; returns its place."""
-    for _ in range(3):  # from the top: the page keeps its place
-        sh("input swipe 460 900 460 1600 200"); time.sleep(.4)
-    for _ in range(8):
+    to_top()  # the page keeps its place
+    for _ in range(15):
         if find(tab, 1):
             break
-        sh("input swipe 460 1500 460 900 300"); time.sleep(1)
+        drag(1500, 1000)
     tap(tab)
-    for _ in range(8):
+    for _ in range(20):
         # The last hit: the page may name the same thing further up, too.
         top = bar_top() or 2100
         hits = settled(lambda: [p for p in all_of(text) if p[1] < top])
         if hits:
             return max(hits, key=lambda p: p[1])
-        print(f"  „{text}“ at {all_of(text)}, bar at {top}, page at {[(k, all_of(k)) for k in ('Style', 'Suggestions', 'Tap through', 'Hide during the match')]}")
-        sh("input swipe 460 1500 460 1000 300"); time.sleep(1)
+        drag(1500, 1000)
     shot("not-found")
     print("  on the screen:", texts())
     raise SystemExit(f"{text} was not found on the tab {tab}")
@@ -643,6 +656,11 @@ def _():
             shot("match-stays")
             raise SystemExit(f"Round {i}: the window stays during the match")
         shot("match")
+    app()  # who misses the window opens the app; back in the match it has to be there, without a new start of Live
+    screen("match", 0)
+    if not until(True, 10):
+        shot("match-not-back-after-app")
+        raise SystemExit("The window did not come back after opening the app")
     t = time.time()
     screen("phone-pick-gemgrab-gemfort-hover.jpg", 0)
     if not until(True, 10):
