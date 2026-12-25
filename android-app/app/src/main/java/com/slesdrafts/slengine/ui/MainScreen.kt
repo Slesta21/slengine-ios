@@ -56,6 +56,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -269,29 +271,37 @@ private fun picks(s: DraftSnapshot, team: TeamColor) = if (team == TeamColor.BLU
 
 @Composable
 private fun Header(state: OverlayHudState, actions: MainActions, openMe: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+    val width = LocalConfiguration.current.screenWidthDp
+    val compact = width / LocalDensity.current.fontScale < if (state.isLiveActive) 360 else 300
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Logo(32.dp)
-        if (state.isLiveActive && LocalConfiguration.current.screenWidthDp < 500) Spacer(Modifier.weight(1f))
+        if (state.isLiveActive && (width < 500 || compact)) Spacer(Modifier.weight(1f))
         else Text(
             buildAnnotatedString { append("Sles"); withStyle(SpanStyle(color = SlesColors.TextSecondary)) { append("drafts") } },
             fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, maxLines = 1, modifier = Modifier.weight(1f)
         )
         if (state.isLiveActive) Row(
-            Modifier.height(40.dp).clip(CircleShape).background(SlesColors.SurfaceElevated).border(1.dp, SlesColors.HairlineStrong, CircleShape)
-                .clickable(onClickLabel = t("Live stoppen", "Stop live"), onClick = actions.onStopLive).padding(horizontal = 14.dp),
+            Modifier.widthIn(max = (width - 128).coerceAtLeast(120).dp).heightIn(min = 48.dp).clip(CircleShape).background(SlesColors.SurfaceElevated).border(1.dp, SlesColors.HairlineStrong, CircleShape)
+                .clickable(role = Role.Button, onClick = actions.onStopLive).padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(SlesColors.Green))
-            Text(t("Live stoppen", "Stop live"), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(t("Live stoppen", "Stop live"), Modifier.weight(1f, fill = false), fontSize = 13.sp, fontWeight = FontWeight.Bold)
             GlyphIcon(Glyph.Stop, 15.dp, SlesColors.TextSecondary)
         }
         val a = state.account
         val rank = RankedRank.of(a?.rankedElo)
-        if (a == null) Box(
-            Modifier.height(40.dp).clip(CircleShape).border(1.dp, SlesColors.HairlineStrong, CircleShape).clickable(onClick = openMe).padding(horizontal = 14.dp), contentAlignment = Alignment.Center
+        if (compact) {
+            val label = a?.name ?: t("Verbinden", "Connect")
+            Box(Modifier.size(48.dp).clip(CircleShape).border(1.dp, SlesColors.HairlineStrong, CircleShape)
+                .clickable(role = Role.Button, onClick = openMe).semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+                if (rank != null) OfficialImage(rank.asset, 25.dp) else GlyphIcon(Glyph.Person, 20.dp)
+            }
+        } else if (a == null) Box(
+            Modifier.height(48.dp).clip(CircleShape).border(1.dp, SlesColors.HairlineStrong, CircleShape).clickable(role = Role.Button, onClick = openMe).padding(horizontal = 14.dp), contentAlignment = Alignment.Center
         ) { Text(t("Verbinden", "Connect"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
         else Row(
-            Modifier.height(40.dp).widthIn(max = if (state.isLiveActive) 106.dp else 170.dp).clip(CircleShape).background(SlesColors.SurfaceElevated).border(1.dp, SlesColors.Hairline, CircleShape).clickable(onClick = openMe).padding(start = 8.dp, end = 13.dp),
+            Modifier.height(48.dp).widthIn(max = if (state.isLiveActive) 106.dp else 170.dp).clip(CircleShape).background(SlesColors.SurfaceElevated).border(1.dp, SlesColors.Hairline, CircleShape).clickable(role = Role.Button, onClick = openMe).padding(start = 8.dp, end = 13.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (rank != null) OfficialImage(rank.asset, 25.dp) else GlyphIcon(Glyph.Person, 18.dp)

@@ -6,6 +6,14 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.foundation.background
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onAllNodesWithText
@@ -140,9 +148,43 @@ class MainScreenShotTest {
         val settings = SlengineSettings(markGrid = true, overlayStyle = OverlayStyle.INSEL).withLanguage("it")
         shot("live-it", OverlayHudState(settings = settings), "Avvia live", tab = Tab.Live)
         assertTrue(rule.onAllNodesWithText("Manuale").fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithText("Migliore in grande").assertIsSelected().assertHeightIsAtLeast(48.dp)
         rule.onAllNodesWithText("Fase ban").onLast().performClick()
         rule.waitForIdle()
+        rule.onNodeWithText("Fase ban").assertIsSelected()
         picture("live-ban-it")
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun overlayHomeLargeText() = language("it") {
+        val settings = SlengineSettings(markGrid = true, overlayStyle = OverlayStyle.STRATEGE).withLanguage("it")
+        var state by mutableStateOf(OverlayHudState(settings = settings))
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.5f)) {
+                SlengineTheme(settings.english, settings.language) { MainContent(state, true, null, MainActions()) }
+            }
+        }
+        rule.onNodeWithText("Avvia live").assertIsDisplayed()
+        rule.onNodeWithText("Recenti").assertIsDisplayed()
+        rule.onNodeWithText("Opzioni").assertIsDisplayed()
+        rule.onNodeWithText("Il tuo pick").assertIsSelected().assertHeightIsAtLeast(48.dp)
+        picture("live-large-it")
+        state = state.copy(isLiveActive = true)
+        rule.onNodeWithText("Ferma live").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithText("Mostra overlay").assertIsDisplayed()
+        picture("live-large-on-it")
+    }
+
+    @Test @Config(qualifiers = "ldrtl-w360dp-h800dp-xhdpi") fun overlayHomeArabic() = language("ar") {
+        val settings = SlengineSettings(markGrid = true, overlayStyle = OverlayStyle.INSEL).withLanguage("ar")
+        shot("live-home-ar", OverlayHudState(settings = settings), "ابدأ البث", tab = Tab.Live)
+        val ban = rule.onNodeWithText("مرحلة الحظر").fetchSemanticsNode()
+        val pick = rule.onNodeWithText("اختيارك").fetchSemanticsNode()
+        assertTrue(ban.boundsInRoot.left > pick.boundsInRoot.left)
+    }
+
+    @Test @Config(qualifiers = "w800dp-h1280dp-hdpi") fun overlayHomePortraitTablet() = language("it") {
+        val settings = SlengineSettings(markGrid = true, overlayStyle = OverlayStyle.KLASSISCH).withLanguage("it")
+        shot("live-portrait-it", OverlayHudState(settings = settings), "Avvia live", tab = Tab.Live)
     }
 
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun overlayHomeTablet() = language("it") {

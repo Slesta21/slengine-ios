@@ -73,13 +73,16 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         scene = at
         moving = moves && !s.reduceMotion && ValueAnimator.areAnimatorsEnabled()
         val current = live?.copy(settings = s) ?: example(s, at)
-        if (hud.state != current) hud.updateState(current)
-        updateMarks(current)
+        if (hud.state != current) {
+            hud.updateState(current)
+            updateMarks(current)
+        }
         hud.previewScale(scale ?: hud.prefs.getFloat(style.scaleKey, style.defaultScale))
+        invalidate()
+        if (onCovered == null) return
         val area = hud.parts().sumOf { it.width().toDouble() * it.height() } / (W * d * H * d)
         val percent = Math.round(area * 100).toInt().coerceIn(1, 100)
         if (percent != covered) { covered = percent; onCovered?.invoke(percent) }
-        invalidate()
     }
 
     /** Where the window lies on the screen, in layout units. */
@@ -213,7 +216,7 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         return cell(col, row)
     }
 
-    private fun cell(col: Int, row: Int) = RectF(306f + col * 80f, 60f + row * 56f, 380f + col * 80f, 110f + row * 56f)
+    private fun cell(col: Int, row: Int) = CELLS[row * 7 + col]
 
     private fun brawlerAt(r: RectF) = grid.getOrNull(((r.top - 60f) / 56f).roundToInt() * 7 + ((r.left - 306f) / 80f).roundToInt()) ?: "COLT"
 
@@ -254,12 +257,15 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
 
     private fun box(r: NormRect) = RectF((r.x * W).toFloat(), (r.y * H).toFloat(), ((r.x + r.width) * W).toFloat(), ((r.y + r.height) * H).toFloat())
 
+    private val portraitBounds = RectF()
+
     private fun portrait(c: Canvas, key: String, r: RectF, alpha: Int = 255, size: String = "b") {
         val b = hud.bitmap("$size:$key") ?: return
         val side = minOf(r.width(), r.height())
         fill.color = (alpha shl 24) or 0xFFFFFF
         fill.isFilterBitmap = true
-        c.drawBitmap(b, null, RectF(r.centerX() - side / 2, r.centerY() - side / 2, r.centerX() + side / 2, r.centerY() + side / 2), fill)
+        portraitBounds.set(r.centerX() - side / 2, r.centerY() - side / 2, r.centerX() + side / 2, r.centerY() + side / 2)
+        c.drawBitmap(b, null, portraitBounds, fill)
     }
 
     private val marks by lazy {
@@ -305,7 +311,7 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
     private fun game(c: Canvas) {
         fun box(l: Float, t: Float, r: Float, b: Float, color: Long, radius: Float = 0f) {
             fill.color = color.toInt()
-            c.drawRoundRect(RectF(l, t, r, b), radius, radius, fill)
+            c.drawRoundRect(l, t, r, b, radius, radius, fill)
         }
         box(0f, 0f, W, H, 0xFF24242C)
         box(0f, 0f, 288f, H, 0xFF17181D)
@@ -329,6 +335,11 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
     companion object {
         const val W = 865f
         const val H = 399f
+        private val CELLS = Array(42) { i ->
+            val x = 306f + (i % 7) * 80f
+            val y = 60f + (i / 7) * 56f
+            RectF(x, y, x + 74f, y + 50f)
+        }
         private val BLUE = listOf("MANDY", "MAX")
         private val RED = listOf("NAJIA", "BERRY")
 

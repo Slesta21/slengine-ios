@@ -8,13 +8,14 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import android.content.Context
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -196,26 +197,25 @@ private fun SizeCard(style: OverlayStyle, scale: Float, covered: Int, onMove: (F
 
 /** How much of the game shines through the window. */
 @Composable
-internal fun FadeRow(fade: Int, label: String, range: IntRange, onSet: (Int) -> Unit) = Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+internal fun FadeRow(fade: Int, label: String, range: IntRange, showLabel: Boolean = true, onSet: (Int) -> Unit) = Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
     var at by remember(fade) { mutableIntStateOf(fade) }
-    Text(label, fontSize = 13.5.sp, color = SlesColors.TextSecondary, maxLines = 1)
+    if (showLabel) Text(label, fontSize = 13.5.sp, color = SlesColors.TextSecondary)
     Slider(
         at.toFloat(), { v -> val n = Math.round(v / 5) * 5; if (n != at) { at = n; onSet(n) } }, Modifier.weight(1f).semantics { contentDescription = label },
         valueRange = range.first.toFloat()..range.last.toFloat(),
         colors = SliderDefaults.colors(thumbColor = SlesColors.TextPrimary, activeTrackColor = SlesColors.TextPrimary, inactiveTrackColor = SlesColors.Hairline),
     )
-    Text("$at %", fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.width(46.dp))
+    Text("$at %", fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.widthIn(min = 46.dp))
 }
 
-/** The three parts of the page; quieter than [Segmented], which belongs to the picture above. */
 @Composable
-private fun Tabs(names: List<String>, selected: Int, onSelect: (Int) -> Unit) = Box(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+internal fun Tabs(names: List<String>, selected: Int, modifier: Modifier = Modifier.fillMaxWidth().padding(top = 6.dp), onSelect: (Int) -> Unit) = Box(modifier) {
     Hairline(Modifier.align(Alignment.BottomCenter))
-    Row(Modifier.fillMaxWidth()) {
+    Row(Modifier.fillMaxWidth().selectableGroup().height(IntrinsicSize.Min)) {
         names.forEachIndexed { i, name ->
             val on = i == selected
-            Box(Modifier.weight(1f).height(48.dp).selectable(on, role = Role.Tab) { onSelect(i) }, contentAlignment = Alignment.Center) {
-                Text(name, color = if (on) SlesColors.TextPrimary else SlesColors.TextSecondary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Box(Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).selectable(on, role = Role.Tab) { onSelect(i) }, contentAlignment = Alignment.Center) {
+                Text(name, Modifier.padding(4.dp, 8.dp), color = if (on) SlesColors.TextPrimary else SlesColors.TextSecondary, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 if (on) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp).background(SlesColors.TextPrimary))
             }
         }

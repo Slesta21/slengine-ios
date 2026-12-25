@@ -2,6 +2,8 @@ package com.slesdrafts.slengine.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -13,6 +15,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
@@ -25,6 +29,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -53,10 +59,13 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.layout
@@ -113,7 +122,8 @@ enum class Glyph(val d: String, val filled: Boolean = false) {
 @Composable
 fun GlyphIcon(g: Glyph, size: Dp = 20.dp, tint: Color = SlesColors.TextPrimary, modifier: Modifier = Modifier) {
     val path = remember(g) { PathParser().parsePathString(g.d).toPath() }
-    Canvas(modifier.size(size)) {
+    val mirror = g == Glyph.Next && LocalLayoutDirection.current == LayoutDirection.Rtl
+    Canvas(modifier.size(size).then(if (mirror) Modifier.scale(-1f, 1f) else Modifier)) {
         scale(this.size.width / 24f, Offset.Zero) {
             if (g.filled) drawPath(path, tint)
             else drawPath(path, tint, style = Stroke(2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -243,7 +253,7 @@ fun Modifier.bleed(margin: Dp): Modifier = layout { m, c ->
 fun isWide() = LocalConfiguration.current.screenWidthDp >= 900
 
 @Composable
-fun barSpace(): Dp = 96.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+fun barSpace(): Dp = barHeight() + 34.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
 @Composable
 fun Hairline(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().height(1.dp).background(SlesColors.Hairline))
@@ -264,12 +274,12 @@ fun ActionButton(
         modifier.alpha(if (enabled) 1f else 0.45f).heightIn(min = height).clip(shape)
             .background(if (primary) SlesColors.TextPrimary else SlesColors.SurfaceElevated)
             .then(if (primary) Modifier else Modifier.border(BorderStroke(1.dp, SlesColors.HairlineStrong), shape))
-            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally)
     ) {
         if (icon != null) GlyphIcon(icon, 18.dp, ink)
-        Text(text, color = ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+        Text(text, color = ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
     }
 }
 
@@ -286,18 +296,21 @@ fun SquareButton(icon: Glyph, label: String, white: Boolean = false, tint: Color
 
 /** Segmented control: the chosen part is lighter, never coloured. */
 @Composable
-fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifier, height: Dp = 44.dp, onSelect: (Int) -> Unit) {
+fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifier, height: Dp = 48.dp, onSelect: (Int) -> Unit) {
     Row(
-        modifier.height(height).clip(RoundedCornerShape(13.dp)).border(1.dp, SlesColors.HairlineStrong, RoundedCornerShape(13.dp)).padding(4.dp),
+        modifier.selectableGroup().height(IntrinsicSize.Min).clip(RoundedCornerShape(13.dp)).border(1.dp, SlesColors.HairlineStrong, RoundedCornerShape(13.dp)),
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         options.forEachIndexed { i, o ->
             Box(
-                Modifier.weight(1f).height(height).clip(RoundedCornerShape(9.dp))
-                    .background(if (i == selected) Color(0xFF2A2A2A) else Color.Transparent).clickable { onSelect(i) },
+                Modifier.weight(1f).fillMaxHeight().heightIn(min = height)
+                    .selectable(i == selected, role = Role.RadioButton) { onSelect(i) }
+                    .padding(4.dp).clip(RoundedCornerShape(9.dp))
+                    .background(if (i == selected) Color(0xFF2A2A2A) else Color.Transparent),
                 contentAlignment = Alignment.Center
             ) {
-                Text(o, color = if (i == selected) SlesColors.TextPrimary else SlesColors.TextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(o, Modifier.padding(4.dp), color = if (i == selected) SlesColors.TextPrimary else SlesColors.TextSecondary,
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
             }
         }
     }
