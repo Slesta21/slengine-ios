@@ -104,21 +104,18 @@ final class SlengineAPIClient {
     func loadBanPlansIfNeeded() async {
         if isBanPlansFresh() { return }
 
-        if let res = try? await session.data(from: Self.serverBanPlansURL),
-           let http = res.1 as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-           let p = (try? JSONDecoder().decode(ServerBanPlans.self, from: res.0))?.plan?.p, !p.isEmpty {
-            storeBanPlans(p)
-            return
-        }
+        // As on the website: the plan on the server and the one of the last build, the newer one counts.
+        async let onServer = fetchBanPlans(URLRequest(url: Self.serverBanPlansURL))
+        async let inBuild = fetchBanPlans(SlesdraftsApp.request(Self.banPlansURL))
+        let files = await [onServer, inBuild].compactMap { $0 }.filter { !$0.p.isEmpty }
+        if let newest = files.max(by: { ($0.erstellt ?? "") < ($1.erstellt ?? "") }) { storeBanPlans(newest.p) }
+    }
 
-        do {
-            let (data, response) = try await session.data(for: SlesdraftsApp.request(Self.banPlansURL))
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
-            let decoded = try JSONDecoder().decode(BanPlansFile.self, from: data)
-            storeBanPlans(decoded.p)
-        } catch {
-            // Non-fatal
-        }
+    /// The server wraps the file in "plan".
+    private func fetchBanPlans(_ request: URLRequest) async -> BanPlansFile? {
+        guard let (data, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+        return (try? JSONDecoder().decode(ServerBanPlans.self, from: data))?.plan ?? (try? JSONDecoder().decode(BanPlansFile.self, from: data))
     }
 
     private func banRecommendations(for draft: DraftSnapshot, english: Bool) -> [BanRecommendation] {
@@ -130,7 +127,7 @@ final class SlengineAPIClient {
         let sidePlan = (draft.firstPick == .blue) ? entry.a : entry.b
         guard let sidePlan else { return [] }
 
-        let alreadyBanned = Set(draft.bans)
+        let alreadyBanned = Set(draft.bans.map { BrawlerCatalog.canonicalKey($0) })
         var results: [BanRecommendation] = []
         let combined = sidePlan.plan + (sidePlan.einz ?? [])
         var seen = Set<String>()
@@ -185,7 +182,8 @@ final class SlengineAPIClient {
             json: json, draft: draft, settings: settings, p11Keys: p11Keys, favoriteKeys: favoriteKeys,
             latencyMs: Int((Date().timeIntervalSince(start) * 1000.0).rounded())
         )
-        storeEvalCache(key: cacheKey, evaluation: evaluation)
+        // Without the ban plans (no connection for a moment) the answer is not kept: the next look asks again.
+        if draft.phase != .ban || !evaluation.bans.isEmpty { storeEvalCache(key: cacheKey, evaluation: evaluation) }
         return evaluation
     }
 
@@ -670,6 +668,7 @@ private struct SkeletonMap: Decodable {
 }
 
 private struct BanPlansFile: Decodable {
+    let erstellt: String?
     let p: [String: BanPlanMapEntry]
 }
 

@@ -350,6 +350,12 @@ def _():
     b = overlay_rect()
     if b[0] <= a[0]:
         raise SystemExit(f"The window did not make room: {a} -> {b}")
+    before = live_log().count("recording follows")  # the evening's dark mode turns nothing: the window stays
+    sh("cmd uimode night yes", check=False); time.sleep(3)
+    c = overlay_rect()
+    sh("cmd uimode night no", check=False); time.sleep(3)
+    if c != b or overlay_rect() != b or live_log().count("recording follows") != before:
+        raise SystemExit(f"Dark mode moved the window: {b} -> {c} -> {overlay_rect()}")
     app()
     found = [k for k in ("Mandy", "Max", "Barley", "Najia", "Berry") if find(k, 4)]
     if len(found) < 5:

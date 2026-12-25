@@ -151,7 +151,7 @@ class LiveOverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_SHOW) {
             // Without a running Live there is nothing to show (an old notification).
-            if (hudView == null) stopSelf() else if (matchHiding.show()) showWindows()
+            if (mediaProjection == null) stopSelf() else if (matchHiding.show()) showWindows()
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_STOP) {
@@ -193,14 +193,8 @@ class LiveOverlayService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // Rebuild capture surface automatically when user rotates Portrait <-> Landscape into Brawl Stars!
-        if (mediaProjection != null) {
-            mainHandler.postDelayed({
-                if (mediaProjection == null) return@postDelayed
-                rebuildVirtualDisplay()
-                reanchorOverlayAfterRotation()
-            }, 220L)
-        }
+        // Turning the phone changes the screen; dark mode in the evening or another keyboard does not and must not move the window.
+        if (mediaProjection != null) mainHandler.postDelayed({ if (mediaProjection != null) followScreen() }, 220L)
     }
 
     /**
@@ -284,7 +278,7 @@ class LiveOverlayService : Service() {
         val (cw, ch) = LiveCaptureSize.fit(rawW, rawH)
         captureW = cw
         captureH = ch
-        recordedScreen = dm.widthPixels to dm.heightPixels
+        recordedScreen = Triple(dm.widthPixels, dm.heightPixels, dm.densityDpi)
 
         val reader = ImageReader.newInstance(captureW, captureH, PixelFormat.RGBA_8888, 2)
         reader.setOnImageAvailableListener({ r ->
@@ -356,6 +350,15 @@ class LiveOverlayService : Service() {
                     android.util.Log.e("SlengineLive", "reading a picture failed", e)
                     watch.failed(now, "read: $e")
                     analyzer.resetCache()
+                } catch (e: OutOfMemoryError) {
+                    // The game needs the memory: give back what can be loaded again and skip this picture.
+                    android.util.Log.w("SlengineLive", "reading a picture: out of memory")
+                    watch.failed(now, "read: out of memory")
+                    analyzer.resetCache()
+                    mainHandler.post {
+                        imageLoader.memoryCache?.clear()
+                        hudView?.dropUnusedPictures()
+                    }
                 } finally {
                     ocrRecognizer.closeIfIdle()
                     isProcessingFrame = false
@@ -400,7 +403,7 @@ class LiveOverlayService : Service() {
     }
 
     private val watch = CaptureWatch()
-    private var recordedScreen = 0 to 0
+    private var recordedScreen = Triple(0, 0, 0)
     private var lastRead = ""
 
     /**
@@ -411,7 +414,7 @@ class LiveOverlayService : Service() {
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
         windowManager?.defaultDisplay?.getRealMetrics(dm)
-        if (dm.widthPixels <= 0 || recordedScreen == dm.widthPixels to dm.heightPixels) return
+        if (dm.widthPixels <= 0 || recordedScreen == Triple(dm.widthPixels, dm.heightPixels, dm.densityDpi)) return
         android.util.Log.i("SlengineLive", "screen is now ${dm.widthPixels}x${dm.heightPixels}, recording follows")
         rebuildVirtualDisplay()
         reanchorOverlayAfterRotation()
@@ -422,9 +425,10 @@ class LiveOverlayService : Service() {
         val s = screenSize()
         LiveReport.live = "screen ${s.x}x${s.y}, recording ${captureW}x$captureH, pictures ${watch.pictures}, with draft ${watch.drafts}, " +
             "last picture ${SystemClock.elapsedRealtime() - lastImageMs} ms ago, problem ${watch.problem(SystemClock.elapsedRealtime())}, map ${tracker.currentMapInfo?.key}, " +
-            "error ${watch.lastError.ifEmpty { "-" }}, reading: $lastReading"
+            "error ${watch.lastError.ifEmpty { "-" }},$windowRefused reading: $lastReading"
     }
 
+    private var windowRefused = ""
     @Volatile private var lastImageMs = 0L
     private val stillScreen = StillScreen()
 
@@ -487,6 +491,8 @@ class LiveOverlayService : Service() {
             }
         } catch (_: Exception) {
             return
+        } catch (_: OutOfMemoryError) {
+            return
         }
         val handler = relayHandler ?: run { bmp.recycle(); return }
         relayBusy = true
@@ -494,6 +500,7 @@ class LiveOverlayService : Service() {
             try {
                 MirrorRelay.encodeAndPush(bmp, captureW, captureH)
             } catch (_: Exception) {
+            } catch (_: OutOfMemoryError) {
             } finally {
                 bmp.recycle()
                 relayBusy = false
@@ -557,6 +564,9 @@ class LiveOverlayService : Service() {
         }
     }
 
+    /** The last picture may be finished only after Live was stopped; it must not bring "Reading map" back. */
+    private fun whileLive(show: () -> Unit) { mainHandler.post { if (mediaProjection != null) show() } }
+
     private fun processCapturedBitmap(bitmap: Bitmap, width: Int, nowMs: Long) {
         // This picture may still show the window at its old place.
         if (!seesThrough && nowMs - lastHudMoveMs < 250L) return
@@ -587,7 +597,7 @@ class LiveOverlayService : Service() {
             tracker.update(analysis, null)
             if (nonDraftStreak >= 4) publishAreas(null)
             if (nonDraftStreak == 4) lastRead = "" // the next draft is written to the log again, also on the same screen
-            if (nonDraftStreak == 4 && SlengineSessionStore.state.value.readingMap) mainHandler.post { SlengineSessionStore.updateLiveStatus("") }
+            if (nonDraftStreak == 4 && SlengineSessionStore.state.value.readingMap) whileLive { SlengineSessionStore.updateLiveStatus("") }
             return
         }
 
@@ -639,7 +649,7 @@ class LiveOverlayService : Service() {
         publishAreas(analysis.areas)
         "${update?.mapKey} at ${captureW}x$captureH".let { if (it != lastRead) { lastRead = it; android.util.Log.i("SlengineLive", "reads $it, screen ${recordedScreen.first}x${recordedScreen.second}") } }
         val snap = update ?: run {
-            mainHandler.post {
+            whileLive {
                 SlengineSessionStore.updateLiveStatus(tx("Draft erkannt · Lese Map …", "Draft detected · Reading map …"), analysis.diagnosticSummary, readingMap = true)
             }
             return
@@ -678,7 +688,7 @@ class LiveOverlayService : Service() {
             }
         }
 
-        mainHandler.post {
+        whileLive {
             SlengineSessionStore.onLiveSnapshot(finalSnap, analysis.diagnosticSummary)
         }
     }
@@ -998,7 +1008,17 @@ class LiveOverlayService : Service() {
         val first = WindowManager.LayoutParams().apply { copyFrom(params) }
         partParams.clear()
         partParams.add(first)
-        windowManager?.addView(view, first)
+        try {
+            windowManager?.addView(view, first)
+        } catch (e: RuntimeException) {
+            // Some phones refuse the window although the permission looks fine. Live goes on, the draft is in the app.
+            android.util.Log.w("SlengineLive", "window refused", e)
+            windowRefused = " window refused: ${e.javaClass.simpleName},"
+            hudView = null
+            hudParams = null
+            partParams.clear()
+            return
+        }
         applyWindows()
         publishHudRect()
 

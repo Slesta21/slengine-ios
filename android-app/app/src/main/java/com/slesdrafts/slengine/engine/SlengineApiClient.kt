@@ -31,6 +31,8 @@ import java.util.concurrent.TimeUnit
 object SlengineApiClient {
     private const val ENGINE_URL = "https://slesdrafts.com/.netlify/functions/bs-slengine"
     private const val SKELETON_URL = "https://slesdrafts.com/.netlify/functions/bs-slengine?skelett=1"
+    /** The plan the server renews by itself, the same one the website and iOS show. */
+    private const val SERVER_BAN_PLANS_URL = "https://slesdrafts.com/.netlify/functions/bs-live-muster?banplan=1"
     private const val BAN_PLANS_URL = "https://slesdrafts.com/assets/ban-plaene.json"
 
     private val client = OkHttpClient.Builder()
@@ -79,25 +81,37 @@ object SlengineApiClient {
     suspend fun loadBanPlansIfNeeded() = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         if (now - banPlansLoadedAtMs < 3_600_000L && cachedBanPlans.isNotEmpty()) return@withContext
-        try {
-            val req = Request.Builder().url(BAN_PLANS_URL).build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext
-                val body = resp.body?.string() ?: return@withContext
-                val pObj = JSONObject(body).optJSONObject("p") ?: return@withContext
-                val keys = pObj.keys()
-                while (keys.hasNext()) {
-                    val mapKey = keys.next()
-                    val entryObj = pObj.optJSONObject(mapKey) ?: continue
-                    cachedBanPlans[mapKey] = BanPlanMap(
-                        a = parseBanSide(entryObj.optJSONObject("a")),
-                        b = parseBanSide(entryObj.optJSONObject("b"))
-                    )
+        // As on the website: the plan on the server and the one of the last build, the newer one counts.
+        val files = listOf(SERVER_BAN_PLANS_URL, BAN_PLANS_URL).mapNotNull { url ->
+            try {
+                client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                    if (resp.isSuccessful) JSONObject(resp.body?.string().orEmpty()) else null
                 }
-                banPlansLoadedAtMs = now
+            } catch (_: Exception) {
+                null
             }
-        } catch (_: Exception) {
         }
+        val plans = parseBanPlans(newerBanPlan(files) ?: return@withContext)
+        if (plans.isEmpty()) return@withContext
+        cachedBanPlans.putAll(plans)
+        banPlansLoadedAtMs = now
+    }
+
+    /** The server wraps the file in "plan". */
+    private fun newerBanPlan(files: List<JSONObject>): JSONObject? =
+        files.map { it.optJSONObject("plan") ?: it }.filter { (it.optJSONObject("p")?.length() ?: 0) > 0 }.maxByOrNull { it.optString("erstellt") }
+
+    private fun parseBanPlans(file: JSONObject): Map<String, BanPlanMap> {
+        val maps = file.optJSONObject("p") ?: return emptyMap()
+        return maps.keys().asSequence().mapNotNull { key ->
+            maps.optJSONObject(key)?.let { key to BanPlanMap(parseBanSide(it.optJSONObject("a")), parseBanSide(it.optJSONObject("b"))) }
+        }.toMap()
+    }
+
+    internal fun bansFrom(files: List<String>, draft: DraftSnapshot): List<BanRecommendation> {
+        cachedBanPlans.clear()
+        newerBanPlan(files.map { JSONObject(it) })?.let { cachedBanPlans.putAll(parseBanPlans(it)) }
+        return banRecommendations(draft, true)
     }
 
     private fun parseBanSide(obj: JSONObject?): BanPlanSide? {
@@ -172,8 +186,11 @@ object SlengineApiClient {
         val root = fetchGet(getUrl(draft, activeSide, settings, pool?.askFor.orEmpty()))
         val result = parseGetResponse(root, draft, activeTeam, settings, p11Keys, favoriteKeys)
 
-        if (evalCache.size > 32) evalCache.clear()
-        evalCache[cacheKey] = CachedEval(result, now)
+        // Without the ban plans (no connection for a moment) the answer is not kept: the next look asks again.
+        if (draft.phase != DraftPhase.BAN || result.bans.isNotEmpty()) {
+            if (evalCache.size > 32) evalCache.clear()
+            evalCache[cacheKey] = CachedEval(result, now)
+        }
         result
     }
 
