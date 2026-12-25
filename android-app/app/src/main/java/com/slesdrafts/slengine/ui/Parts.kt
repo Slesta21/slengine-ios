@@ -1,6 +1,7 @@
 package com.slesdrafts.slengine.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -239,6 +240,9 @@ fun Modifier.bleed(margin: Dp): Modifier = layout { m, c ->
 
 /** Room the floating bar takes at the end of a page. */
 @Composable
+fun isWide() = LocalConfiguration.current.screenWidthDp >= 900
+
+@Composable
 fun barSpace(): Dp = 96.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
 @Composable
@@ -247,7 +251,7 @@ fun Hairline(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().height
 /** Small spaced caps label. */
 @Composable
 fun Caps(text: String, color: Color = SlesColors.TextMuted, modifier: Modifier = Modifier) =
-    Text(text.uppercase(), color = color, fontSize = 11.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+    Text(text, color = color, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
 
 @Composable
 fun ActionButton(

@@ -1,5 +1,8 @@
 package com.slesdrafts.slengine.ui
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,7 +68,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun Page(gap: Dp = 26.dp, content: LazyListScope.() -> Unit) =
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 22.dp, 12.dp, barSpace()), verticalArrangement = Arrangement.spacedBy(gap), content = content)
+    LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(12.dp, 22.dp, 12.dp, barSpace()), verticalArrangement = Arrangement.spacedBy(gap), content = content)
 
 @Composable
 internal fun PageTitle(text: String, sub: String? = null) {
@@ -105,12 +108,15 @@ fun HistoryPage(drafts: List<SavedDraft>, onExample: () -> Unit, onOpen: (SavedD
                         )
                     }
                     Text("${d.bluePercent}%", color = if (d.bluePercent >= 50) SlesColors.Blue else SlesColors.Red, fontSize = 32.sp, letterSpacing = (-1.4).sp, fontWeight = FontWeight.Bold)
-                    SquareButton(Glyph.Trash, t("Löschen", "Delete"), tint = SlesColors.TextSecondary) { onDelete(d.timeMs) }
+                    val delete = t("Löschen", "Delete")
+                    Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = delete, role = Role.Button) { onDelete(d.timeMs) }.semantics { contentDescription = delete }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Trash, 17.dp, SlesColors.TextMuted) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    d.blue.forEach { BrawlerPortrait(it, Modifier.weight(1f), corner = 11.dp, borderColor = SlesColors.Blue) }
-                    Text("vs", color = SlesColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 2.dp))
-                    d.red.forEach { BrawlerPortrait(it, Modifier.weight(1f), corner = 11.dp, borderColor = SlesColors.Red) }
+                    val roomy = LocalConfiguration.current.screenWidthDp >= 600
+                    val cell = if (roomy) Modifier.size(64.dp) else Modifier.weight(1f)
+                    d.blue.forEach { BrawlerPortrait(it, cell, corner = 11.dp, borderColor = SlesColors.Blue) }
+                    Spacer(if (roomy) Modifier.weight(1f) else Modifier.width(8.dp))
+                    d.red.forEach { BrawlerPortrait(it, cell, corner = 11.dp, borderColor = SlesColors.Red) }
                 }
             }
         }
@@ -146,7 +152,7 @@ fun MePage(
                 BrawlerRow(t("Komfort-Brawler", "Comfort brawlers"), t("Zählen bei der Pick-Note milder", "Graded more gently"), state.comfortKeys.toList(), onComfort)
             }
         }
-        if (account != null) item("off") { ActionButton(t("Profil trennen", "Disconnect profile"), Modifier.fillMaxWidth(), onClick = onDisconnect) }
+        if (account != null) item("off") { Text(t("Profil trennen", "Disconnect profile"), color = SlesColors.Red, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable(onClick = onDisconnect).padding(horizontal = 4.dp, vertical = 14.dp)) }
     }
 }
 
@@ -297,11 +303,11 @@ fun SettingsPage(
         item("title") { Box(Modifier.padding(bottom = 14.dp)) { PageTitle(t("Einstellungen", "Settings")) } }
         item("you") {
             Section(gap = 0.dp) {
-                LinkRow(Glyph.Person, t("Profil und Favoriten", "Profile and favorites"), state.account?.name ?: t("Noch nicht verbunden", "Not connected yet"), onProfile)
+                LinkRow(t("Profil und Favoriten", "Profile and favorites"), state.account?.name, onProfile)
                 Hairline()
-                LinkRow(Glyph.Layers, t("Overlay", "Overlay"), t(settings.overlayStyle.labelDe, settings.overlayStyle.labelEn), onOverlay)
+                LinkRow(t("Overlay", "Overlay"), t(settings.overlayStyle.labelDe, settings.overlayStyle.labelEn), onOverlay)
                 Hairline()
-                LinkRow(Glyph.Globe, t("Sprache", "Language"), SlesLang.all.firstOrNull { it.first == settings.language }?.second ?: "English", onLanguage)
+                LinkRow(t("Sprache", "Language"), SlesLang.all.firstOrNull { it.first == settings.language }?.second ?: "English", onLanguage)
                 Hairline()
             }
         }
@@ -309,7 +315,6 @@ fun SettingsPage(
             val on = settings.liveReminder && reminderAllowed
             Section(gap = 0.dp) {
                 Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onReminder).padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    GlyphIcon(Glyph.Bell, 20.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         GroupTitle(t("An Live erinnern", "Remind me about Live"))
                         Text(
@@ -326,10 +331,8 @@ fun SettingsPage(
         item("more") {
             Section(gap = 0.dp) {
                 Row(Modifier.fillMaxWidth().clickable { more = !more }.padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
-                    GlyphIcon(Glyph.Sliders, 20.dp, modifier = Modifier.padding(end = 12.dp))
                     Column(Modifier.weight(1f)) {
                         GroupTitle(t("Genauer einstellen", "Fine-tune"))
-                        Text(t("Spieldaten, was zählt, Ränge", "Game data, what counts, ranks"), color = SlesColors.TextSecondary, fontSize = 13.sp)
                     }
                     GlyphIcon(Glyph.Down, 18.dp, SlesColors.TextSecondary, Modifier.rotate(if (more) 180f else 0f))
                 }
@@ -353,10 +356,8 @@ fun SettingsPage(
             val phone = remember { PhoneFamily.of(android.os.Build.MANUFACTURER, android.os.Build.BRAND) }
             Section(gap = 0.dp) {
                 Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
-                    GlyphIcon(Glyph.Help, 20.dp, modifier = Modifier.padding(end = 12.dp))
                     Column(Modifier.weight(1f)) {
                         GroupTitle(t("Klappt nicht?", "Not working?"))
-                        Text(t("Fenster fehlt oder verschwindet", "Window is missing or disappears"), color = SlesColors.TextSecondary, fontSize = 13.sp)
                     }
                     GlyphIcon(Glyph.Down, 18.dp, SlesColors.TextSecondary, Modifier.rotate(if (open) 180f else 0f))
                 }
@@ -381,10 +382,10 @@ fun SettingsPage(
         }
         item("about") {
             Section(gap = 0.dp) {
-                LinkRow(Glyph.Link, "slesdrafts.com", t("Meta, Pläne und deine Ranked-Auswertung", "Meta, plans and your ranked stats")) { onOpenUrl("https://slesdrafts.com") }
+                LinkRow("slesdrafts.com", null) { onOpenUrl("https://slesdrafts.com") }
                 Hairline()
                 val url = state.updateUrl
-                LinkRow(Glyph.Download, "Version ${SlesdraftsApp.versionName}", if (url != null) t("Neue Version da", "New version available") else t("Neue Versionen gibt es auf GitHub", "New versions are on GitHub")) { onOpenUrl(url ?: Updates.PAGE) }
+                LinkRow("Version ${SlesdraftsApp.versionName}", if (url != null) t("Neue Version da", "New version available") else "GitHub") { onOpenUrl(url ?: Updates.PAGE) }
             }
         }
         item("legal") {
@@ -412,14 +413,11 @@ private fun HelpItem(title: String, text: String) = Column(Modifier.fillMaxWidth
 }
 
 @Composable
-private fun LinkRow(icon: Glyph, title: String, sub: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        GlyphIcon(icon, 20.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            GroupTitle(title)
-            Text(sub, color = SlesColors.TextSecondary, fontSize = 13.sp)
-        }
-        GlyphIcon(Glyph.Down, 16.dp, SlesColors.TextSecondary, Modifier.rotate(-90f))
+private fun LinkRow(title: String, value: String?, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.weight(1f)) { GroupTitle(title) }
+        if (value != null) Text(value, color = SlesColors.TextSecondary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
+        GlyphIcon(Glyph.Down, 14.dp, SlesColors.TextMuted, Modifier.rotate(-90f))
     }
 }
 

@@ -31,8 +31,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -117,13 +119,15 @@ fun MainContent(
     var manual by rememberSaveable { mutableStateOf(initialManual) }
     var slot by remember { mutableStateOf<Slot?>(null) }
 
+    val page = rememberGlassSource()
     val snap = state.snapshot
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     Box(Modifier.fillMaxSize().background(SlesColors.Background)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Header(state, actions) { tab = Tab.Me }
-            Box(Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth()) {
+        Column(Modifier.fillMaxSize().glassSource(page).statusBarsPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            val wide = isWide()
+            Box(Modifier.widthIn(max = if (wide) 1180.dp else 720.dp)) { Header(state, actions) { tab = Tab.Me } }
+            Box(Modifier.weight(1f).widthIn(max = if (wide && tab == Tab.Draft) 1180.dp else 720.dp).fillMaxWidth()) {
                 when (tab) {
                     Tab.Draft -> DraftPage(state, hasOverlayPermission, screenshotFeedback, actions, manual, { manual = it }, { panel = Panel.Map }, { tab = Tab.Overlay }) { slot = it }
                     Tab.Overlay -> OverlayPage(state.settings, store::updateSettings)
@@ -133,7 +137,7 @@ fun MainContent(
                 }
             }
         }
-        if (!typing) BottomBar(tab, Modifier.align(Alignment.BottomCenter)) { tab = it }
+        if (!typing) BottomBar(tab, page, state.settings.reduceMotion, Modifier.align(Alignment.BottomCenter)) { tab = it }
         if (tab != Tab.Draft) BackHandler { tab = Tab.Draft }
 
         val close = { panel = Panel.None }
@@ -182,15 +186,20 @@ private fun DraftPage(
     val finished = snap != null && snap.totalPicks >= 6
     fun startManual() { setManual(true); store.setBanPhase(true) }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, barSpace()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val space = barSpace()
+    val gap = Arrangement.spacedBy(12.dp)
+    fun LazyListScope.intro(): Boolean {
         if (snap == null || (!hasDraft && !manual)) {
             if (state.isLiveActive) item("wait") { LiveWaiting(state, actions) }
             else item("start") { StartHero(state, hasOverlayPermission, feedback, actions, ::startManual) }
             state.updateUrl?.let { url -> item("update") { UpdateRow(state.updateName, url, actions.onOpenUrl) } }
             if (!state.isLiveActive) item("example") { Example { setManual(true); store.applyManualDraft(EXAMPLE) } }
             item("look") { Box(Modifier.padding(top = 8.dp)) { OverlayRow(state.settings, onOverlay) } }
-            return@LazyColumn
+            return true
         }
+        return false
+    }
+    fun LazyListScope.stage(snap: DraftSnapshot) {
         item("tools") {
             DraftTools(state, onNew = { store.resetDraft(); if (!state.isLiveActive) startManual() }) { setManual(false); query = ""; store.resetDraft() }
         }
@@ -204,15 +213,17 @@ private fun DraftPage(
                 if (!finished) TurnLine(state, snap, eval)
             }
         }
+    }
+    fun LazyListScope.advice(snap: DraftSnapshot) {
         if (finished) {
             if (eval != null) item("result") { Section(Modifier.padding(vertical = 8.dp)) { SetResult(eval, state) } }
             item("buttons") { FinishButtons(snap, eval) { store.resetDraft(); if (!state.isLiveActive) startManual() } }
             if (state.pickHistory.isNotEmpty()) item("report") { ReportCard(state.pickHistory) }
             if (eval?.matchups?.cells?.isNotEmpty() == true) item("duels") { Section(Modifier.padding(top = 12.dp)) { Matchups(eval, snap) } }
-            return@LazyColumn
+            return
         }
         if (eval != null) item("tips") { Suggestions(state, snap, eval) }
-        if (state.isLiveActive) return@LazyColumn
+        if (state.isLiveActive) return
         val used = (snap.bluePicks + snap.redPicks + snap.bans).map(BrawlerCatalog::canonicalKey).toSet()
         val banTurn = snap.phase == DraftPhase.BAN && snap.totalPicks == 0
         val chance = eval?.picks.orEmpty().associate { it.key to it.winPercent }
@@ -240,6 +251,22 @@ private fun DraftPage(
                 repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
+    }
+    // On a wide screen the draft stays in view while the suggestions scroll next to it.
+    if (isWide() && snap != null && (hasDraft || manual)) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(36.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, space), verticalArrangement = gap) { stage(snap) }
+        LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, space), verticalArrangement = gap) { advice(snap) }
+    }
+    else if (isWide()) Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 24.dp, bottom = space), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
+        Column(Modifier.weight(0.85f)) {
+            if (state.isLiveActive) LiveWaiting(state, actions) else StartHero(state, hasOverlayPermission, feedback, actions, ::startManual)
+            state.updateUrl?.let { UpdateRow(state.updateName, it, actions.onOpenUrl) }
+            Box(Modifier.padding(top = 20.dp)) { OverlayRow(state.settings, onOverlay) }
+        }
+        if (!state.isLiveActive) Box(Modifier.weight(1f)) { Example { setManual(true); store.applyManualDraft(EXAMPLE) } }
+    }
+    else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, space), verticalArrangement = gap) {
+        if (!intro() && snap != null) { stage(snap); advice(snap) }
     }
 }
 
@@ -300,46 +327,13 @@ private fun Header(state: OverlayHudState, actions: MainActions, openMe: () -> U
     }
 }
 
-/** Floats above the page like the bar of the mobile website; taps between its buttons do not reach the page. */
-@Composable
-private fun BottomBar(tab: Tab, modifier: Modifier, onSelect: (Tab) -> Unit) {
-    val none = remember { MutableInteractionSource() }
-    val narrow = LocalConfiguration.current.screenWidthDp < 360
-    Box(modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
-        Row(
-            Modifier.widthIn(max = 440.dp).fillMaxWidth().clip(CircleShape).background(SlesColors.SurfaceElevated).border(1.dp, SlesColors.HairlineStrong, CircleShape)
-                .clickable(none, null) {}.padding(horizontal = if (narrow) 4.dp else 8.dp)
-        ) {
-            for (x in Tab.entries.filter { it.inBar }) {
-                val on = x == tab || (tab == Tab.Me && x == Tab.Settings)
-                val (icon, label) = when (x) {
-                    Tab.Draft -> Glyph.Swords to t("Draften", "Draft")
-                    Tab.Overlay -> Glyph.Layers to t("Overlay", "Overlay")
-                    Tab.History -> Glyph.History to t("Verlauf", "History")
-                    Tab.Me -> Glyph.Person to t("Ich", "Me")
-                    Tab.Settings -> Glyph.Sliders to t("Einstellungen", "Settings")
-                }
-                Column(
-                    Modifier.weight(1f).selectable(on, role = Role.Tab) { onSelect(x) }.padding(top = 7.dp, bottom = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Box(Modifier.size(50.dp, 30.dp).clip(CircleShape).background(if (on) Color(0xFF2A2A2A) else Color.Transparent), contentAlignment = Alignment.Center) {
-                        GlyphIcon(icon, 20.dp, if (on) SlesColors.TextPrimary else SlesColors.TextSecondary)
-                    }
-                    Text(label, color = if (on) SlesColors.TextPrimary else SlesColors.TextSecondary, fontSize = if (narrow) 10.5.sp else 11.5.sp, letterSpacing = if (narrow) (-0.3).sp else 0.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun StartHero(state: OverlayHudState, hasPermission: Boolean, feedback: String?, actions: MainActions, onManual: () -> Unit) {
     Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 26.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         val small = LocalConfiguration.current.screenWidthDp < 360
-        Text(t("Dein Draft.\nLive gelesen.", "Your draft.\nRead live."), fontSize = if (small) 42.sp else 54.sp, lineHeight = if (small) 44.sp else 54.sp, letterSpacing = if (small) (-1.8).sp else (-2.8).sp, fontWeight = FontWeight.Bold)
+        Text(t("Live-Draft", "Live draft"), fontSize = if (small) 42.sp else 54.sp, lineHeight = if (small) 44.sp else 54.sp, letterSpacing = if (small) (-1.8).sp else (-2.8).sp, fontWeight = FontWeight.Bold)
         Text(
-            t("Die Slengine liest mit und zeigt dir über dem Spiel den besten Pick.", "Slengine reads along and shows you the best pick on top of the game."),
+            t("Zeigt dir über dem Spiel den besten Pick.", "Shows the best pick on top of the game."),
             color = SlesColors.TextSecondary, fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.padding(bottom = 6.dp)
         )
         Row(
@@ -366,8 +360,7 @@ private fun StartHero(state: OverlayHudState, hasPermission: Boolean, feedback: 
 @Composable
 private fun LiveWaiting(state: OverlayHudState, actions: MainActions) {
     Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SlengineMark(52.dp)
-        Text(t("Live läuft.\nAb ins Spiel.", "Live is on.\nOpen the game."), fontSize = 40.sp, lineHeight = 43.sp, letterSpacing = (-1.8).sp, fontWeight = FontWeight.Bold)
+        Text(t("Live läuft", "Live is on"), fontSize = 40.sp, lineHeight = 43.sp, letterSpacing = (-1.8).sp, fontWeight = FontWeight.Bold)
         Text(
             t("Sobald der Draft beginnt, zeigt das schwebende Fenster den besten Pick.", "As soon as the draft starts, the floating window shows the best pick."),
             color = SlesColors.TextSecondary, fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.padding(bottom = 6.dp)

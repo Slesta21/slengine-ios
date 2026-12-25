@@ -85,7 +85,6 @@ fun RelayCard() {
     Column {
     Section(gap = 10.dp) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.clickable { enabled = !enabled; MirrorRelay.setEnabled(context, enabled) }.padding(vertical = 17.dp)) {
-            GlyphIcon(Glyph.Monitor, 20.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(t("Auf den PC spiegeln", "Mirror to PC"), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Text(t("Für Discord oder OBS", "For Discord or OBS"), color = SlesColors.TextSecondary, fontSize = 13.sp)

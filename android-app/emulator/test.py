@@ -239,7 +239,7 @@ def _():
     shot("start")
     if find("Allow", 1):
         raise SystemExit("The app asks for a right before anything was tapped")
-    for tab, text in (("Overlay", "Your overlay"), ("History", "Recent drafts"), ("Settings", "Language")):
+    for tab, text in (("Overlay", "Behavior"), ("History", "Recent drafts"), ("Settings", "Language")):
         tap(tab)
         need(text)
         shot(tab.lower())

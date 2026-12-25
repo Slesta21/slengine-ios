@@ -79,7 +79,7 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
     Page {
-        item("title") { PageTitle(t("Dein Overlay", "Your overlay"), t("So liegt es über dem Spiel. Wischen zum Wechseln, antippen für volle Größe.", "This is how it lies over the game. Swipe to switch, tap for full size.")) }
+        item("title") { PageTitle(t("Overlay", "Overlay")) }
         item("preview") {
             val shape = RoundedCornerShape(18.dp)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
