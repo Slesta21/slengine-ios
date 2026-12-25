@@ -90,6 +90,10 @@ def alive():
         raise SystemExit("A picture could not be read\n" + failed[-6000:])
 
 
+def live_log():
+    return adb("logcat", "-d", "-s", "SlengineLive", check=False)
+
+
 def overlay():
     return any(PKG in l and "MainActivity" not in l for l in sh("dumpsys window windows | grep -E 'Window #'").splitlines())
 
@@ -251,9 +255,21 @@ def _():
             break
         sh("input swipe 460 1500 460 800 400")
         time.sleep(1)
+    sh("svc wifi disable; svc data disable")  # a short gap in the network: the app has to recover on its own
+    time.sleep(3)
     tap("8-Bit", 3)
     for _ in range(4):
         sh("input swipe 460 700 460 1600 200")
+    need("No connection to the Slengine", 40)
+    shot("manual-offline")
+    sh("svc wifi enable; svc data enable")
+    for _ in range(20):
+        time.sleep(3)
+        if find("No connection to the Slengine", 1) is None:
+            break
+    else:
+        shot("manual-still-offline")
+        raise SystemExit("The app did not ask again after the network came back")
     time.sleep(4)
     shot("manual")
     need("Pick 2/6")
@@ -501,10 +517,6 @@ def _():
     keep_frames()
     if bad:
         raise SystemExit("The draft was lost: " + ", ".join(bad))
-
-
-def live_log():
-    return adb("logcat", "-d", "-s", "SlengineLive", check=False)
 
 
 @part("nothing to see says so")

@@ -39,6 +39,25 @@ class NothingOldTest {
         assertEquals(listOf("COLT", "NITA", "BO"), keys(SlengineSessionStore.withGrade(old, grade("BO", TeamColor.BLUE, 4), draft(listOf("COLT", "BO")))))
     }
 
+    @Test fun anEmptyLiveDraftKeepsNoAnswerOfTheOneBefore() {
+        @Suppress("UNCHECKED_CAST")
+        val store = SlengineSessionStore::class.java.getDeclaredField("_state").apply { isAccessible = true }
+            .get(SlengineSessionStore) as kotlinx.coroutines.flow.MutableStateFlow<OverlayHudState>
+        val before = store.value
+        fun old(d: DraftSnapshot, live: Boolean) = OverlayHudState(snapshot = d, isLiveActive = live, isEvaluating = true, evaluationError = "No connection",
+            evaluation = SlengineEvaluation("BELLESROCK", .5, .9, TeamColor.BLUE, listOf(rec("MAX")), emptyList()))
+        try {
+            for (start in listOf({ store.value = old(draft(emptyList()), false); SlengineSessionStore.setLiveActive(true, "") },
+                { store.value = old(draft(listOf("COLT")), true); SlengineSessionStore.resetDraft() })) {
+                start()
+                val s = store.value
+                assertEquals(listOf(null, null, null, false), listOf(s.snapshot, s.evaluation, s.evaluationError, s.isEvaluating))
+            }
+        } finally {
+            store.value = before
+        }
+    }
+
     @Test fun cuttingAtTheEdgeOfThePicture() {
         val b = ArgbFrameBuffer()
         b.loadFromBitmap(Bitmap.createBitmap(960, 540, Bitmap.Config.ARGB_8888), 960)

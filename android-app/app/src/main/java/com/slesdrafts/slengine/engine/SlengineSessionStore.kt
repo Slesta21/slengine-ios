@@ -50,6 +50,8 @@ object SlengineSessionStore {
     private var evalJob: Job? = null
     private var lastEvalSignature: String = ""
     private var lastEvalFailMs = 0L
+    private const val EVAL_RETRY_MS = 8_000L
+    private const val EVAL_RETRIES = 20
     private var draftRun = 0
     /** Picks known when the lobby search of this draft started (0 = not started). */
     private var polledPickCount = 0
@@ -186,7 +188,15 @@ object SlengineSessionStore {
                 evaluation = if (empty) null else it.evaluation,
             )
         }
+        if (_state.value.snapshot == null) dropEvaluation()
         if (!active) _state.value.snapshot?.let { triggerEvaluate(it, force = false) }
+    }
+
+    /** No draft, no answer: one still on its way (or its error message) belongs to the draft before. */
+    private fun dropEvaluation() {
+        evalJob?.cancel()
+        lastEvalSignature = ""
+        _state.update { it.copy(evaluation = null, isEvaluating = false, evaluationError = null) }
     }
 
     fun setNotice(notice: com.slesdrafts.slengine.service.HudNotice?) {
@@ -384,6 +394,7 @@ object SlengineSessionStore {
             startDraftRun()
             lastDraftMapKey = null
             _state.update { it.copy(snapshot = null, evaluation = null, pickHistory = emptyList()) }
+            dropEvaluation()
             return
         }
         val cur = _state.value.snapshot
@@ -584,13 +595,13 @@ object SlengineSessionStore {
         polledPickCount = 0
     }
 
-    private fun triggerEvaluate(snapshot: DraftSnapshot, force: Boolean) {
+    private fun triggerEvaluate(snapshot: DraftSnapshot, force: Boolean, attempt: Int = 0) {
         val curSettings = _state.value.settings
         val p11Keys = _state.value.account?.readyKeys(curSettings.minBuffies) ?: emptySet()
         val favKeys = curSettings.favoriteBrawlerKeys.map { BrawlerCatalog.canonicalKey(it) }.toSet()
         val sig = "${snapshot.changeSignature}|${snapshot.myBlueSlot}|${PickPool.of(curSettings, p11Keys, favKeys)}|${curSettings.rankBlue}|${curSettings.rankRed}|${curSettings.model}|${curSettings.factors}|${curSettings.english}"
         // Same draft: skip, unless the last request failed more than 8 s ago (retry without hammering).
-        val retryFailed = _state.value.evaluationError != null && System.currentTimeMillis() - lastEvalFailMs > 8_000L
+        val retryFailed = _state.value.evaluationError != null && System.currentTimeMillis() - lastEvalFailMs > EVAL_RETRY_MS
         if (!force && sig == lastEvalSignature && !retryFailed) return
         lastEvalSignature = sig
 
@@ -613,6 +624,12 @@ object SlengineSessionStore {
                     else -> tx("Keine Verbindung zur Slengine", "No connection to the Slengine")
                 }
                 _state.update { it.copy(isEvaluating = false, evaluationError = text) }
+                // By hand nothing asks again on its own, so the message would stay until the next tap.
+                if (attempt < EVAL_RETRIES && e is java.io.IOException && !SlesdraftsApp.isPaused && "403" !in msg) {
+                    delay(EVAL_RETRY_MS)
+                    if (sig == lastEvalSignature && _state.value.snapshot?.changeSignature == snapshot.changeSignature)
+                        triggerEvaluate(snapshot, force = true, attempt = attempt + 1)
+                }
             }
         }
     }

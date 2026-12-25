@@ -832,7 +832,7 @@ final class SlengineViewModel: ObservableObject {
         triggerEvaluation()
     }
 
-    func triggerEvaluation() {
+    func triggerEvaluation(attempt: Int = 0) {
         evalTask?.cancel()
         let snapshot = currentSnapshot
         let activeSettings = settings
@@ -842,14 +842,16 @@ final class SlengineViewModel: ObservableObject {
         evalTask = Task { [weak self] in
             await self?.performEvaluation(
                 snapshot: snapshot,
-                activeSettings: activeSettings
+                activeSettings: activeSettings,
+                attempt: attempt
             )
         }
     }
 
     private func performEvaluation(
         snapshot: DraftSnapshot,
-        activeSettings: SlengineSettings
+        activeSettings: SlengineSettings,
+        attempt: Int
     ) async {
         let comfortSet = archiveStore.comfortBrawlerKeys
         let p11Set = readyKeys
@@ -904,6 +906,11 @@ final class SlengineViewModel: ObservableObject {
             guard !Task.isCancelled else { return }
             isEvaluating = false
             errorMessage = error.localizedDescription
+            // Nothing asks again on its own here, so the message would stay until the next tap.
+            guard error is URLError, attempt < 20 else { return }
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard !Task.isCancelled, currentSnapshot.changeSignature == snapshot.changeSignature else { return }
+            triggerEvaluation(attempt: attempt + 1)
         }
     }
 
