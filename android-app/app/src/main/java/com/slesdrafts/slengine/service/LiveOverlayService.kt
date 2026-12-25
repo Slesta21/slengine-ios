@@ -331,6 +331,13 @@ class LiveOverlayService : Service() {
 
             val now = SystemClock.elapsedRealtime()
             lastImageMs = now
+            // Right after turning, pictures in the old size still arrive: read in the new size they are garbled, or run over their end.
+            if (img.width != captureW || img.height != captureH) {
+                img.close()
+                mainHandler.removeCallbacks(askForPicture)
+                mainHandler.postDelayed(askForPicture, 400L)
+                return@setOnImageAvailableListener
+            }
             // PC Wi-Fi mirror: its own pace (≤ 30 / 20 FPS), independent of the analysis below.
             if (MirrorRelay.wantsFrames && now - lastRelayMs >= MirrorRelay.quality.intervalMs) {
                 lastRelayMs = now

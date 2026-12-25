@@ -60,6 +60,17 @@ class GridFinderTest {
         }
     }
 
+    /** The emulator test marks this one: all of the ban picture is tinted. */
+    @Test fun findsTheBestBanOfTheTintedPicture() {
+        val f = TestAssets.liveFrame("ipad-ban-empty-gemgrab-hardrockmine.jpg")
+        val a = areas(f)
+        val finder = GridFinder(json)
+        repeat(4) { finder.find(f, a, all, emptyList()) }
+        val out = finder.find(f, a, all, emptyList())
+        println("BANPIC " + out.map { it.key + " " + it.score })
+        assertTrue(out.any { it.key == "RICO" })
+    }
+
     /** In the dark a brawler that can be picked is found, one the game itself has darkened is not. */
     @Test fun findsTheGridInTheDark() {
         for ((name, names) in visible) {

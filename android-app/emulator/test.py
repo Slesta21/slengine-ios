@@ -509,11 +509,14 @@ def _():
     try:
         for dark in (True, False):
             if not dark:
+                sh("wm size 923x2000; wm density 370")
                 app()
                 x, y = to("Darken the rest", "Behavior")[:2]
                 sh(f"input tap {x} {y}"); time.sleep(1)
             n = len(lines("grid marks: "))
-            screen("phone-pick-gemgrab-gemfort-hover.jpg", 14)
+            # The best ban lies in sight here, beside the window; the phone pictures hide every suggestion under it.
+            sh("wm size 1396x2000; wm density 320")
+            screen("ipad-ban-empty-gemgrab-hardrockmine.jpg", 14)
             seen = [l for l in lines("grid marks: ")[n:] if " best at " in l]
             shot(f"marks-{'dark' if dark else 'bright'}")
             if not seen:
@@ -530,6 +533,7 @@ def _():
             if touches() != t + 1:
                 raise SystemExit("The tap on the marked brawler did not reach the game")
     finally:
+        sh("wm size 923x2000; wm density 370")
         app()
         x, y = to("Mark in the game", "Behavior")[:2]
         sh(f"input tap {x} {y}"); time.sleep(1)
