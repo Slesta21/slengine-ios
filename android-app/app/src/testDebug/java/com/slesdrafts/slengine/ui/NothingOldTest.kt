@@ -48,6 +48,7 @@ class NothingOldTest {
             evaluation = SlengineEvaluation("BELLESROCK", .5, .9, TeamColor.BLUE, listOf(rec("MAX")), emptyList()))
         try {
             for (start in listOf({ store.value = old(draft(emptyList()), false); SlengineSessionStore.setLiveActive(true, "") },
+                { store.value = old(draft(listOf("COLT")), false); SlengineSessionStore.setLiveActive(true, "") },
                 { store.value = old(draft(listOf("COLT")), true); SlengineSessionStore.resetDraft() })) {
                 start()
                 val s = store.value

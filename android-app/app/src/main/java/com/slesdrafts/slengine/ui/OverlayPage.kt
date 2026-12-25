@@ -196,7 +196,7 @@ private fun SizeCard(style: OverlayStyle, scale: Float, covered: Int, onMove: (F
 
 /** How much of the game shines through the window. */
 @Composable
-private fun FadeRow(fade: Int, label: String, range: IntRange, onSet: (Int) -> Unit) = Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+internal fun FadeRow(fade: Int, label: String, range: IntRange, onSet: (Int) -> Unit) = Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
     var at by remember(fade) { mutableIntStateOf(fade) }
     Text(label, fontSize = 13.5.sp, color = SlesColors.TextSecondary, maxLines = 1)
     Slider(
@@ -235,7 +235,7 @@ private fun WhileVisible(key: Any, block: suspend () -> Unit) {
     LaunchedEffect(key, owner) { owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { block() } }
 }
 
-private enum class Tag { Recommended, Trial }
+internal enum class Tag { Recommended, Trial }
 
 @Composable
 private fun TagLabel(tag: Tag) {
@@ -301,11 +301,11 @@ private fun ChoiceCard(label: String, selected: Boolean, modifier: Modifier, sho
 
 /** An option that is on or off; the large picture on top shows what it does. */
 @Composable
-private fun SwitchRow(label: String, text: String, on: Boolean, tag: Tag? = null, onChange: (Boolean) -> Unit) =
+internal fun SwitchRow(label: String, text: String, on: Boolean, tag: Tag? = null, onChange: (Boolean) -> Unit) =
     Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange).padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(label, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-            Text(text, color = SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 18.5.sp)
+            if (text.isNotEmpty()) Text(text, color = SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 18.5.sp)
             if (tag != null) Box(Modifier.padding(top = 3.dp)) { TagLabel(tag) }
         }
         Toggle(on)
@@ -313,17 +313,17 @@ private fun SwitchRow(label: String, text: String, on: Boolean, tag: Tag? = null
 
 /** Marks in the grid of the game. Weak devices get a warning before it is switched on, and it stays below the switch. */
 @Composable
-private fun MarkRows(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit) {
+internal fun MarkRows(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, compact: Boolean = false) {
     val context = LocalContext.current
     val weak = remember { com.slesdrafts.slengine.service.HeatRisk.of(context) }
     var ask by rememberSaveable { mutableStateOf(false) }
-    SwitchRow(t("Im Spiel markieren", "Mark in the game"), t("Zeigt den besten Pick und die besten Bans groß auf den Brawlern in der Auswahl.", "Shows the best pick and the best bans in large on the brawlers in the selection."), settings.markGrid, Tag.Trial) { v ->
+    SwitchRow(t("Im Spiel markieren", "Mark in the game"), if (compact) "" else t("Zeigt den besten Pick und die besten Bans groß auf den Brawlern in der Auswahl.", "Shows the best pick and the best bans in large on the brawlers in the selection."), settings.markGrid, if (compact) null else Tag.Trial) { v ->
         if (v && weak) ask = true else onUpdate { it.copy(markGrid = v) }
     }
     if (settings.markGrid) {
         Segmented(listOf(t("Mit Rang", "With ranks"), t("Bester groß", "Best one large")), settings.markStyle.ordinal, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(markStyle = com.slesdrafts.slengine.model.MarkStyle.entries[i]) } }
-        SwitchRow(t("Rest abdunkeln", "Darken the rest"), t("Nur die Vorschläge bleiben hell.", "Only the suggestions stay bright."), settings.markDim) { v -> onUpdate { it.copy(markDim = v) } }
-        if (weak) Text(t("Dein Gerät wird damit wahrscheinlich heiß. Schalte es aus, wenn das Spiel ruckelt.", "This will probably make your device hot. Turn it off if the game stutters."), color = SlesColors.TextPrimary, fontSize = 13.5.sp, lineHeight = 18.5.sp, modifier = Modifier.padding(bottom = 14.dp))
+        SwitchRow(t("Rest abdunkeln", "Darken the rest"), if (compact) "" else t("Nur die Vorschläge bleiben hell.", "Only the suggestions stay bright."), settings.markDim) { v -> onUpdate { it.copy(markDim = v) } }
+        if (weak && !compact) Text(t("Dein Gerät wird damit wahrscheinlich heiß. Schalte es aus, wenn das Spiel ruckelt.", "This will probably make your device hot. Turn it off if the game stutters."), color = SlesColors.TextPrimary, fontSize = 13.5.sp, lineHeight = 18.5.sp, modifier = Modifier.padding(bottom = 14.dp))
     }
     if (ask) Dialog({ ask = false }) { HeatCard({ ask = false; onUpdate { it.copy(markGrid = true) } }) { ask = false } }
 }
@@ -340,14 +340,14 @@ internal fun HeatCard(onAccept: () -> Unit, onLeave: () -> Unit) = Card(padding 
 
 /** About as large as in the game: on a phone held upright the picture is turned. */
 @Composable
-private fun FullSize(settings: SlengineSettings, scale: Float, scene: PreviewScene, onClose: () -> Unit) =
+internal fun FullSize(settings: SlengineSettings, scale: Float?, scene: PreviewScene, live: com.slesdrafts.slengine.model.OverlayHudState? = null, onClose: () -> Unit) =
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false)) {
         val close = t("Schließen", "Close")
         BoxWithConstraints(Modifier.fillMaxSize().background(SlesColors.Background).clickable(onClickLabel = close, onClick = onClose), contentAlignment = Alignment.Center) {
             val turned = maxHeight > maxWidth
             val ratio = PreviewView.W / PreviewView.H
             val size = if (turned) minOf(maxWidth, maxHeight / ratio).let { Modifier.size(it, it * ratio) } else minOf(maxHeight, maxWidth / ratio).let { Modifier.size(it * ratio, it) }
-            OverlayPreview(settings, settings.overlayStyle, scale, size, turned, scene)
+            OverlayPreview(settings, settings.overlayStyle, scale, size, turned, scene, live = live)
         }
     }
 
@@ -362,22 +362,4 @@ private fun purpose(s: OverlayStyle) = when (s) {
     OverlayStyle.FUGE -> t("Schmal", "Narrow")
     OverlayStyle.SPIEL -> t("Direkt am Pick", "Right at the pick")
     OverlayStyle.STRATEGE -> t("Denkt voraus", "Thinks ahead")
-}
-
-/** On the start page: which look is on, one tap away from another one. */
-@Composable
-fun OverlayRow(settings: SlengineSettings, onOpen: () -> Unit) {
-    val s = settings.overlayStyle
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 4.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        val inner = RoundedCornerShape(10.dp)
-        OverlayPreview(settings, s, null, Modifier.width(132.dp).aspectRatio(PreviewView.W / PreviewView.H).clip(inner))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(t("Overlay im Spiel", "Overlay in the game"), color = SlesColors.TextSecondary, fontSize = 13.sp, maxLines = 1)
-            Text(t(s.labelDe, s.labelEn), fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        }
-        GlyphIcon(Glyph.Down, 16.dp, SlesColors.TextSecondary, Modifier.rotate(-90f))
-    }
 }

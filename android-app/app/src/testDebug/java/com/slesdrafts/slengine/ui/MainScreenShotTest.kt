@@ -97,10 +97,14 @@ class MainScreenShotTest {
         org.robolectric.shadows.ShadowLooper.idleMainLooper(60, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
-    private fun shot(name: String, state: OverlayHudState, expect: String, panel: Panel = Panel.None, manual: Boolean = false, tab: Tab = Tab.Draft) {
-        rule.setContent { SlengineTheme(state.settings.english, state.settings.language) { MainContent(state, true, null, MainActions(), panel, manual, tab) } }
+    private fun shot(name: String, state: OverlayHudState, expect: String, panel: Panel = Panel.None, tab: Tab = Tab.Draft) {
+        rule.setContent { SlengineTheme(state.settings.english, state.settings.language) { MainContent(state, true, null, MainActions(), panel, tab) } }
         rule.waitForIdle()
         assertTrue("„$expect“ fehlt", rule.onAllNodesWithText(expect, substring = true).fetchSemanticsNodes().isNotEmpty())
+        picture(name)
+    }
+
+    private fun picture(name: String) {
         val out = System.getenv("SLES_SHOTS") ?: return
         settle()
         val view = rule.activity.window.decorView
@@ -110,11 +114,11 @@ class MainScreenShotTest {
     }
 
     @Test fun connect() = shot("ich-neu", OverlayHudState(), "Dein Profil", tab = Tab.Me)
-    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun waiting() = shot("warten", OverlayHudState(isLiveActive = true, updateName = "1.1.99", updateUrl = "x"), "Live läuft")
-    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun startPhone() = shot("start-handy", OverlayHudState(), "Live-Draft")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun waiting() = shot("warten", OverlayHudState(isLiveActive = true, updateName = "1.1.99", updateUrl = "x"), "Live läuft", tab = Tab.Live)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun startPhone() = shot("start-handy", OverlayHudState(), "Live starten", tab = Tab.Live)
     @Test @Config(qualifiers = "w820dp-h1180dp-xhdpi") fun tablet() = draft(2, 2).let { shot("tablet", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4)), "Matchups") }
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWide() = draft(2, 2).let { shot("tablet-quer", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4), account = account), "Matchups") }
-    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideStart() = shot("tablet-quer-start", OverlayHudState(), "Live-Draft")
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideStart() = shot("tablet-quer-start", OverlayHudState(), "Live starten", tab = Tab.Live)
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideSettings() = shot("tablet-quer-einst", OverlayHudState(account = account), "Einstellungen", tab = Tab.Settings)
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideOverlay() = shot("tablet-quer-overlay", OverlayHudState(), "Verhalten", tab = Tab.Overlay)
     /** The label stands under exactly one look: Island on phones, also held sideways, Classic on tablets. */
@@ -129,8 +133,50 @@ class MainScreenShotTest {
     @Test @Config(qualifiers = "sw800dp-w800dp-h1500dp-hdpi") fun recommendedTablet() = recommended("stile-tablet", "Classico", "Isola")
 
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideHistory() = shot("tablet-quer-verlauf", OverlayHudState(savedDrafts = saved()), "Letzte Drafts", tab = Tab.History)
-    @Test @Config(qualifiers = "w800dp-h1280dp-hdpi") fun tabletStart() = shot("tablet-start", OverlayHudState(), "Live-Draft")
-    @Test fun start() = shot("start", OverlayHudState(snapshot = draft(0, 0, 0)), "Live-Draft")
+    @Test @Config(qualifiers = "w800dp-h1280dp-hdpi") fun tabletStart() = shot("tablet-start", OverlayHudState(), "Live starten", tab = Tab.Live)
+    @Test fun start() = shot("start", OverlayHudState(snapshot = draft(0, 0, 0)), "Live starten", tab = Tab.Live)
+
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayHome() = language("it") {
+        val settings = SlengineSettings(markGrid = true, overlayStyle = OverlayStyle.INSEL).withLanguage("it")
+        shot("live-it", OverlayHudState(settings = settings), "Avvia live", tab = Tab.Live)
+        assertTrue(rule.onAllNodesWithText("Manuale").fetchSemanticsNodes().isEmpty())
+        rule.onAllNodesWithText("Fase ban").onLast().performClick()
+        rule.waitForIdle()
+        picture("live-ban-it")
+    }
+
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun overlayHomeTablet() = language("it") {
+        val settings = SlengineSettings(markGrid = true, markDim = true, overlayStyle = OverlayStyle.KLASSISCH).withLanguage("it")
+        shot("live-tablet-it", OverlayHudState(settings = settings), "Avvia live", tab = Tab.Live)
+    }
+
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayRunning() = language("it") {
+        val d = draft(2, 2)
+        val settings = SlengineSettings(markGrid = true, overlayStyle = OverlayStyle.STRATEGE).withLanguage("it")
+        shot("live-on-it", OverlayHudState(isLiveActive = true, settings = settings, snapshot = d, evaluation = eval("pick", d)), "Mostra overlay", tab = Tab.Live)
+    }
+
+    @Test @Config(qualifiers = "w360dp-h800dp-xhdpi") fun liveControlsFollowCapture() = language("en") {
+        val settings = SlengineSettings(english = true)
+        var state by mutableStateOf(OverlayHudState(settings = settings))
+        var allowed by mutableStateOf(false)
+        val calls = mutableListOf<String>()
+        val actions = MainActions(onRequestOverlayPermission = { calls += "permission" }, onStartLive = { calls += "start" },
+            onOpenGame = { calls += "game" }, onShowOverlay = { calls += "show" }, onStopLive = { calls += "stop" })
+        rule.setContent { SlengineTheme(true, "en") { MainContent(state, allowed, null, actions) } }
+        fun tap(label: String) = rule.onAllNodesWithText(label).onLast().performClick()
+        tap("Start live")
+        allowed = true
+        tap("Start live")
+        state = state.copy(isLiveActive = true, captureProblem = com.slesdrafts.slengine.service.CaptureWatch.Problem.BLACK)
+        assertTrue(rule.onAllNodesWithText("Restart Live and share the whole screen").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("Your pick").fetchSemanticsNodes().isEmpty())
+        state = state.copy(snapshot = draft(2, 2), captureProblem = com.slesdrafts.slengine.service.CaptureWatch.Problem.NONE)
+        tap("Open Brawl Stars")
+        tap("Show overlay")
+        tap("Stop live")
+        assertEquals(listOf("permission", "start", "game", "show", "stop"), calls)
+    }
 
     @Test fun live() {
         val d = draft(2, 2)
@@ -164,7 +210,7 @@ class MainScreenShotTest {
     @Test fun arabic() = live("ar", "%")
     @Test fun russian() = live("ru", "%")
     @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun russianSettings() = language("ru") { shot("einst-ru", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("ru")), "Русский", tab = Tab.Settings) }
-    @Test fun spanishStart() = language("es") { shot("start-es", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("es")), "Manual") }
+    @Test fun spanishStart() = language("es") { shot("start-es", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("es")), "Iniciar en vivo", tab = Tab.Live) }
     @Test fun ukrainianSettings() = language("uk") { shot("einst-uk", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("uk")), "Українська", tab = Tab.Settings) }
 
     @Test fun hudTurkish() = language("tr") {
@@ -274,9 +320,9 @@ class MainScreenShotTest {
     @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun liveFavorite() = shot("live-favorit", own(filtered(false, true, "EDGAR", "COLT", "BROCK")), "Dein Favorit")
     @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun liveNobodyFits() = shot("live-keiner", own(filtered(false, true, "MANDY")), "Kein Favorit passt hier")
 
-    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun historyEmpty() = shot("verlauf-leer", OverlayHudState(), "Beispiel testen", tab = Tab.History)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun historyEmpty() = shot("verlauf-leer", OverlayHudState(), "Von Hand", tab = Tab.History)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun languageSheet() = shot("sprache", OverlayHudState(), "Українська", Panel.Language, tab = Tab.Settings)
-    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun manualPage() = draft(2, 2).let { shot("hand", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4)), "Von Hand", manual = true) }
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun manualPage() = draft(2, 2).let { shot("hand", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4)), "Von Hand") }
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayClassic() = overlay(OverlayStyle.KLASSISCH)
     /** The whole page at once, every picture and option on it. */
     /** Any state in any order on the start page: nothing may end the app. */
@@ -289,11 +335,11 @@ class MainScreenShotTest {
             val phase = if (rnd.nextInt(4) == 0) DraftPhase.entries.random(rnd) else if (a + b == 6) DraftPhase.FINISHED else if (a + b == 0) DraftPhase.BAN else DraftPhase.PICK
             val d = DraftSnapshot("BELLESROCK", "Belle's Rock", "KNOCKOUT", phase, TeamColor.entries.random(rnd), k.take(a), k.drop(3).take(b), k.drop(6).take(ban), k.drop(6).take(minOf(3, ban)), k.drop(6).take(ban).drop(3), hoveringBlue = k[20].takeIf { rnd.nextBoolean() }, myBlueSlot = rnd.nextInt(4).takeIf { it < 3 })
             val e = evals.random(rnd).let { e -> e.copy(blueWinChance = listOf(.01, .5, .99).random(rnd), activeTeam = if (rnd.nextInt(3) > 0) d.currentTurnTeam else null, picks = e.picks.shuffled(rnd).take(listOf(0, 1, 3, 40).random(rnd)), bans = k.take(rnd.nextInt(4)).map { BanRecommendation(it, it, "", .0) }) }
-            return OverlayHudState(isLiveActive = rnd.nextBoolean(), snapshot = d.takeIf { rnd.nextInt(9) > 0 }, evaluation = e.takeIf { rnd.nextInt(6) > 0 }, pickHistory = history.shuffled(rnd).take(rnd.nextInt(7)), isEvaluating = rnd.nextBoolean(),
+            return OverlayHudState(isLiveActive = !manual, snapshot = d.takeIf { manual || rnd.nextInt(9) > 0 }, evaluation = e.takeIf { rnd.nextInt(6) > 0 }, pickHistory = history.shuffled(rnd).take(rnd.nextInt(7)), isEvaluating = rnd.nextBoolean(),
                 evaluationError = "x".takeIf { rnd.nextInt(4) == 0 }, account = account.takeIf { rnd.nextBoolean() }, eloEstimate = EloEstimate(listOf(48, 31, -22, -41).take(rnd.nextInt(5)), rnd.nextBoolean(), "").takeIf { rnd.nextBoolean() }, comfortKeys = k.take(3).toSet())
         }
         var s by mutableStateOf(one())
-        rule.setContent { SlengineTheme(true, "en") { MainContent(s, true, null, MainActions(), Panel.None, manual, Tab.Draft) } }
+        rule.setContent { SlengineTheme(true, "en") { MainContent(s, true, null, MainActions(), Panel.None, if (manual) Tab.Draft else Tab.Live) } }
         repeat(60) { n ->
             val next = one()
             try { s = next; rule.waitForIdle(); if (n % 4 == 0) settle() } catch (e: Throwable) {

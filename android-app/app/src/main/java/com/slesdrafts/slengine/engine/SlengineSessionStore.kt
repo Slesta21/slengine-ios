@@ -133,9 +133,7 @@ object SlengineSessionStore {
         val settings = loadSettings()
         SlesLang.set(settings.language)
         accountService.syncFallbackRank(settings.rankBlue)
-        val initialDraft = emptyDraft()
         _state.value = OverlayHudState(
-            snapshot = initialDraft,
             settings = settings,
             account = accountService.activeAccount,
             eloEstimate = accountService.lobbyEloEstimate,
@@ -151,22 +149,25 @@ object SlengineSessionStore {
             launch { MapCatalog.refreshMapImageUrls(appContext) }
             launch { ReferenceMatcher.refreshCommunityVectors() }
         }
-        triggerEvaluate(initialDraft, force = true)
     }
 
     fun setLiveActive(active: Boolean, statusText: String) {
-        _state.update {
-            // A board without a single pick or ban is only the start of the page. Over the game it looked like a (wrong) reading.
-            val empty = it.snapshot == null || it.snapshot.totalPicks == 0 && it.snapshot.bans.isEmpty()
-            it.copy(
-                isLiveActive = active, statusText = statusText, notice = null, readingMap = false,
-                captureProblem = com.slesdrafts.slengine.service.CaptureWatch.Problem.NONE,
-                snapshot = if (!empty) it.snapshot else if (active) null else emptyDraft(),
-                evaluation = if (empty) null else it.evaluation,
-            )
+        if (active && !state.value.isLiveActive) {
+            // Never show a hand-edited or archived board over the start of a real match.
+            startDraftRun()
+            manualMyBlueSlot = null
+            lastDraftMapKey = null
+            if (::accountService.isInitialized) {
+                accountService.stopPolling()
+                accountService.markDraftStarted()
+            }
+            _state.update { it.copy(snapshot = null, pickHistory = emptyList(), newDraftBannerMap = null, eloEstimate = null) }
         }
-        if (_state.value.snapshot == null || !active && _state.value.evaluation == null) dropEvaluation()
-        if (!active) _state.value.snapshot?.let { triggerEvaluate(it, force = false) }
+        _state.update {
+            it.copy(isLiveActive = active, statusText = statusText, notice = null, readingMap = false, mapUnreadable = false,
+                captureProblem = com.slesdrafts.slengine.service.CaptureWatch.Problem.NONE)
+        }
+        if (_state.value.snapshot == null) dropEvaluation()
     }
 
     /** No draft, no answer: one still on its way (or its error message) belongs to the draft before. */
@@ -186,14 +187,6 @@ object SlengineSessionStore {
 
     fun setCaptureProblem(problem: com.slesdrafts.slengine.service.CaptureWatch.Problem) {
         if (_state.value.captureProblem != problem) _state.update { it.copy(captureProblem = problem) }
-    }
-
-    private fun emptyDraft(): DraftSnapshot {
-        val map = MapCatalog.maps.firstOrNull() ?: MapCatalog.defaultMaps.first()
-        return DraftSnapshot(
-            mapKey = map.key, mapName = map.name, modeKey = map.modeKey, phase = DraftPhase.PICK, firstPick = TeamColor.BLUE,
-            bluePicks = emptyList(), redPicks = emptyList(), bans = emptyList()
-        )
     }
 
     fun onLiveSnapshot(snapshot: DraftSnapshot, diagnostic: String, resumedAtPicks: Boolean = false) {
@@ -373,7 +366,7 @@ object SlengineSessionStore {
         applyManualDraft(cur.copy(firstPick = cur.firstPick.opponent))
     }
 
-    fun resetDraft() {
+    fun resetDraft(phase: DraftPhase = DraftPhase.PICK) {
         if (_state.value.isLiveActive) {
             startDraftRun()
             lastDraftMapKey = null
@@ -382,8 +375,8 @@ object SlengineSessionStore {
             return
         }
         val cur = _state.value.snapshot
-        val map = cur?.let { MapCatalog.mapForKey(it.mapKey) } ?: MapCatalog.maps.first()
-        selectMap(map)
+        val map = cur?.let { MapCatalog.mapForKey(it.mapKey) } ?: MapCatalog.maps.firstOrNull() ?: MapCatalog.defaultMaps.first()
+        selectMap(map, phase)
     }
 
     fun toggleManualMyBlueSlot(slot: Int) {
@@ -432,7 +425,7 @@ object SlengineSessionStore {
     }
 
     /** Instant single-shot screenshot analyzer (pick any screenshot from Gallery!). */
-    suspend fun analyzeScreenshot(bitmap: Bitmap): String = withContext(Dispatchers.Default) {
+    suspend fun analyzeScreenshot(bitmap: Bitmap, onRead: () -> Unit = {}): String = withContext(Dispatchers.Default) {
         ReferenceMatcher.loadBundledIfNeeded(appContext)
         val buf = ArgbFrameBuffer()
         if (!buf.loadFromBitmap(bitmap, 960)) return@withContext tx("Bild zu klein.", "Image too small.")
@@ -471,7 +464,7 @@ object SlengineSessionStore {
 
         val fallbackMap = mapRes?.map
             ?: _state.value.snapshot?.let { MapCatalog.mapForKey(it.mapKey) }
-            ?: MapCatalog.maps.first()
+            ?: MapCatalog.maps.firstOrNull() ?: MapCatalog.defaultMaps.first()
         val tracker = DraftStateTracker()
         var snap = tracker.update(
             analysis,
@@ -495,8 +488,10 @@ object SlengineSessionStore {
         }
 
         ocr.close()
-        withContext(Dispatchers.Main) {
+        withContext(Dispatchers.Main) publish@{
+            if (state.value.isLiveActive) return@publish
             applyManualDraft(snap)
+            onRead()
             _state.update { it.copy(diagnosticText = analysis.diagnosticSummary) }
         }
         if (mapRes == null) tx("Map nicht erkannt. Tippe oben auf die Map und wähle sie aus.", "Map not recognized. Tap the map above to choose it.") else ""

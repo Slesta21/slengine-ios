@@ -135,7 +135,7 @@ private class PillMotion(private val scope: CoroutineScope, start: Int, private 
 @Composable
 internal fun BottomBar(tab: Tab, page: GlassSource, still: Boolean, modifier: Modifier, onSelect: (Tab) -> Unit) {
     val tabs = remember { Tab.entries.filter { it.inBar } }
-    val current = tabs.indexOf(if (tab == Tab.Me) Tab.Settings else tab)
+    val current = tabs.indexOf(when (tab) { Tab.Me -> Tab.Settings; Tab.Draft -> Tab.History; else -> tab })
     val now by rememberUpdatedState(current)
     val select by rememberUpdatedState(onSelect)
     val scope = rememberCoroutineScope()
@@ -222,6 +222,7 @@ private val INSET = 4.dp
 private fun TabSlot(tab: Tab, color: Color, weight: FontWeight, modifier: Modifier) {
     val narrow = LocalConfiguration.current.screenWidthDp < 360
     val (icon, label) = when (tab) {
+        Tab.Live -> Glyph.Scan to t("Live", "Live")
         Tab.Draft -> Glyph.Swords to t("Draften", "Draft")
         Tab.Overlay -> Glyph.Layers to t("Overlay", "Overlay")
         Tab.History -> Glyph.History to t("Verlauf", "History")

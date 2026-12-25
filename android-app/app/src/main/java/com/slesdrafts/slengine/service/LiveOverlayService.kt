@@ -186,7 +186,12 @@ class LiveOverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_SHOW) {
             // Without a running Live there is nothing to show (an old notification).
-            if (mediaProjection == null) stopSelf() else if (matchHiding.show()) showWindows()
+            if (mediaProjection == null) stopSelf() else {
+                matchHiding.show()
+                showFloatingOverlayIfPermitted()
+                hudView?.setMinimized(false)
+                showWindows()
+            }
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_STOP) {

@@ -14,6 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.slesdrafts.slengine.model.*
 import com.slesdrafts.slengine.service.FloatingHudView
+import com.slesdrafts.slengine.service.GridMarks
+import com.slesdrafts.slengine.service.GridShade
+import com.slesdrafts.slengine.service.gridTips
 import com.slesdrafts.slengine.vision.core.DraftAreas
 import com.slesdrafts.slengine.vision.core.NormRect
 import kotlin.math.roundToInt
@@ -28,10 +31,11 @@ enum class PreviewScene { Ban, Next, Rated, Tap, Scan }
 @Composable
 fun OverlayPreview(
     settings: SlengineSettings, style: OverlayStyle, scale: Float?, modifier: Modifier = Modifier, turned: Boolean = false,
-    scene: PreviewScene = PreviewScene.Next, close: Boolean = false, moving: Boolean = false, picture: Boolean = false, onCovered: ((Int) -> Unit)? = null,
+    scene: PreviewScene = PreviewScene.Next, close: Boolean = false, moving: Boolean = false, picture: Boolean = false,
+    onCovered: ((Int) -> Unit)? = null, live: OverlayHudState? = null,
 ) = AndroidView({ PreviewView(it, turned, close, picture) }, modifier, update = {
     it.onCovered = onCovered
-    it.show(settings.copy(overlayStyle = style, compactOverlay = false), scale, scene, moving)
+    it.show(settings.copy(overlayStyle = style), scale, scene, moving, live)
 })
 
 /** The window view is a hidden child, so that its own transitions run like over the game. */
@@ -61,14 +65,16 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) = Unit
 
-    fun show(s: SlengineSettings, scale: Float?, at: PreviewScene, moves: Boolean) {
+    fun show(s: SlengineSettings, scale: Float?, at: PreviewScene, moves: Boolean, live: OverlayHudState? = null) {
         style = s.overlayStyle
         // The message appears when a pick is added, so the moment before it comes first.
         if (at == PreviewScene.Rated && scene != at) hud.updateState(example(s, PreviewScene.Next))
         if (scene != at) since = SystemClock.uptimeMillis()
         scene = at
         moving = moves && !s.reduceMotion && ValueAnimator.areAnimatorsEnabled()
-        hud.updateState(example(s, at))
+        val current = live?.copy(settings = s) ?: example(s, at)
+        if (hud.state != current) hud.updateState(current)
+        updateMarks(current)
         hud.previewScale(scale ?: hud.prefs.getFloat(style.scaleKey, style.defaultScale))
         val area = hud.parts().sumOf { it.width().toDouble() * it.height() } / (W * d * H * d)
         val percent = Math.round(area * 100).toInt().coerceIn(1, 100)
@@ -135,6 +141,7 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         canvas.scale(k, k)
         canvas.translate(-cut.left, -cut.top)
         game(canvas)
+        if (hud.state.settings.markGrid) marks.draw(canvas)
         when (scene) {
             PreviewScene.Tap -> {
                 val at = target(main)
@@ -163,7 +170,11 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
                     canvas.drawRect(line - 1f, y - 12f, line + 1f, y + h / d + 12f, fill)
                 }
             }
-            else -> window(canvas, x, y, w, h)
+            else -> if (hud.locked) {
+                canvas.saveLayerAlpha(null, 255 * (100 - hud.state.settings.tapFade) / 100)
+                window(canvas, x, y, w, h)
+                canvas.restore()
+            } else window(canvas, x, y, w, h)
         }
         canvas.restore()
         if (moving && (scene == PreviewScene.Tap || scene == PreviewScene.Scan)) postInvalidateOnAnimation()
@@ -204,7 +215,7 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
 
     private fun cell(col: Int, row: Int) = RectF(306f + col * 80f, 60f + row * 56f, 380f + col * 80f, 110f + row * 56f)
 
-    private fun brawlerAt(r: RectF) = LIST.getOrNull(((r.top - 60f) / 56f).roundToInt() * 7 + ((r.left - 306f) / 80f).roundToInt()) ?: "COLT"
+    private fun brawlerAt(r: RectF) = grid.getOrNull(((r.top - 60f) / 56f).roundToInt() * 7 + ((r.left - 306f) / 80f).roundToInt()) ?: "COLT"
 
     private fun chosen(c: Canvas, at: RectF, done: Boolean) {
         portrait(c, brawlerAt(at), at, 255, "s")
@@ -251,6 +262,45 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         c.drawBitmap(b, null, RectF(r.centerX() - side / 2, r.centerY() - side / 2, r.centerX() + side / 2, r.centerY() + side / 2), fill)
     }
 
+    private val marks by lazy {
+        GridMarks.MarkView(context, W.toInt(), H.toInt(), NormRect(300.0 / W, 54.0 / H, 565.0 / W, 345.0 / H)).apply {
+            layout(0, 0, W.toInt(), H.toInt())
+        }
+    }
+    private var grid = LIST
+    private var highlighted = emptySet<String>()
+
+    // A schematic grid, not a second screen capture. Use the same tips, scores and painter as Live.
+    private fun updateMarks(state: OverlayHudState) {
+        val s = state.settings
+        if (!s.markGrid || picture) {
+            grid = LIST
+            highlighted = emptySet()
+            return
+        }
+        val tips = gridTips(state)
+        highlighted = tips.keys
+        val slots = listOf(15, 8, 29, 23, 36, 17, 9, 28)
+        val cells = mutableMapOf<String, NormRect>()
+        val keys = LIST.toMutableList()
+        tips.keys.forEachIndexed { index, key ->
+            val slot = slots[index]
+            val old = keys.indexOf(key)
+            if (old >= 0) keys[old] = keys[slot]
+            keys[slot] = key
+            val r = cell(slot % 7, slot / 7)
+            cells[key] = NormRect((r.left / W).toDouble(), (r.top / H).toDouble(), (r.width() / W).toDouble(), (r.height() / H).toDouble())
+        }
+        grid = keys
+        hud.prefetchSmall(tips.keys.toList())
+        val shade = when {
+            !s.markDim -> GridShade.OFF
+            s.seeThrough -> GridShade.DARK
+            else -> GridShade.LIGHT
+        }
+        marks.update(cells, tips, shade, style = s.markStyle)
+    }
+
     /** The pick screen of the game, only hinted at: our own shapes, no picture of the game. */
     private fun game(c: Canvas) {
         fun box(l: Float, t: Float, r: Float, b: Float, color: Long, radius: Float = 0f) {
@@ -272,7 +322,7 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
             val r = cell(col, row)
             box(r.left, r.top, r.right, r.bottom, 0xFF383844, 6f)
             // Quieter than the window: this is only the game behind it.
-            LIST.getOrNull(row * 7 + col)?.let { portrait(c, it, r, 120, "s") }
+            grid.getOrNull(row * 7 + col)?.let { portrait(c, it, r, if (it in highlighted) 255 else 150, "s") }
         }
     }
 

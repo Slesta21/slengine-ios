@@ -22,7 +22,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -33,7 +33,7 @@ import com.slesdrafts.slengine.service.GameWatch
 import com.slesdrafts.slengine.service.LiveOverlayService
 import com.slesdrafts.slengine.service.LiveReminderService
 import com.slesdrafts.slengine.ui.MainActions
-import com.slesdrafts.slengine.ui.MainScreen
+import com.slesdrafts.slengine.ui.MainContent
 import com.slesdrafts.slengine.ui.OwnRiskNotice
 import com.slesdrafts.slengine.ui.SlengineTheme
 import kotlinx.coroutines.launch
@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private var hasOverlayPermission by mutableStateOf(false)
     private var canSeeGame by mutableStateOf(false)
+    private var screenshotId by mutableStateOf(0)
     private var screenshotFeedback by mutableStateOf<String?>(null)
 
     private val overlayPermLauncher = registerForActivityResult(
@@ -48,7 +49,9 @@ class MainActivity : ComponentActivity() {
     ) {
         hasOverlayPermission = Settings.canDrawOverlays(this)
         // The user tapped "Start live" to get here: go on without a second tap.
-        if (hasOverlayPermission) startLiveFlow()
+        if (hasOverlayPermission) {
+            if (SlengineSessionStore.state.value.isLiveActive) showOverlay() else startLiveFlow()
+        }
     }
 
     private val notifPermLauncher = registerForActivityResult(
@@ -87,7 +90,7 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
             screenshotFeedback = try {
-                SlengineSessionStore.analyzeScreenshot(bmp)
+                SlengineSessionStore.analyzeScreenshot(bmp) { screenshotId++ }
             } finally {
                 if (!bmp.isRecycled) bmp.recycle()
             }
@@ -97,30 +100,38 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
+        screenshotId = savedInstanceState?.getInt("screenshotId") ?: 0
         SlengineSessionStore.init(this)
         hasOverlayPermission = Settings.canDrawOverlays(this)
 
         setContent {
-            val st by SlengineSessionStore.state.collectAsState()
+            val st by SlengineSessionStore.state.collectAsStateWithLifecycle()
             SlengineTheme(st.settings.english, st.settings.language) {
-                MainScreen(
+                MainContent(
+                    state = st,
                     hasOverlayPermission = hasOverlayPermission,
                     screenshotFeedback = screenshotFeedback,
                     actions = MainActions(
                         onRequestOverlayPermission = { openOverlayPermissionSettings() },
                         onStartLive = { startLiveFlow() },
+                        onShowOverlay = { showOverlay(); openGame() },
                         onStopLive = { LiveOverlayService.stop(this) },
                         onPickScreenshot = { screenshotPickerLauncher.launch("image/*") },
                         onOpenGame = { openGame() },
                         onOpenUrl = { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) },
                         onReminder = { setReminder(it) }
                     ),
-                    canSeeGame = canSeeGame
+                    screenshotId = screenshotId, canSeeGame = canSeeGame
                 )
                 OwnRiskNotice(onLeave = { finish() })
             }
         }
         if (savedInstanceState == null) startFromReminder(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("screenshotId", screenshotId)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -178,7 +189,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun showOverlay() {
+        startService(Intent(this, LiveOverlayService::class.java).setAction(LiveOverlayService.ACTION_SHOW))
+    }
+
     private fun startLiveFlow() {
+        screenshotFeedback = null
         if (!Settings.canDrawOverlays(this)) {
             openOverlayPermissionSettings()
             return

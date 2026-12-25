@@ -79,13 +79,24 @@ internal fun PageTitle(text: String, sub: String? = null) {
 }
 
 @Composable
-fun HistoryPage(drafts: List<SavedDraft>, onExample: () -> Unit, onOpen: (SavedDraft) -> Unit, onDelete: (Long) -> Unit) {
+fun HistoryPage(
+    drafts: List<SavedDraft>, live: Boolean, feedback: String?, onManual: () -> Unit, onScreenshot: () -> Unit,
+    onOpen: (SavedDraft) -> Unit, onDelete: (Long) -> Unit
+) {
     val en = LocalEnglish.current
     val lang = LocalLang.current
     Page {
         item("title") { PageTitle(t("Letzte Drafts", "Recent drafts"), if (drafts.isEmpty()) t("Fertige Drafts landen hier.", "Finished drafts are saved here.") else null) }
-        if (drafts.isEmpty()) item("empty") { ActionButton(t("Beispiel testen", "Try example"), Modifier.fillMaxWidth(), Glyph.Play, onClick = onExample) }
-        else item("sum") {
+        if (!live) item("tools") {
+            Section {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionButton(t("Von Hand", "Manual"), Modifier.weight(1f), Glyph.Hand, onClick = onManual)
+                    ActionButton(t("Screenshot", "Screenshot"), Modifier.weight(1f), Glyph.Camera, onClick = onScreenshot)
+                }
+                if (!feedback.isNullOrEmpty()) Text(feedback, color = SlesColors.TextSecondary)
+            }
+        }
+        if (drafts.isNotEmpty()) item("sum") {
             val acc = drafts.mapNotNull { teamAccuracy(it.history, TeamColor.BLUE) }
             Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Stat("Drafts", drafts.size.toString(), Modifier.weight(1f))
@@ -94,7 +105,7 @@ fun HistoryPage(drafts: List<SavedDraft>, onExample: () -> Unit, onOpen: (SavedD
             }
         }
         items(drafts, key = { it.timeMs }) { d ->
-            Section(Modifier.clickable { onOpen(d) }) {
+            Section(Modifier.clickable(enabled = !live) { onOpen(d) }) {
                 Hairline(Modifier.padding(bottom = 10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MapThumb(MapCatalog.mapForKey(d.mapKey), 34.dp)
