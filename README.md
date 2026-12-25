@@ -15,3 +15,6 @@ Native SwiftUI companion app & floating Picture-in-Picture (PiP) overlay for [Sl
 - In der App auf **Schwebendes Fenster** tippen und „Über anderen Apps einblenden“ erlauben.
 - Code in `android-app/`, Build über `.github/workflows/build-android-apk.yml` (nur `main` aktualisiert das Release).
 - `android-app/app/slengine-hobby.jks` ist ein Hobby-Signierschlüssel nur für die Direktinstallation (nicht für den Play Store).
+
+## License
+The code is public so you can read it and send pull requests. It is not open source: no redistribution without permission. See [LICENSE](LICENSE).
