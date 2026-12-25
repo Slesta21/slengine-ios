@@ -1062,7 +1062,7 @@ class FloatingHudView(
             topY = strip.bottom + dp(6f)
         }
         val bodyH = h - topY - pad
-        val leftW = (w - pad * 3f) * 0.51f
+        val leftW = (w - pad * 3f) * 0.44f
         val rightX = pad + leftW + pad
         val rightW = w - rightX - pad
 
@@ -1108,7 +1108,13 @@ class FloatingHudView(
             drawPickMessage(canvas, RectF(pad, top, pad + leftW, top + rowH), it)
         }
 
-        // ── RIGHT HALF: iOS `drawSlesdraftsOverlay` – eyebrow, white #1 hero card, #2–#4 cards ──
+        // One surface: thin lines instead of boxes.
+        hairline(canvas, pad, pad + leftW, topY + rowH + rowGap / 2f)
+        strokePaint.color = cHairline
+        strokePaint.strokeWidth = dp(0.8f)
+        canvas.drawLine(rightX - pad / 2f, topY, rightX - pad / 2f, topY + bodyH, strokePaint)
+
+        // ── RIGHT HALF: the best pick large, #2–#4 below ──
         val rightRect = RectF(rightX, topY, rightX + rightW, topY + bodyH)
         if (snap?.phase == DraftPhase.FINISHED) {
             drawFinishedSummaryPanel(canvas, rightRect, eval)
@@ -1154,7 +1160,7 @@ class FloatingHudView(
     ) {
         val eng = state.settings.english
         val isBanPhase = snap?.phase == DraftPhase.BAN
-        val hero = RectF(area.left, area.top, area.right, area.top + u(if (area.height() < u(310f)) 160f else 172f))
+        val hero = RectF(area.left, area.top, area.right, area.top + u(if (area.height() < u(310f)) 160f else 190f))
 
         // Same rule as iOS `pendingEvaluation`: keep old suggestions only for the same turn.
         val sameTurn = eval != null && snap != null && eval.mapKey == snap.mapKey &&
@@ -1163,7 +1169,6 @@ class FloatingHudView(
         val picks = if (!isBanPhase && sameTurn) eval!!.picks else emptyList()
 
         if (bans.isEmpty() && picks.isEmpty()) {
-            card(canvas, hero, u(18f), cElevated, cHairline)
             val (title, sub, calculating) = waiting()
             var tx = hero.left + u(16f)
             if (calculating) {
@@ -1204,9 +1209,8 @@ class FloatingHudView(
         val panel = if (motion.onTheWay("$id card")) RectF(g[0], g[1], g[2], g[3]) else null
         // What the row did not have comes up together with it.
         val below = if (panel != null) panel.top - hero.top else 0f
-        if (panel == null) card(canvas, hero, u(18f), cElevated, cHairline) else {
-            card(canvas, hero, u(18f), cSurface, cHairline)
-            card(canvas, panel, u(18f), cElevated, cHairline)
+        if (panel != null) {
+            card(canvas, panel, 0f, cBg, Color.TRANSPARENT)
             canvas.save()
             // A little more at the top: the head of the figure reaches over the edge.
             canvas.clipRect(panel.left, panel.top - u(6f), panel.right, panel.bottom)
@@ -1231,9 +1235,9 @@ class FloatingHudView(
                 textX = stage.right + u(6f)
             }
         } else {
-            val size = u(if (hasPartner) 66f else 88f)
+            val size = u(if (hasPartner) 72f else if (hero.height() > u(180f)) 112f else 88f)
             val iconTop = if (hasFooter) hero.top + (footerTop - hero.top - size) / 2f else hero.top + u(18f)
-            val icon = RectF(hero.left + u(14f), iconTop, hero.left + u(14f) + size, iconTop + size)
+            val icon = RectF(hero.left + u(8f), iconTop, hero.left + u(8f) + size, iconTop + size)
             movePortrait(canvas, "$id picture", topKey, topName, icon, u(18f), below)
             textX = icon.right + u(14f)
             if (hasPartner) {
@@ -1250,8 +1254,8 @@ class FloatingHudView(
             val gain = formatPoints(top!!.shownChance - teamBefore)
             textPaint.textAlign = Paint.Align.RIGHT
             textPaint.color = if (gain.startsWith("\u2212")) cRed else if (gain.startsWith("+")) cGreen else cWhite
-            textPaint.textSize = u(34f)
-            moveText(canvas, "$id number", gain, right, hero.top + u(39f), below)
+            textPaint.textSize = u(52f)
+            moveText(canvas, "$id number", gain, right, hero.top + u(50f), below)
             numberLeft = right - textPaint.measureText(gain) - u(10f)
         }
 
@@ -1264,17 +1268,17 @@ class FloatingHudView(
         val room = right - textX
         val named = state.settings.overlayNames
         var y: Float
-        if (!named) y = hero.top + u(62f)
+        if (!named) y = hero.top + u(80f)
         else if (hasPartner) {
             val names = listOf(topName, "+ ${top!!.partnerName}")
             fitTextSize(names.maxByOrNull { textPaint.measureText(it) }!!, room, u(23f), u(15f))
-            moveText(canvas, "$id name", ellipsize(names[0], room), textX, hero.top + u(65f), below)
-            moveText(canvas, "$id name2", ellipsize(names[1], room), textX, hero.top + u(90f), below)
-            y = hero.top + u(112f)
+            moveText(canvas, "$id name", ellipsize(names[0], room), textX, hero.top + u(78f), below)
+            moveText(canvas, "$id name2", ellipsize(names[1], room), textX, hero.top + u(102f), below)
+            y = hero.top + u(122f)
         } else {
-            fitTextSize(topName, room, u(31f), u(19f))
-            moveText(canvas, "$id name", ellipsize(topName, room), textX, hero.top + u(72f), below)
-            y = hero.top + u(95f)
+            fitTextSize(topName, room, u(36f), u(19f))
+            moveText(canvas, "$id name", ellipsize(topName, room), textX, hero.top + u(86f), below)
+            y = hero.top + u(108f)
         }
 
         // Up to two reasons, one per line.
@@ -1321,7 +1325,7 @@ class FloatingHudView(
         class Alt(val key: String, val name: String, val partnerKey: String?, val partnerName: String?, val value: String, val valueColor: Int, val reason: String, val replies: List<String>)
         val altCount = if (list.height() < u(150f)) 2 else 3
         val alts: List<Alt> = if (isBanPhase) {
-            bans.drop(1).take(altCount).map { Alt(it.key, it.displayName, null, null, "", cRed, it.reason, emptyList()) }
+            bans.drop(1).take(altCount).map { Alt(it.key, it.displayName, null, null, "", cRed, it.reason.takeIf { r -> r != bans.first().reason } ?: "", emptyList()) }
         } else {
             picks.drop(1).take(altCount).map {
                 val v = com.slesdrafts.slengine.model.pointsOf(picks, it, teamBefore)
@@ -1331,7 +1335,7 @@ class FloatingHudView(
             }
         }
         if (alts.isEmpty() || list.height() < u(80f)) return
-        card(canvas, list, u(18f), cSurface, cHairline)
+        hairline(canvas, list.left + u(8f), list.right - u(8f), list.top)
         val rowH = list.height() / alts.size
         // One brawler, one identity: alone or with a partner it is the same suggestion that stays or moves.
         val taken = hashSetOf(if (isBanPhase) bans.first().key else picks.first().key)
@@ -1367,7 +1371,7 @@ class FloatingHudView(
             if (alt.partnerKey != null) {
                 val p2 = RectF(p1.right - u(6f), p1.top, p1.right - u(6f) + s, p1.bottom)
                 if (!motion.onTheWay("$id card")) moving.add {
-                    fillPaint.color = cSurface
+                    fillPaint.color = cBg
                     canvas.drawRoundRect(RectF(p2.left - u(2.5f), p2.top - u(2.5f), p2.right + u(2.5f), p2.bottom + u(2.5f)), u(13f), u(13f), fillPaint)
                 }
                 movePortrait(canvas, "$id second", alt.partnerKey, alt.partnerName ?: "?", p2, u(11f))
@@ -1451,14 +1455,6 @@ class FloatingHudView(
 
     /** Below the pick: what the other team most likely takes next, and the strongest counter that is still free. */
     private fun drawHeroFooter(canvas: Canvas, r: RectF, replies: List<String>, activeTeam: TeamColor?, counter: com.slesdrafts.slengine.model.DangerWarning?) {
-        fillPaint.color = Color.parseColor("#B30C0C0C")
-        canvas.save()
-        clipPath.reset()
-        val q = u(18f)
-        clipPath.addRoundRect(r, floatArrayOf(0f, 0f, 0f, 0f, q, q, q, q), Path.Direction.CW)
-        canvas.drawPath(clipPath, fillPaint)
-        canvas.restore()
-        hairline(canvas, r.left, r.right, r.top)
         val cy = r.centerY()
         val base = cy + u(5.5f)
         val d = u(29f)
@@ -1470,13 +1466,16 @@ class FloatingHudView(
         val next = if (activeTeam == TeamColor.RED) tx("Ihr danach", "You next") else tx("Gegner danach", "Enemy next")
         val word = tx("kontert", "counters")
         val cost = counter?.let { formatPoints(-abs(it.costPoints) / 100.0) } ?: ""
-        val left = r.left + u(14f)
+        val left = r.left + u(8f)
         val right = r.right - u(14f)
         val nextW = if (replies.isEmpty()) 0f else textPaint.measureText(next) + gap + replies.size * (d + u(4f))
         fun counterW(withWord: Boolean) = if (counter == null) 0f else d + gap + (if (withWord) textPaint.measureText(word) else u(9f)) + gap +
             (if (counter.ownKey != null) d + gap else 0f) + textPaint.measureText(cost)
         val both = replies.isNotEmpty() && counter != null
+        // Measured before anything is drawn: a portrait that is still loading writes its initials and changes the text size.
         val withWord = nextW + counterW(true) + (if (both) u(20f) else 0f) <= right - left
+        val counterLeft = right - counterW(withWord)
+        val wordW = textPaint.measureText(word)
 
         if (replies.isNotEmpty()) {
             textPaint.color = cLightMuted
@@ -1495,7 +1494,7 @@ class FloatingHudView(
             }
         }
         if (counter != null) {
-            var x = if (both) right - counterW(withWord) else left
+            var x = if (both) counterLeft else left
             if (both) {
                 strokePaint.color = cHairline
                 strokePaint.strokeWidth = dp(0.8f)
@@ -1508,7 +1507,7 @@ class FloatingHudView(
             textPaint.color = cLightMuted
             if (withWord) {
                 say(canvas, word, x, base, textPaint)
-                x += textPaint.measureText(word) + gap
+                x += wordW + gap
             } else {
                 strokePaint.color = cLightMuted
                 strokePaint.strokeWidth = dp(1.3f)
@@ -1606,7 +1605,6 @@ class FloatingHudView(
 
         val padX = u(14f)
         val box = RectF(rect)
-        card(canvas, box, u(18f), cSurface, cHairline)
         val innerW = box.width() - padX * 2f
         val top = box.top + u(14f)
 
@@ -1697,29 +1695,28 @@ class FloatingHudView(
         mySlotIdx: Int?,
         historyByKey: Map<String, PickHistoryEntry>
     ) {
-        card(canvas, rect, dp(11f), if (isActiveTurn) cElevated else cSurface, if (isActiveTurn) Color.parseColor("#4DFFFFFF") else cHairline)
-
         val eng = state.settings.english
-        textPaint.textAlign = Paint.Align.CENTER
+        textPaint.textAlign = Paint.Align.LEFT
         textPaint.color = accent
-        textPaint.textSize = dp(9f)
-        val labelX = rect.left + dp(14f)
+        textPaint.textSize = dp(11f)
+        val labelY = rect.top + dp(13f)
         val teamLabel = if (accent == cBlue) (if (eng) L("BLUE") else "BLAU") else (if (eng) L("RED") else "ROT")
-        // Longer words in other languages get smaller instead of touching the edge or the first pick.
-        textPaint.textSize *= minOf(1f, dp(21f) / textPaint.measureText(teamLabel))
-        say(canvas, teamLabel,
-            labelX, rect.centerY() - dp(1f), textPaint)
+        // Longer words in other languages get smaller instead of touching the bans.
+        fitTextSize(teamLabel, dp(62f), dp(11f), dp(8f))
+        say(canvas, teamLabel, rect.left, labelY, textPaint)
+        val labelW = textPaint.measureText(teamLabel)
         if (isFirstPick) {
             textPaint.color = cMuted
             textPaint.textSize = dp(9f)
-            say(canvas, "FP", labelX, rect.centerY() + dp(10f), textPaint)
+            say(canvas, "FP", rect.left + labelW + dp(5f), labelY, textPaint)
         }
 
-        val contentLeft = rect.left + dp(28f)
+        val contentLeft = rect.left
+        val headH = dp(21f)
         if (isBanPhase) {
             // Big bans during Ban Phase!
-            val banSize = min(dp(52f), (rect.width() - dp(44f)) / 3f - dp(4f))
-            val by = rect.centerY() - banSize / 2f
+            val banSize = min(dp(56f), min(rect.height() - headH - dp(4f), rect.width() / 3f - dp(6f)))
+            val by = rect.top + headH + dp(2f)
             for (i in 0 until 3) {
                 val bx = contentLeft + i * (banSize + dp(6f))
                 val r = RectF(bx, by, bx + banSize, by + banSize)
@@ -1738,12 +1735,10 @@ class FloatingHudView(
             return
         }
 
-        // 3 Pick Portraits + small Ban column on right
-        val banColW = dp(30f)
-        val picksAvailW = rect.right - contentLeft - banColW - dp(8f)
-        val gap = dp(5f)
-        val pickSize = min(dp(50f), min(rect.height() - dp(22f), (picksAvailW - gap * 2f) / 3f))
-        val py = rect.top + (rect.height() - pickSize - dp(12f)) / 2f
+        // Three picks, the small bans above them on the right
+        val gap = dp(6f)
+        val pickSize = min(dp(58f), min(rect.height() - headH - dp(11f), (rect.width() - gap * 2f) / 3f))
+        val py = rect.top + headH + dp(1f)
 
         for (i in 0 until 3) {
             val px = contentLeft + i * (pickSize + gap)
@@ -1765,7 +1760,7 @@ class FloatingHudView(
                         val br = pickSize * 0.21f
                         val cx = sRect.right - br * 0.85f
                         val cyB = sRect.top + br * 0.55f
-                        fillPaint.color = if (isActiveTurn) cElevated else cSurface
+                        fillPaint.color = cBg
                         canvas.drawCircle(cx, cyB, br + dp(2f), fillPaint)
                         drawRound(canvas, better, cx, cyB, br, cGreen)
                     }
@@ -1798,12 +1793,10 @@ class FloatingHudView(
             }
         }
 
-        // Small vertical ban stack on right side of row
-        val banX = rect.right - banColW - dp(4f)
-        val miniS = min(dp(27f), (rect.height() - dp(10f)) / 3f)
-        val banStartY = rect.centerY() - (miniS * 3f + dp(4f)) / 2f
+        val miniS = dp(19f)
+        val banX = rect.right - miniS * 3f - dp(6f)
         for (i in 0 until 3) {
-            val br = RectF(banX, banStartY + i * (miniS + dp(2f)), banX + miniS, banStartY + i * (miniS + dp(2f)) + miniS)
+            val br = RectF(banX + i * (miniS + dp(3f)), rect.top, banX + i * (miniS + dp(3f)) + miniS, rect.top + miniS)
             if (i < bans.size) {
                 val k = BrawlerCatalog.canonicalKey(bans[i])
                 drawRoundedBitmap(canvas, portrait(k), br, dp(5f), cBg, k.take(2))
@@ -1823,9 +1816,9 @@ class FloatingHudView(
     private fun drawPickMessage(canvas: Canvas, r: RectF, h: PickHistoryEntry) {
         val layer = canvas.saveLayerAlpha(r.left - dp(1f), r.top - dp(1f), r.right + dp(1f), r.bottom + dp(1f), keepFading())
         val eng = state.settings.english
-        card(canvas, r, dp(11f), cElevated, if (h.team == TeamColor.BLUE) cBlue else cRed)
+        card(canvas, r, 0f, cBg, Color.TRANSPARENT)
         val name = BrawlerCatalog.displayName(h.brawlerKey)
-        val stage = RectF(r.left + dp(4f), r.top + dp(5f), r.left + dp(78f), r.bottom - dp(1f))
+        val stage = RectF(r.left, r.top + dp(3f), r.left + dp(70f), r.bottom - dp(1f))
         drawFigure(canvas, h.brawlerKey, name, stage)
         val x = stage.right + dp(6f)
         val room = r.right - dp(10f) - x
@@ -1849,9 +1842,11 @@ class FloatingHudView(
             val label = tx("Besser: ", "Better: ").trim()
             textPaint.color = cLightMuted
             textPaint.textSize = dp(11.5f)
-            say(canvas, label, x, y, textPaint)
             val rad = dp(10f)
-            val cx = x + textPaint.measureText(label) + dp(5f) + rad
+            // The green ring says "better" on its own when a long name needs the room.
+            val worded = !state.settings.overlayNames || textPaint.measureText(label + BrawlerCatalog.displayName(better)) + rad * 2f + dp(12f) <= room
+            if (worded) say(canvas, label, x, y, textPaint)
+            val cx = x + (if (worded) textPaint.measureText(label) + dp(5f) else 0f) + rad
             drawRound(canvas, better, cx, y - dp(4f), rad, cGreen)
             if (state.settings.overlayNames) {
             textPaint.textAlign = Paint.Align.LEFT
