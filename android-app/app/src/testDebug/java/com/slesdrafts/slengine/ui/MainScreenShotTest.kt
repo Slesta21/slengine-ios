@@ -117,6 +117,17 @@ class MainScreenShotTest {
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideStart() = shot("tablet-quer-start", OverlayHudState(), "Live-Draft")
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideSettings() = shot("tablet-quer-einst", OverlayHudState(account = account), "Einstellungen", tab = Tab.Settings)
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideOverlay() = shot("tablet-quer-overlay", OverlayHudState(), "Verhalten", tab = Tab.Overlay)
+    /** The label stands under exactly one look: Island on phones, also held sideways, Classic on tablets. */
+    private fun recommended(name: String, style: String, other: String) {
+        language("it") { shot(name, OverlayHudState(settings = SlengineSettings().withLanguage("it")), "Consigliato", tab = Tab.Overlay) }
+        val tag = rule.onAllNodesWithText("Consigliato", substring = true).fetchSemanticsNodes()
+        assertEquals(1, tag.size)
+        val text = tag.single().config.toString()
+        assertTrue(text, text.contains(style) && !text.contains(other))
+    }
+    @Test @Config(qualifiers = "sw400dp-w400dp-h1500dp-xhdpi") fun recommendedPhone() = recommended("stile-telefono", "Isola", "Classico")
+    @Test @Config(qualifiers = "sw800dp-w800dp-h1500dp-hdpi") fun recommendedTablet() = recommended("stile-tablet", "Classico", "Isola")
+
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideHistory() = shot("tablet-quer-verlauf", OverlayHudState(savedDrafts = saved()), "Letzte Drafts", tab = Tab.History)
     @Test @Config(qualifiers = "w800dp-h1280dp-hdpi") fun tabletStart() = shot("tablet-start", OverlayHudState(), "Live-Draft")
     @Test fun start() = shot("start", OverlayHudState(snapshot = draft(0, 0, 0)), "Live-Draft")

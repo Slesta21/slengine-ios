@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -259,6 +260,10 @@ private fun Modifier.choice(selected: Boolean): Modifier {
     return clip(shape).then(if (selected) Modifier.border(2.dp, SlesColors.TextPrimary, shape) else Modifier)
 }
 
+/** Classic shows the most; on a phone it covers too much of the grid. */
+@Composable
+private fun recommendedStyle() = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) OverlayStyle.KLASSISCH else OverlayStyle.INSEL
+
 /** One look: the whole screen with the window on it, what it is good for, and whether it is on. */
 @Composable
 private fun LookCard(settings: SlengineSettings, s: OverlayStyle, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
@@ -268,6 +273,7 @@ private fun LookCard(settings: SlengineSettings, s: OverlayStyle, selected: Bool
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(t(s.labelDe, s.labelEn), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(purpose(s), color = SlesColors.TextSecondary, fontSize = 12.5.sp, maxLines = 1)
+                if (s == recommendedStyle()) TagLabel(Tag.Recommended)
             }
             Chosen(selected)
         }
