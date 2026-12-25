@@ -183,7 +183,7 @@ final class SlengineAPIClient {
             latencyMs: Int((Date().timeIntervalSince(start) * 1000.0).rounded())
         )
         // Without the ban plans (no connection for a moment) the answer is not kept: the next look asks again.
-        if draft.phase != .ban || !evaluation.bans.isEmpty { storeEvalCache(key: cacheKey, evaluation: evaluation) }
+        if draft.phase != .ban || !evaluation.banRecommendations.isEmpty { storeEvalCache(key: cacheKey, evaluation: evaluation) }
         return evaluation
     }
 
