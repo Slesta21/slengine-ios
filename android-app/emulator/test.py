@@ -533,10 +533,11 @@ def _():
             m = len(lines("grid marks: ")) - m
             if m:
                 raise SystemExit(f"The marks flicker: they changed {m} times on a still screen")
-            places = [tuple(map(int, re.search(r"best at (\d+),(\d+)", l).groups())) for l in seen]
-            bx, by = places[-1]
-            if any(abs(x - bx) > 60 or abs(y - by) > 60 for x, y in places):
-                raise SystemExit(f"Another brawler was marked first: {places}")
+            # By name: while the screen still turns, the same brawler lies elsewhere.
+            names = [set(re.search(r"\((.*?)\) best at", l).group(1).split(", ")) for l in seen]
+            if any(k - names[-1] for k in names):
+                raise SystemExit(f"Another brawler was marked first: {seen}")
+            bx, by = map(int, re.search(r"best at (\d+),(\d+)", seen[-1]).groups())
             t = touches()
             sh(f"input tap {bx} {by}"); time.sleep(1)
             if touches() != t + 1:

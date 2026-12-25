@@ -847,7 +847,7 @@ class LiveOverlayService : Service() {
         markCount = at.size
         val best = at.minByOrNull { gridTipsNow.getValue(it.key).rank }?.value
         android.util.Log.i("SlengineLive", "grid marks: $markCount" + (best?.let {
-            " best at ${((it.x + it.width / 2) * recordedScreen.first).toInt()},${((it.y + it.height / 2) * recordedScreen.second).toInt()}"
+            " (${at.keys.joinToString()}) best at ${((it.x + it.width / 2) * recordedScreen.first).toInt()},${((it.y + it.height / 2) * recordedScreen.second).toInt()}"
         } ?: ""))
     }
 
@@ -938,7 +938,7 @@ class LiveOverlayService : Service() {
         val finder = gridFinder ?: GridFinder(assets.open("grid-ref.json").bufferedReader().use { it.readText() }).also { gridFinder = it }
         gridArea = finder.grid(areas, frameBuffer.width, frameBuffer.height)
         val button = if (state.settings.markDim) finder.dividerButton(frameBuffer, areas) else null
-        val tips = gridTips(state)
+        val tips = if (tipsBelong(state.snapshot, tracker.currentMapInfo?.key, analysis.isBanPhase, analysis.isPickPhase)) gridTips(state) else emptyMap()
         val by = frameScroll - foundScroll
         val dx = frameScrollX - foundScrollX
         foundScroll = frameScroll
@@ -1363,6 +1363,8 @@ class LiveOverlayService : Service() {
         p.width = w
         p.height = h
         moveAnimator?.cancel()
+        // Places found in the old format are wrong in the new one.
+        followed.clear()
         clearMarks()
         draftAreas = null
         val (startX, startY) = startPosition(w, h)
