@@ -89,8 +89,13 @@ def need(pattern, wait=20):
 
 def bar_top():
     """Where the floating bar begins; what lies below it cannot be tapped. None without the bar (dialogs, other apps)."""
-    p = all_of("History")
-    return min(y for _, y in p) - 130 if p and all_of("Settings") and all_of("Overlay") else None
+    ys, names = [], set()
+    for n in nodes():  # one picture of the screen: asked three times, a slow emulator once gave no answer in between
+        t = n.get("text") or ""
+        names.add(t)
+        if t == "History":
+            ys.append(sum(list(map(int, re.findall(r"\d+", n.get("bounds"))))[1::2]) // 2)
+    return min(ys) - 130 if ys and {"Settings", "Overlay"} <= names else None
 
 
 def drag(y0, y1):
@@ -436,7 +441,10 @@ def to(text, tab):
     tap(tab)
     for _ in range(20):
         # The last hit: the page may name the same thing further up, too.
-        top = bar_top() or 2100
+        top = bar_top()
+        if top is None:  # this page always has the bar: not drawn yet, or no answer
+            time.sleep(1)
+            continue
         hits = settled(lambda: [p for p in all_of(text) if p[1] < top])
         if hits:
             return max(hits, key=lambda p: p[1])
@@ -485,7 +493,11 @@ def _():
         app()
         tap("Overlay")
         x, y = to("Tap through", "Behavior")[:2]
+        before = bool(all_of("Transparency"))  # stands below the switch only while it is on
         sh(f"input tap {x} {y}"); time.sleep(1)
+        drag(1400, 1000)
+        now = bool(all_of("Transparency"))
+        print(f"  switch at {x},{y}, bar at {bar_top()}, on: {before} -> {now}")
         screen("phone-pick-gemgrab-gemfort-hover.jpg", 6)
 
     screen("phone-pick-gemgrab-gemfort-hover.jpg", 6)
