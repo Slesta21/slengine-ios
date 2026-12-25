@@ -1,5 +1,6 @@
 package com.slesdrafts.slengine.engine
 
+import com.slesdrafts.slengine.model.L
 import com.slesdrafts.slengine.model.BanRecommendation
 import com.slesdrafts.slengine.model.BrawlerCatalog
 import com.slesdrafts.slengine.model.BrawlerRole
@@ -9,6 +10,7 @@ import com.slesdrafts.slengine.model.DraftPhase
 import com.slesdrafts.slengine.model.DraftSnapshot
 import com.slesdrafts.slengine.model.MapCatalog
 import com.slesdrafts.slengine.model.MatchupSummary
+import com.slesdrafts.slengine.model.MatchupCell
 import com.slesdrafts.slengine.model.PickGrade
 import com.slesdrafts.slengine.model.PickHistoryEntry
 import com.slesdrafts.slengine.model.PickRecommendation
@@ -29,6 +31,8 @@ import java.util.concurrent.TimeUnit
 object SlengineApiClient {
     private const val ENGINE_URL = "https://slesdrafts.com/.netlify/functions/bs-slengine"
     private const val SKELETON_URL = "https://slesdrafts.com/.netlify/functions/bs-slengine?skelett=1"
+    /** The plan the server renews by itself, the same one the website and iOS show. */
+    private const val SERVER_BAN_PLANS_URL = "https://slesdrafts.com/.netlify/functions/bs-live-muster?banplan=1"
     private const val BAN_PLANS_URL = "https://slesdrafts.com/assets/ban-plaene.json"
 
     private val client = OkHttpClient.Builder()
@@ -77,25 +81,37 @@ object SlengineApiClient {
     suspend fun loadBanPlansIfNeeded() = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         if (now - banPlansLoadedAtMs < 3_600_000L && cachedBanPlans.isNotEmpty()) return@withContext
-        try {
-            val req = Request.Builder().url(BAN_PLANS_URL).build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext
-                val body = resp.body?.string() ?: return@withContext
-                val pObj = JSONObject(body).optJSONObject("p") ?: return@withContext
-                val keys = pObj.keys()
-                while (keys.hasNext()) {
-                    val mapKey = keys.next()
-                    val entryObj = pObj.optJSONObject(mapKey) ?: continue
-                    cachedBanPlans[mapKey] = BanPlanMap(
-                        a = parseBanSide(entryObj.optJSONObject("a")),
-                        b = parseBanSide(entryObj.optJSONObject("b"))
-                    )
+        // As on the website: the plan on the server and the one of the last build, the newer one counts.
+        val files = listOf(SERVER_BAN_PLANS_URL, BAN_PLANS_URL).mapNotNull { url ->
+            try {
+                client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                    if (resp.isSuccessful) JSONObject(resp.body?.string().orEmpty()) else null
                 }
-                banPlansLoadedAtMs = now
+            } catch (_: Exception) {
+                null
             }
-        } catch (_: Exception) {
         }
+        val plans = parseBanPlans(newerBanPlan(files) ?: return@withContext)
+        if (plans.isEmpty()) return@withContext
+        cachedBanPlans.putAll(plans)
+        banPlansLoadedAtMs = now
+    }
+
+    /** The server wraps the file in "plan". */
+    private fun newerBanPlan(files: List<JSONObject>): JSONObject? =
+        files.map { it.optJSONObject("plan") ?: it }.filter { (it.optJSONObject("p")?.length() ?: 0) > 0 }.maxByOrNull { it.optString("erstellt") }
+
+    private fun parseBanPlans(file: JSONObject): Map<String, BanPlanMap> {
+        val maps = file.optJSONObject("p") ?: return emptyMap()
+        return maps.keys().asSequence().mapNotNull { key ->
+            maps.optJSONObject(key)?.let { key to BanPlanMap(parseBanSide(it.optJSONObject("a")), parseBanSide(it.optJSONObject("b"))) }
+        }.toMap()
+    }
+
+    internal fun bansFrom(files: List<String>, draft: DraftSnapshot): List<BanRecommendation> {
+        cachedBanPlans.clear()
+        newerBanPlan(files.map { JSONObject(it) })?.let { cachedBanPlans.putAll(parseBanPlans(it)) }
+        return banRecommendations(draft, true)
     }
 
     private fun parseBanSide(obj: JSONObject?): BanPlanSide? {
@@ -131,7 +147,7 @@ object SlengineApiClient {
             val pp = item.roh * 100.0
             val ratePct = Math.round(item.pg * 100.0).toInt()
             val reason = if (english) {
-                String.format(Locale.US, "+%.1f pts · Enemy bans %d%%", pp, ratePct)
+                L(String.format(Locale.US, "+%.1f pts · Enemy bans %d%%", pp, ratePct))
             } else {
                 String.format(Locale.GERMANY, "+%.1f Pkt · Gegner bannt %d%%", pp, ratePct)
             }
@@ -147,14 +163,15 @@ object SlengineApiClient {
         p11Keys: Set<String> = emptySet(),
         favoriteKeys: Set<String> = emptySet()
     ): SlengineEvaluation = withContext(Dispatchers.IO) {
+        val activeTeam = draft.currentTurnTeam
+        // The lists themselves are part of the key: with their size alone, swapping one favourite kept the old answer.
+        val pool = PickPool.of(settings, p11Keys, favoriteKeys)?.takeIf { PickPool.appliesTo(draft, activeTeam) }
         val cacheKey = buildString {
-            append(draft.changeSignature)
-            append("|").append(settings.style.apiValue)
-            append("|").append(settings.model)
+            append(draft.changeSignature).append(draft.myBlueSlot)
+            append("|").append(settings.model).append(settings.factors).append(settings.language)
             append("|").append(settings.rankBlue).append(":").append(settings.rankRed)
-            append("|").append(settings.english)
-            append("|").append(settings.onlyPower11).append(":").append(p11Keys.size)
-            append("|").append(settings.onlyFavorites).append(":").append(favoriteKeys.size)
+            append("|").append(settings.language)
+            append("|").append(pool)
         }
         val now = System.currentTimeMillis()
         evalCache[cacheKey]?.let { hit ->
@@ -165,13 +182,15 @@ object SlengineApiClient {
             loadBanPlansIfNeeded()
         }
 
-        val activeTeam = draft.currentTurnTeam
         val activeSide = if (activeTeam == TeamColor.RED) "b" else "a"
-        val root = fetchGet(getUrl(draft, activeSide, settings))
+        val root = fetchGet(getUrl(draft, activeSide, settings, pool?.askFor.orEmpty()))
         val result = parseGetResponse(root, draft, activeTeam, settings, p11Keys, favoriteKeys)
 
-        if (evalCache.size > 32) evalCache.clear()
-        evalCache[cacheKey] = CachedEval(result, now)
+        // Without the ban plans (no connection for a moment) the answer is not kept: the next look asks again.
+        if (draft.phase != DraftPhase.BAN || result.bans.isNotEmpty()) {
+            if (evalCache.size > 32) evalCache.clear()
+            evalCache[cacheKey] = CachedEval(result, now)
+        }
         result
     }
 
@@ -180,7 +199,7 @@ object SlengineApiClient {
      * (Build 816): `bs-slengine?map&erst&a&b&bans&seite&ra&rb&modell&stil&fak&n&voll=1`.
      * It answers with chance, vorschlaege (sieg, jetzt, linie), sicher and matchups.
      */
-    internal fun getUrl(draft: DraftSnapshot, side: String, settings: SlengineSettings): String {
+    internal fun getUrl(draft: DraftSnapshot, side: String, settings: SlengineSettings, alsoRate: List<String> = emptyList()): String {
         val url = StringBuilder(ENGINE_URL)
         fun q(name: String, value: String) {
             url.append(if (url.contains('?')) '&' else '?')
@@ -195,10 +214,12 @@ object SlengineApiClient {
         if (settings.rankBlue > 0) q("ra", settings.rankBlue.toString())
         if (settings.rankRed > 0) q("rb", settings.rankRed.toString())
         q("modell", if (settings.model == "pro") "pro" else "ranked")
-        q("stil", settings.style.apiValue)
-        q("fak", "111111")
+        q("stil", "zahlen")
+        q("fak", settings.factors)
         q("n", "40")
         q("voll", "1")
+        if (alsoRate.isNotEmpty()) q("auch", alsoRate.joinToString(","))
+        q("lang", if (settings.english) "en" else "de")
         return url.toString()
     }
 
@@ -243,49 +264,42 @@ object SlengineApiClient {
         var picks: List<PickRecommendation> = emptyList()
         var p11LostPoints: Double? = null
         var p11SkippedBest: String? = null
+        val pool = PickPool.of(settings, p11Keys, favoriteKeys)?.takeIf { PickPool.appliesTo(draft, activeTeam) }
+        var poolMissed = false
 
         if (draft.totalPicks < 6) {
             val fullMeta = extractRecommendations(
                 entry = JSONObject().put("v", root.optJSONArray("vorschlaege") ?: JSONArray()),
-                limit = 60,
+                limit = 100,
                 activeSide = activeSide,
                 isDoublePick = draft.isDoublePickTurn,
                 usedKeys = usedKeys
             )
             var working = fullMeta
 
-            // Turn-aware personal P11 / Favorites filter (ONLY on YOUR own pick turn when slot is known!)
-            val wantP11 = settings.onlyPower11 && p11Keys.isNotEmpty()
-            val wantFav = settings.onlyFavorites && favoriteKeys.isNotEmpty()
-            val isPersonalTurn = (activeTeam == TeamColor.BLUE) && (draft.myBlueSlot == null || draft.isMyOwnPickTurn)
-
-            if ((wantP11 || wantFav) && isPersonalTurn) {
-                val allowedPool = when {
-                    wantP11 && wantFav -> {
-                        val inter = p11Keys.intersect(favoriteKeys)
-                        if (inter.isEmpty()) favoriteKeys else inter
-                    }
-                    wantFav -> favoriteKeys
-                    else -> p11Keys
-                }
-                val bestOverall = fullMeta.firstOrNull()
-                val filteredOnly = fullMeta.filter { BrawlerCatalog.canonicalKey(it.key) in allowedPool }
-                if (bestOverall != null && filteredOnly.isNotEmpty() && bestOverall.key != filteredOnly.first().key) {
-                    val diff = ((bestOverall.winChance - filteredOnly.first().winChance) * 100.0).coerceAtLeast(0.0)
-                    if (diff >= 0.3) {
-                        p11LostPoints = diff
-                        p11SkippedBest = bestOverall.displayName
+            if (pool != null) {
+                val own = fullMeta.filter { it.key in pool.keys }
+                val best = fullMeta.firstOrNull()
+                if (own.isEmpty()) {
+                    // Nothing in the window would leave the player alone while the timer runs: best of all, clearly marked.
+                    poolMissed = fullMeta.isNotEmpty()
+                } else {
+                    working = own
+                    if (best != null && best.key != own.first().key) {
+                        val diff = ((best.winChance - own.first().winChance) * 100.0).coerceAtLeast(0.0)
+                        if (diff >= 0.3) {
+                            p11LostPoints = diff
+                            p11SkippedBest = best.displayName
+                        }
                     }
                 }
-                // iOS 33e9be4: strict, even when empty (no silent fallback to the full meta under a "P11" label).
-                working = filteredOnly
             }
 
             // Official `lvPaare` Duo-Pick pairing at Picks 2+3 and Picks 4+5
             if (draft.isDoublePickTurn && activeTeam != null) {
                 val teamPicks = if (activeTeam == TeamColor.BLUE) draft.bluePicks else draft.redPicks
                 val isFP = activeTeam == draft.firstPick
-                val partnerPool = if (isPersonalTurn && (wantP11 || wantFav) && draft.myBlueSlot != null) {
+                val partnerPool = if (pool != null && draft.myBlueSlot != null) {
                     fullMeta
                 } else {
                     working
@@ -310,25 +324,24 @@ object SlengineApiClient {
             matchups = extractMatchups(mu, activeSide),
             dangerWarning = extractThreat(mu, usedKeys),
             p11LostWinPoints = p11LostPoints,
-            p11SkippedBestName = p11SkippedBest
+            p11SkippedBestName = p11SkippedBest,
+            pool = pool,
+            poolMissed = poolMissed
         )
     }
 
     /** Chess-style pick grade: the picked brawler against the suggestions before the pick. */
     suspend fun gradePick(
         beforeDraft: DraftSnapshot,
+        afterDraft: DraftSnapshot,
         pickedKey: String,
         team: TeamColor,
         pickNumber: Int,
-        settings: SlengineSettings
+        settings: SlengineSettings,
+        comfortKeys: Set<String> = emptySet()
     ): PickHistoryEntry? = withContext(Dispatchers.IO) {
         try {
             val side = if (team == TeamColor.RED) "b" else "a"
-            val afterDraft = if (team == TeamColor.BLUE) {
-                beforeDraft.copy(bluePicks = beforeDraft.bluePicks + pickedKey)
-            } else {
-                beforeDraft.copy(redPicks = beforeDraft.redPicks + pickedKey)
-            }
             val before = fetchGet(getUrl(beforeDraft, side, settings))
             val afterSide = if (afterDraft.currentTurnTeam == TeamColor.RED) "b" else "a"
             val after = fetchGet(getUrl(afterDraft, afterSide, settings))
@@ -363,9 +376,9 @@ object SlengineApiClient {
             }
             if (pickedWert == null) pickedWert = arr.optJSONObject(arr.length() - 1)?.optDouble("sieg", bestWert)
 
-            val lossPoints = ((bestWert - (pickedWert ?: bestWert)) * 100.0).coerceAtLeast(0.0)
-            val leadOverSecond = ((bestWert - secondWert) * 100.0).coerceAtLeast(0.0)
-            val grade = PickGrade.classify(lossPoints, leadOverSecond, pickedRank)
+            val loss = (bestWert - (pickedWert ?: bestWert)).coerceAtLeast(0.0)
+            val gap = (bestWert - secondWert).coerceAtLeast(0.0)
+            val grade = PickGrade.classify(loss, gap, pickedRank, team == TeamColor.BLUE && canonPicked in comfortKeys)
             val deltaPoints = (pAfterTeam - pBeforeTeam) * 100.0
 
             PickHistoryEntry(
@@ -375,7 +388,9 @@ object SlengineApiClient {
                 grade = grade,
                 rank = pickedRank,
                 deltaPoints = deltaPoints,
-                betterKey = if (bestKey != null && bestKey != canonPicked && lossPoints >= 1.8) bestKey else null
+                betterKey = if (bestKey != null && bestKey != canonPicked && loss >= 0.03) bestKey else null,
+                loss = loss,
+                blueChanceAfter = pAfterBlue
             )
         } catch (_: Exception) {
             null
@@ -422,7 +437,10 @@ object SlengineApiClient {
             result.add(
                 rec.copy(
                     partnerKey = partner,
-                    partnerName = BrawlerCatalog.displayName(partner)
+                    partnerName = BrawlerCatalog.displayName(partner),
+                    // The server counted its own partner; for another one add what that brawler brings alone.
+                    chanceAfter = if (partner == rec.partnerKey) rec.chanceAfter else null,
+                    nextPicks = if (partner == rec.partnerKey) rec.nextPicks else emptyList()
                 )
             )
         }
@@ -474,12 +492,23 @@ object SlengineApiClient {
                     rawScore = item.optDouble("wert", sieg),
                     partnerKey = partner,
                     partnerName = partner?.let { BrawlerCatalog.displayName(it) },
-                    instantDelta = (jetzt - sieg) * 100.0
+                    instantDelta = (jetzt - sieg) * 100.0,
+                    reasons = item.optJSONArray("gr").objects().filter { it.optInt("p") == 1 }.map { it.optString("x") },
+                    counterPlaces = item.optInt("kt", 0),
+                    lastPickDanger = item.optJSONObject("gefahr")?.let { g ->
+                        val k = BrawlerCatalog.canonicalKey(g.optString("k"))
+                        DangerWarning(k, BrawlerCatalog.displayName(k), g.optDouble("p", 0.0) * 100.0)
+                    },
+                    chanceAfter = item.optDouble(if (partner != null) "nachP" else "nach").takeIf { !it.isNaN() },
+                    nextPicks = item.optJSONArray("linie").objects().drop(if (partner != null) 1 else 0).take(2)
+                        .map { BrawlerCatalog.canonicalKey(it.optString("k")) to (it.optString("s") == activeSide) }
                 )
             )
         }
         return out
     }
+
+    private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
 
     /** `matchups` of the GET answer: mx[i][j] is the logit of our pick i against their pick j. */
     private fun extractMatchups(m: JSONObject?, side: String): MatchupSummary? {
@@ -512,7 +541,7 @@ object SlengineApiClient {
             val s = if (pts >= 0) "+" else ""
             "${BrawlerCatalog.displayName(a)} vs ${BrawlerCatalog.displayName(b)} ($s${Math.round(pts)})"
         }
-        return MatchupSummary(blueAdv, redAdv, even, details)
+        return MatchupSummary(blueAdv, redAdv, even, details, cells.map { MatchupCell(it.first, it.second, it.third) })
     }
 
     /** Strongest open counter against our picks (`schlecht`), as iOS `topThreatToUs` (≥ 2.2 points). */
@@ -520,6 +549,7 @@ object SlengineApiClient {
         m ?: return null
         val tau = m.optDouble("tau", 1.0)
         val schlecht = m.optJSONArray("schlecht") ?: return null
+        val own = m.optJSONArray("wir")
         var best: DangerWarning? = null
         for (i in 0 until schlecht.length()) {
             val list = schlecht.optJSONArray(i) ?: continue
@@ -529,7 +559,7 @@ object SlengineApiClient {
                 if (key.isEmpty() || key in usedKeys) continue
                 val pts = kotlin.math.abs(e.optDouble(1, 0.0)) * tau * 25.0
                 if (pts >= 2.2 && (best == null || pts > best.costPoints)) {
-                    best = DangerWarning(key, BrawlerCatalog.displayName(key), pts)
+                    best = DangerWarning(key, BrawlerCatalog.displayName(key), pts, own?.optString(i)?.takeIf { it.isNotEmpty() })
                 }
                 break
             }

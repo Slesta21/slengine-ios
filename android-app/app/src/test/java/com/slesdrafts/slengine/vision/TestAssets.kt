@@ -78,7 +78,7 @@ object TestAssets {
     }
 
     /** Draws [text] in the bundled game font like `GameFontRenderer` does on the phone (AWT by reflection). */
-    fun renderGameFont(text: String): com.slesdrafts.slengine.vision.core.SoftText? {
+    fun renderGameFont(text: String, softTo: Float = 0f): com.slesdrafts.slengine.vision.core.SoftText? {
         val int = Int::class.javaPrimitiveType
         val float = Float::class.javaPrimitiveType
         val fontClass = Class.forName("java.awt.Font")
@@ -97,6 +97,13 @@ object TestAssets {
         g2.getMethod("drawString", String::class.java, float, float).invoke(g, text, 10f, 72f)
         val argb = imgClass.getMethod("getRGB", int, int, int, int, IntArray::class.java, int, int)
             .invoke(img, 0, 0, w, h, null, 0, w) as IntArray
+        if (softTo > 0f) { // letters only [softTo] px high, enlarged again
+            val k = 64f / softTo
+            val sw = (w / k).toInt()
+            val sh = (h / k).toInt()
+            val small = boxScale(IntArray(argb.size) { val a = argb[it] ushr 24; (a shl 16) or (a shl 8) or a }, w, h, sw, sh)
+            return com.slesdrafts.slengine.vision.core.SoftText.fromAlpha(FloatArray(sw * sh) { (small[it] and 255) / 255f }, sw, sh)
+        }
         return com.slesdrafts.slengine.vision.core.SoftText.fromAlpha(FloatArray(argb.size) { (argb[it] ushr 24) / 255f }, w, h)
     }
 

@@ -7,6 +7,7 @@ import com.slesdrafts.slengine.vision.core.NormRect
 import com.slesdrafts.slengine.vision.core.RgbaFrame
 import com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer as CoreAnalyzer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -132,6 +133,17 @@ class DraftRecognitionTest {
         assertTrue(!r.picks[1].isEmpty && !r.picks[2].isEmpty)
         val m = r.mapHeaderNormalizedRect!!
         assertTrue("map rect $m", m.x in 0.40..0.50 && m.y < 0.03 && m.x + m.width in 0.58..0.66)
+    }
+
+    /** The same picture as an uploaded screenshot: nobody tells the analyzer where the window is. */
+    @Test
+    fun tabletWithUnknownWindowOverTheBlueTeam() {
+        val r = DraftFrameAnalyzer().analyze(TestAssets.liveFrame("ipad-pick-brawlball-centerstage-shellyban.jpg"))
+        println("tablet + unknown window → ${r.diagnosticSummary} first=${r.detectedFirstPick} bans=${r.bans.map { it.matchedKey }} picks=${r.picks.map { "${it.matchedKey}/${it.isLocked}/${it.isEmpty}" }}")
+        assertTrue(r.diagnosticSummary, r.isDraftScreen && r.isPickPhase)
+        assertEquals("BRAWLBALL", r.modeColorHint)
+        assertEquals(listOf("SHELLY", null, null, null, null, null), r.bans.map { it.matchedKey })
+        assertTrue("picks ${r.picks.map { it.matchedKey }}", r.picks.none { it.isLocked || it.matchedKey != null })
     }
 
     /** Real phone screenshot (user report): phone held upright, game as a band in the middle, HUD on top. */
@@ -271,12 +283,66 @@ class DraftRecognitionTest {
         if (problems.isNotEmpty()) fail(problems.joinToString("\n"))
     }
 
+    /**
+     * iOS 5b774a3: on the victory screen a red skin hit the probe points of the enemy panel and was read as a draft.
+     * Rebuilt here: the panel of a real draft becomes uneven (stripes of other colors, about a third stays red).
+     */
+    @Test
+    fun unevenRedIsNoDraft() {
+        val f = TestAssets.liveFrame(PICK)
+        fun read() = CoreAnalyzer().analyze(RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) })
+        assertTrue(read().isDraftScreen)
+        for (y in f.height * 55 / 100 until f.height) for (x in 0 until f.width * 36 / 100) {
+            if ((x / 9 + y / 9) % 3 != 0) f.pixels[y * f.width + x] = if ((x / 9) % 2 == 0) 0xFFC8A078.toInt() else 0xFF3C5078.toInt()
+        }
+        assertFalse(read().diagnosticSummary, read().isDraftScreen)
+    }
+
     /** Every map name of the catalog must be told apart from the others of its mode. */
     @Test
     fun mapNamesInTheGameFontAreDistinct() {
         val m = MapNameMatcher(TestAssets::renderGameFont)
         val wrong = MapCatalog.maps.filter { m.match(TestAssets.renderGameFont(MapCatalog.displayName(it.key, it.name)), it.modeKey)?.map?.key != it.key }
         assertTrue("$wrong", wrong.isEmpty() && MapCatalog.maps.size > 20)
+    }
+
+    /** A soft picture (small screen, scaled recording) must still name the map; "Safe Zone" and "Safe(r) Zone" were mixed up. */
+    @Test
+    fun mapNamesAreReadFromASoftPicture() {
+        val m = MapNameMatcher(TestAssets::renderGameFont)
+        val played = MapCatalog.maps.filter { it.gamesCount > 1000 }
+        val read = m.match(TestAssets.renderGameFont("Safe Zone", 13f), "HEIST")
+        assertEquals("SAFEZONE", read?.map?.key)
+        assertEquals("SAFERZONE", m.match(TestAssets.renderGameFont("Safe(r) Zone"), "HEIST")?.map?.key)
+        val wrong = played.filter { val r = m.match(TestAssets.renderGameFont(it.name, 13f), it.modeKey); r != null && r.map.key != it.key }
+        assertTrue("$wrong", wrong.isEmpty())
+    }
+
+    /** Screens of real devices, from square foldables to the longest phones, and the game with bars around it. */
+    @Test
+    fun everyScreenFormatIsRead() {
+        val screens = listOf(
+            3200 to 2136, 2800 to 1840, 2560 to 1600, 1920 to 1200, 1340 to 800, 1280 to 800, 2048 to 1536, 2732 to 2048, 2388 to 1668, 2160 to 1620, // tablets
+            2208 to 1840, 2176 to 1812, 2480 to 2200, 2268 to 2076, // foldables, opened
+            1280 to 720, 1920 to 1080, 2560 to 1440, 2160 to 1080, 2280 to 1080, 2340 to 1080, 2400 to 1080, 1600 to 720, 3120 to 1440, 2520 to 1080, 2640 to 1080, // phones
+        )
+        val names = MapNameMatcher(TestAssets::renderGameFont)
+        val problems = ArrayList<String>()
+        fun check(id: String, w: Int, h: Int, fit: TestAssets.Fit) {
+            val f = TestAssets.liveFrame(PICK, w, h, fit)
+            val r = CoreAnalyzer().analyze(RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) })
+            if (!r.isDraftScreen) { problems += "$id: no draft, ${r.diagnosticSummary}"; return }
+            val picks = r.picks.map { if (it.isLocked) it.matchedKey else null }
+            if (picks != PICKS) problems += "$id: $picks"
+            val map = names.match(r.mapNameText, r.modeColorHint)?.map?.key
+            if (map != "FLARINGPHOENIX") problems += "$id: map $map"
+        }
+        for ((w, h) in screens) {
+            val wide = w * 1397 > h * 2000
+            check("$w x $h", w, h, if (wide) TestAssets.Fit.HEIGHT_CENTER else TestAssets.Fit.WIDTH_CENTER)
+            check("$h x $w upright", h, w, TestAssets.Fit.WIDTH_CENTER)
+        }
+        if (problems.isNotEmpty()) fail(problems.joinToString("\n"))
     }
 
     /** A wrongly confirmed First Pick is corrected once the frames keep showing the other team. */

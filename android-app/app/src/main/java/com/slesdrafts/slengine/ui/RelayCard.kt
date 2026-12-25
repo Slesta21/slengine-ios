@@ -17,12 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -87,43 +81,24 @@ fun RelayCard() {
         copied = suffix
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(SlesColors.Surface)
-            .border(1.dp, if (enabled) SlesColors.Blue.copy(alpha = 0.45f) else SlesColors.Hairline, RoundedCornerShape(16.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("PC WLAN-Spiegelung (100% Live)", color = SlesColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "Slengine bleibt live & sendet dein Handy-Bild an den PC-Browser – für Discord oder OBS.",
-                    color = SlesColors.TextSecondary, fontSize = 11.sp
-                )
+    Card(padding = 14.dp, gap = 10.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.clickable { enabled = !enabled; MirrorRelay.setEnabled(context, enabled) }) {
+            GlyphIcon(Glyph.Monitor, 20.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(t("Auf den PC spiegeln", "Mirror to PC"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(t("Für Discord oder OBS", "For Discord or OBS"), color = SlesColors.TextSecondary, fontSize = 13.sp)
             }
-            Spacer(Modifier.width(8.dp))
-            Switch(
-                checked = enabled,
-                onCheckedChange = {
-                    enabled = it
-                    MirrorRelay.setEnabled(context, it)
-                },
-                colors = SwitchDefaults.colors(checkedTrackColor = SlesColors.Blue, checkedThumbColor = SlesColors.TextPrimary)
-            )
+            Toggle(enabled)
         }
-        if (!enabled) return@Column
+        if (!enabled) return@Card
 
-        val port = MirrorRelayServer.RELAY_PORT
         val status = when {
-            !relay.isRunning -> "Starte Server auf Port $port …"
+            !relay.isRunning -> t("Startet …", "Starting …")
             relay.viewerCount > 0 && relay.isReceivingFrames ->
-                "Überträgt live an ${relay.viewerCount} PC" + if (relay.fps > 0) " · ${relay.fps} FPS" else ""
-            relay.isReceivingFrames -> "Stream bereit" + (if (relay.fps > 0) " (${relay.fps} FPS)" else "") + " · Link im PC-Browser öffnen"
-            relay.viewerCount > 0 -> "PC verbunden · Jetzt „Live-Overlay starten“ tippen"
-            else -> "Server bereit (Port $port) · Selbes WLAN nötig"
+                t("Überträgt an", "Streaming to") + " ${relay.viewerCount} PC" + if (relay.fps > 0) " · ${relay.fps} FPS" else ""
+            relay.isReceivingFrames -> t("Bereit", "Ready") + (if (relay.fps > 0) " (${relay.fps} FPS)" else "") + t(" · Link im PC-Browser öffnen", " · open the link on your PC")
+            relay.viewerCount > 0 -> t("PC verbunden · jetzt „Live starten“", "PC connected · now start live")
+            else -> t("Bereit · gleiches WLAN nötig", "Ready · same Wi-Fi needed")
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -134,34 +109,23 @@ fun RelayCard() {
             Column(Modifier.weight(1f)) {
                 Text(
                     when {
-                        url == null -> "Handy mit WLAN verbinden …"
+                        url == null -> t("Mit WLAN verbinden", "Connect to Wi-Fi")
                         reveal -> url!!
                         else -> NetworkAddresses.maskedUrl()
                     },
-                    color = SlesColors.Blue, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    color = SlesColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
-                Text(status, color = if (relay.isReceivingFrames) SlesColors.Green else SlesColors.TextMuted, fontSize = 10.5.sp)
+                Text(status, color = if (relay.isReceivingFrames) SlesColors.Green else SlesColors.TextSecondary, fontSize = 12.sp)
             }
             if (url != null) {
-                Box(
-                    Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(SlesColors.SurfaceElevated)
-                        .clickable { reveal = !reveal },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        contentDescription = if (reveal) "IP verbergen" else "IP anzeigen",
-                        tint = SlesColors.TextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                SquareButton(if (reveal) Glyph.EyeOff else Glyph.Eye, if (reveal) t("IP verbergen", "Hide IP") else t("IP anzeigen", "Show IP"), size = 40.dp) { reveal = !reveal }
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (copied == "") "Kopiert" else "Link kopieren",
-                    color = Color.Black, fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
+                    if (copied == "") t("Kopiert", "Copied") else t("Link kopieren", "Copy link"),
+                    color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(SlesColors.TextPrimary)
-                        .clickable { copy("") }.padding(horizontal = 10.dp, vertical = 6.dp)
+                        .clickable { copy("") }.padding(horizontal = 12.dp, vertical = 12.dp)
                 )
             }
         }
@@ -169,38 +133,40 @@ fun RelayCard() {
             for (q in RelayQualityProfile.entries) {
                 val sel = q == quality
                 Text(
-                    q.title,
-                    color = if (sel) Color.Black else SlesColors.TextSecondary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
+                    t(q.title, q.titleEn),
+                    color = if (sel) Color.Black else SlesColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(6.dp))
                         .background(if (sel) SlesColors.TextPrimary else SlesColors.SurfaceElevated)
                         .clickable { quality = q; MirrorRelay.setQuality(context, q) }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 )
             }
             Spacer(Modifier.weight(1f))
             if (url != null) {
                 Text(
-                    if (copied == "/obs") "OBS kopiert" else "OBS-Link",
-                    color = SlesColors.TextPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
+                    if (copied == "/obs") t("Kopiert", "Copied") else t("OBS-Link", "OBS link"),
+                    color = SlesColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(SlesColors.SurfaceElevated)
                         .border(1.dp, SlesColors.Hairline, RoundedCornerShape(6.dp))
-                        .clickable { copy("/obs") }.padding(horizontal = 8.dp, vertical = 4.dp)
+                        .clickable { copy("/obs") }.padding(horizontal = 12.dp, vertical = 10.dp)
                 )
             }
         }
         Text(
-            "Am PC im selben WLAN den Link öffnen. Die IP bleibt hier verdeckt (Auge zum Anzeigen). Am PC öffnet " +
-                "„App-Fenster ohne Leiste (.bat)“ ein Fenster ohne Adressleiste – so ist auch dort keine IP zu sehen.",
-            color = SlesColors.TextMuted, fontSize = 10.5.sp
+            t(
+                "Die IP bleibt verdeckt, das Auge zeigt sie. „App-Fenster ohne Leiste (.bat)“ am PC versteckt auch dort die Adresse.",
+                "Your IP stays hidden, tap the eye to show it. “App window without bar (.bat)” hides the address on the PC too."
+            ),
+            color = SlesColors.TextSecondary, fontSize = 12.sp
         )
         val err = relay.errorMessage
         if (!err.isNullOrEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(err, color = SlesColors.Yellow, fontSize = 10.5.sp, maxLines = 2, modifier = Modifier.weight(1f))
+                Text(err, color = SlesColors.Yellow, fontSize = 12.sp, maxLines = 2, modifier = Modifier.weight(1f))
                 Text(
-                    "Neu starten", color = Color.Black, fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
+                    t("Neu starten", "Restart"), color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(SlesColors.Yellow)
-                        .clickable { MirrorRelay.restart() }.padding(horizontal = 8.dp, vertical = 4.dp)
+                        .clickable { MirrorRelay.restart() }.padding(horizontal = 12.dp, vertical = 10.dp)
                 )
             }
         }

@@ -16,14 +16,17 @@ class ArgbFrameBuffer {
     var width: Int = 0
     var height: Int = 0
 
-    fun loadFromBitmap(src: Bitmap, maxWidth: Int = 960): Boolean {
-        val sw = src.width
+    /** [contentWidth]: pixels per row that belong to the picture, the rest is padding of the recording. */
+    fun loadFromBitmap(src: Bitmap, maxWidth: Int = 960, contentWidth: Int = src.width): Boolean {
+        val sw = min(contentWidth, src.width)
         val sh = src.height
         if (sw < 64 || sh < 64) return false
         val scale = min(1.0, maxWidth.toDouble() / max(sw, sh).toDouble())
         val tw = max(1, (sw * scale).roundToInt())
         val th = max(1, (sh * scale).roundToInt())
-        val bmp = if (tw != sw || th != sh) Bitmap.createScaledBitmap(src, tw, th, true) else src
+        val bmp = if (tw != sw || th != sh) (if (sw == src.width) src else Bitmap.createBitmap(src, 0, 0, sw, sh)).let { cut ->
+            Bitmap.createScaledBitmap(cut, tw, th, true).also { if (cut !== src) cut.recycle() }
+        } else src
         val needed = tw * th
         if (pixels.size != needed) pixels = IntArray(needed)
         bmp.getPixels(pixels, 0, tw, 0, 0, tw, th)
@@ -37,6 +40,7 @@ class ArgbFrameBuffer {
         if (width < 16 || height < 16 || pixels.size < width * height) return null
         val x0 = floor(normRect.left * width).toInt().coerceIn(0, width - 2)
         val y0 = floor(normRect.top * height).toInt().coerceIn(0, height - 2)
+        if (width - x0 < 8 || height - y0 < 8) return null // nothing to read at the very edge, and an empty range would end the app
         val cw = (normRect.width() * width).roundToInt().coerceIn(8, width - x0)
         val ch = (normRect.height() * height).roundToInt().coerceIn(8, height - y0)
         val out = IntArray(cw * ch)
@@ -53,14 +57,18 @@ data class SlotReading(
     val teamColorRatio: Double,
     val greenRatio: Double,
     val matchedKey: String?,
-    val matchScore: Float
+    val matchScore: Float,
+    /** Under our own window: no information. */
+    val isHidden: Boolean = false
 )
 
 data class BanReading(
     val isEmpty: Boolean,
     val hasSymbol: Boolean,
     val matchedKey: String?,
-    val matchScore: Float
+    val matchScore: Float,
+    /** Under our own window: no information. */
+    val isHidden: Boolean = false
 )
 
 data class FrameAnalysisResult(
@@ -78,7 +86,9 @@ data class FrameAnalysisResult(
     val mapTextVectors: List<FloatArray> = emptyList(),
     val diagnosticSummary: String = "",
     val isTransientFlash: Boolean = false,
-    val mapNameText: com.slesdrafts.slengine.vision.core.SoftText? = null
+    val mapNameText: com.slesdrafts.slengine.vision.core.SoftText? = null,
+    val areas: com.slesdrafts.slengine.vision.core.DraftAreas? = null,
+    val hasBanHeader: Boolean = false
 ) {
     companion object {
         val EMPTY = FrameAnalysisResult(
@@ -109,15 +119,11 @@ class DraftFrameAnalyzer {
     fun resetCache() = core.resetCache()
 
     /**
-     * Part of the frame covered by the floating HUD, normalized 0…1 (left, top, right, bottom), or null.
+     * Part of the frame covered by the windows of the floating HUD, normalized 0…1.
      * MediaProjection records the overlay too, so recognition skips that area.
      */
-    fun setOcclusion(r: RectF?) {
-        core.occlusion = r?.let {
-            com.slesdrafts.slengine.vision.core.NormRect(
-                it.left.toDouble(), it.top.toDouble(), (it.right - it.left).toDouble(), (it.bottom - it.top).toDouble(),
-            )
-        }
+    fun setOcclusion(r: List<com.slesdrafts.slengine.vision.core.NormRect>) {
+        core.occlusions = r
     }
 
     fun analyze(
@@ -137,8 +143,8 @@ class DraftFrameAnalyzer {
             isDraftScreen = r.isDraftScreen,
             isBanPhase = r.isBanPhase,
             isPickPhase = r.isPickPhase,
-            picks = r.picks.map { SlotReading(it.isEmpty, it.isLocked, it.teamColorRatio, it.greenRatio, it.matchedKey, it.matchScore) },
-            bans = r.bans.map { BanReading(it.isEmpty, it.isLocked, it.matchedKey, it.matchScore) },
+            picks = r.picks.map { SlotReading(it.isEmpty, it.isLocked, it.teamColorRatio, it.greenRatio, it.matchedKey, it.matchScore, it.isHidden) },
+            bans = r.bans.map { BanReading(it.isEmpty, it.isLocked, it.matchedKey, it.matchScore, it.centerVector.isEmpty()) },
             detectedFirstPick = r.detectedFirstPick,
             detectedTurnTeam = r.detectedTurnTeam,
             modeColorHint = r.modeColorHint,
@@ -148,6 +154,8 @@ class DraftFrameAnalyzer {
             diagnosticSummary = r.diagnosticSummary,
             isTransientFlash = r.isTransientFlash,
             mapNameText = r.mapNameText,
+            areas = r.areas,
+            hasBanHeader = r.hasBanHeader,
         )
     }
 }

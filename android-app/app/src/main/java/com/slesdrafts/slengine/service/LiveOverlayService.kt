@@ -1,5 +1,11 @@
 package com.slesdrafts.slengine.service
 
+import com.slesdrafts.slengine.model.OverlayStyle
+import com.slesdrafts.slengine.model.tx
+import com.slesdrafts.slengine.model.L
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -27,11 +33,14 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import androidx.core.app.NotificationCompat
 import com.slesdrafts.slengine.MainActivity
 import com.slesdrafts.slengine.R
 import com.slesdrafts.slengine.engine.SlengineSessionStore
+import com.slesdrafts.slengine.model.DraftPhase
 import com.slesdrafts.slengine.model.MapCatalog
 import com.slesdrafts.slengine.relay.MirrorRelay
 import com.slesdrafts.slengine.vision.ArgbFrameBuffer
@@ -43,11 +52,15 @@ import com.slesdrafts.slengine.vision.MapNameMatcher
 import com.slesdrafts.slengine.vision.MapOcrRecognizer
 import com.slesdrafts.slengine.vision.MapRecognitionResult
 import com.slesdrafts.slengine.vision.ReferenceMatcher
+import com.slesdrafts.slengine.vision.core.DraftAreas
+import com.slesdrafts.slengine.vision.core.NormRect
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import coil.imageLoader
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
@@ -63,12 +76,19 @@ class LiveOverlayService : Service() {
     companion object {
         const val ACTION_START = "com.slesdrafts.slengine.action.START"
         const val ACTION_STOP = "com.slesdrafts.slengine.action.STOP"
+        /** Brings the window back that hid itself for the match. */
+        const val ACTION_SHOW = "com.slesdrafts.slengine.action.SHOW"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
 
         private const val CHANNEL_ID = "slengine_live_channel"
         private const val NOTIF_ID = 47821
         private const val HUD_MARGIN_DP = 12
+        /** A name that could not be read this often will not be read in this draft (chosen by hand instead). */
+        private const val PLAYER_TRIES = 10
+
+        /** Our own app fills the screen: it shows everything itself, the window would only lie on its buttons. */
+        val appInFront = MutableStateFlow(false)
 
         fun stop(context: Context) {
             val intent = Intent(context, LiveOverlayService::class.java).apply { action = ACTION_STOP }
@@ -103,10 +123,16 @@ class LiveOverlayService : Service() {
 
     @Volatile
     private var isProcessingFrame = false
+    private var frameBitmap: Bitmap? = null
     private var lastFrameMs = 0L
     private var lastMapOcrMs = 0L
+    private var lastTextMs = 0L
+    private var playerTries = 0
+    private var namePhase: DraftPhase? = null
     private var lastPlayerOcrMs = 0L
     private var nonDraftStreak = 0
+    /** What the last picture gave, for the state line in the log. */
+    @Volatile private var lastReading = ""
     private var detectedMyBlueSlot: Int? = null
     private var detectedSlotForMap: String? = null
     private var captureW = 0
@@ -123,6 +149,11 @@ class LiveOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SHOW) {
+            // Without a running Live there is nothing to show (an old notification).
+            if (mediaProjection == null) stopSelf() else if (matchHiding.show()) showWindows()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_STOP) {
             stopEverything()
             stopSelf()
@@ -150,24 +181,31 @@ class LiveOverlayService : Service() {
             startForeground(NOTIF_ID, notif)
         }
 
+        // "Start live" while it is already running: replace the old capture without its stop callback ending the new one.
+        releaseProjection()
         startVisionThread()
         showFloatingOverlayIfPermitted()
         startMediaProjection(resultCode, resultData)
 
-        SlengineSessionStore.setLiveActive(true, "Live-Erkennung aktiv · Wechsle zu Brawl Stars")
+        SlengineSessionStore.setLiveActive(true, tx("Live läuft · Öffne Brawl Stars", "Live is on · Open Brawl Stars"))
         return START_NOT_STICKY
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        // Rebuild capture surface automatically when user rotates Portrait <-> Landscape into Brawl Stars!
-        if (mediaProjection != null) {
-            mainHandler.postDelayed({
-                if (mediaProjection == null) return@postDelayed
-                rebuildVirtualDisplay()
-                reanchorOverlayAfterRotation()
-            }, 220L)
-        }
+        // Turning the phone changes the screen; dark mode in the evening or another keyboard does not and must not move the window.
+        if (mediaProjection != null) mainHandler.postDelayed({ if (mediaProjection != null) followScreen() }, 220L)
+    }
+
+    /**
+     * The game lies in front now and needs the memory. A service with a notification never gets the later, stronger
+     * calls, so the pictures of our own pages are dropped as soon as the pages are out of sight.
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        android.util.Log.i("SlengineLive", "trim memory $level")
+        imageLoader.memoryCache?.clear()
+        if (level != TRIM_MEMORY_UI_HIDDEN) hudView?.dropUnusedPictures()
     }
 
     override fun onDestroy() {
@@ -200,14 +238,21 @@ class LiveOverlayService : Service() {
         mp.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 mainHandler.post {
+                    if (mediaProjection !== mp) return@post
                     stopEverything()
                     stopSelf()
                 }
             }
         }, mainHandler)
         mediaProjection = mp
+        // Without the setting only the whole screen can be recorded: our window is always in the picture.
+        inPicture = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && SlengineSessionStore.state.value.settings.seeThrough) WindowInPicture() else null
+        seesThrough = false
         MirrorRelay.server.isIngestActive = true
+        watch.start(SystemClock.elapsedRealtime())
         rebuildVirtualDisplay()
+        mainHandler.removeCallbacks(watchPictures)
+        mainHandler.postDelayed(watchPictures, StillScreen.EVERY_MS)
     }
 
     /**
@@ -233,6 +278,7 @@ class LiveOverlayService : Service() {
         val (cw, ch) = LiveCaptureSize.fit(rawW, rawH)
         captureW = cw
         captureH = ch
+        recordedScreen = Triple(dm.widthPixels, dm.heightPixels, dm.densityDpi)
 
         val reader = ImageReader.newInstance(captureW, captureH, PixelFormat.RGBA_8888, 2)
         reader.setOnImageAvailableListener({ r ->
@@ -243,6 +289,7 @@ class LiveOverlayService : Service() {
             } ?: return@setOnImageAvailableListener
 
             val now = SystemClock.elapsedRealtime()
+            lastImageMs = now
             // PC Wi-Fi mirror: its own pace (≤ 30 / 20 FPS), independent of the analysis below.
             if (MirrorRelay.wantsFrames && now - lastRelayMs >= MirrorRelay.quality.intervalMs) {
                 lastRelayMs = now
@@ -251,11 +298,15 @@ class LiveOverlayService : Service() {
             val interval = if (nonDraftStreak >= 20) 850L else 190L
             if (isProcessingFrame || now - lastFrameMs < interval) {
                 img.close()
+                // This may have been the last picture for a while (Android sends none of a still screen): ask for one more.
+                mainHandler.removeCallbacks(askForPicture)
+                mainHandler.postDelayed(askForPicture, 400L)
                 return@setOnImageAvailableListener
             }
 
             isProcessingFrame = true
             lastFrameMs = now
+            mainHandler.removeCallbacks(askForPicture)
 
             val bitmap = try {
                 val plane = img.planes[0]
@@ -264,14 +315,22 @@ class LiveOverlayService : Service() {
                 val rowStride = plane.rowStride
                 val rowPadding = rowStride - pixelStride * captureW
                 val paddedW = captureW + rowPadding / pixelStride
-                val rawBmp = Bitmap.createBitmap(paddedW, captureH, Bitmap.Config.ARGB_8888)
-                rawBmp.copyPixelsFromBuffer(buffer)
-                if (paddedW != captureW) {
-                    val cropped = Bitmap.createBitmap(rawBmp, 0, 0, captureW, captureH)
-                    rawBmp.recycle()
-                    cropped
-                } else rawBmp
-            } catch (_: Exception) {
+                // One picture buffer for the whole recording (only one picture is read at a time): a new one five
+                // times a second takes memory away from the game.
+                val raw = frameBitmap?.takeIf { it.width == paddedW && it.height == captureH }
+                    ?: Bitmap.createBitmap(paddedW, captureH, Bitmap.Config.ARGB_8888).also { frameBitmap = it }
+                if (buffer.remaining() >= raw.byteCount) raw.copyPixelsFromBuffer(buffer)
+                else {
+                    val argb = IntArray(captureW * captureH)
+                    CaptureWatch.copyRows(buffer, rowStride, pixelStride, captureW, captureH, argb)
+                    raw.setPixels(argb, 0, captureW, 0, 0, captureW, captureH)
+                }
+                raw
+            } catch (e: Exception) {
+                watch.failed(now, "copy: $e")
+                null
+            } catch (_: OutOfMemoryError) {
+                watch.failed(now, "copy: out of memory")
                 null
             } finally {
                 img.close()
@@ -282,15 +341,29 @@ class LiveOverlayService : Service() {
                 return@setOnImageAvailableListener
             }
 
+            val width = captureW
             visionHandler?.post {
                 try {
-                    processCapturedBitmap(bitmap, now)
+                    processCapturedBitmap(bitmap, width, now)
+                } catch (e: RuntimeException) {
+                    // One picture that cannot be read must not end Live in the middle of a draft; the next one comes at once.
+                    android.util.Log.e("SlengineLive", "reading a picture failed", e)
+                    watch.failed(now, "read: $e")
+                    analyzer.resetCache()
+                } catch (e: OutOfMemoryError) {
+                    // The game needs the memory: give back what can be loaded again and skip this picture.
+                    android.util.Log.w("SlengineLive", "reading a picture: out of memory")
+                    watch.failed(now, "read: out of memory")
+                    analyzer.resetCache()
+                    mainHandler.post {
+                        imageLoader.memoryCache?.clear()
+                        hudView?.dropUnusedPictures()
+                    }
                 } finally {
-                    if (!bitmap.isRecycled) bitmap.recycle()
+                    ocrRecognizer.closeIfIdle()
                     isProcessingFrame = false
                 }
             } ?: run {
-                bitmap.recycle()
                 isProcessingFrame = false
             }
         }, mainHandler)
@@ -299,8 +372,10 @@ class LiveOverlayService : Service() {
         val vd = virtualDisplay
         try {
             if (vd != null) {
-                vd.resize(captureW, captureH, dm.densityDpi)
+                // First the surface, then the size. The size makes Android 14+ measure the surface and scale the picture to it;
+                // the other way round it could still find the old one, and the game stayed small in a corner (seen on 15).
                 vd.surface = reader.surface
+                vd.resize(captureW, captureH, dm.densityDpi)
             } else {
                 virtualDisplay = mp.createVirtualDisplay(
                     "SlengineCapture",
@@ -316,11 +391,91 @@ class LiveOverlayService : Service() {
         } catch (e: RuntimeException) {
             // Never let a capture problem take the overlay down with it.
             android.util.Log.w("SlengineLive", "virtual display setup failed", e)
+            watch.failed(SystemClock.elapsedRealtime(), "display: $e")
         }
         oldReader?.setOnImageAvailableListener(null, null)
-        oldReader?.close()
+        // Android may still be drawing into the old surface. Closing it at once can stop the capture for good
+        // ("BufferQueue has been abandoned", seen on Android 10 after turning the phone).
+        if (oldReader != null) mainHandler.postDelayed({ oldReader.close() }, 1_000L)
+        if (vd != null) checkCapture(reader, SystemClock.elapsedRealtime(), 3)
         // New frame size: drop the cached game rect.
         visionHandler?.post { analyzer.resetCache() }
+    }
+
+    private val watch = CaptureWatch()
+    private var recordedScreen = Triple(0, 0, 0)
+    private var lastRead = ""
+
+    /**
+     * The recording has to follow the screen: turned, unfolded, another resolution. Not every device tells a service
+     * about that, so it is compared here too.
+     */
+    private fun followScreen() {
+        val dm = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        windowManager?.defaultDisplay?.getRealMetrics(dm)
+        if (dm.widthPixels <= 0 || recordedScreen == Triple(dm.widthPixels, dm.heightPixels, dm.densityDpi)) return
+        android.util.Log.i("SlengineLive", "screen is now ${dm.widthPixels}x${dm.heightPixels}, recording follows")
+        rebuildVirtualDisplay()
+        reanchorOverlayAfterRotation()
+    }
+
+    /** For the error report in the settings: numbers only. */
+    private fun writeReport() {
+        val s = screenSize()
+        LiveReport.live = "screen ${s.x}x${s.y}, recording ${captureW}x$captureH, pictures ${watch.pictures}, with draft ${watch.drafts}, " +
+            "last picture ${SystemClock.elapsedRealtime() - lastImageMs} ms ago, problem ${watch.problem(SystemClock.elapsedRealtime())}, map ${tracker.currentMapInfo?.key}, " +
+            "error ${watch.lastError.ifEmpty { "-" }},$windowRefused reading: $lastReading"
+    }
+
+    private var windowRefused = ""
+    @Volatile private var lastImageMs = 0L
+    private val stillScreen = StillScreen()
+
+    /**
+     * Android sends no pictures of a screen that stands still. If the last one was skipped (the window had just moved, a
+     * flash, still busy), the draft would stay unread until something moves. So a new picture is asked for after a pause.
+     */
+    private val watchPictures = object : Runnable {
+        override fun run() {
+            if (mediaProjection == null) return
+            mainHandler.postDelayed(this, StillScreen.EVERY_MS)
+            followScreen()
+            writeReport()
+            // Without our window in the picture a still screen simply sends nothing; then silence proves nothing.
+            val problem = watch.problem(SystemClock.elapsedRealtime())
+            val shown = if (inPicture != null && problem == CaptureWatch.Problem.NO_PICTURE) CaptureWatch.Problem.NONE else problem
+            if (shown != SlengineSessionStore.state.value.captureProblem) android.util.Log.i("SlengineLive", "problem: $shown ${watch.lastError}")
+            SlengineSessionStore.setCaptureProblem(shown)
+            // While only the game is recorded (or that is being found out), redrawing our window brings nothing.
+            if (inPicture != null && inPicture?.answer != true) return
+            val v = hudView?.takeIf { it.visibility == View.VISIBLE || matchHiding.hidden && !ownAppInFront } ?: return
+            when (stillScreen.next(SystemClock.elapsedRealtime() - lastImageMs)) {
+                StillScreen.Step.NOTHING -> {}
+                StillScreen.Step.REDRAW -> v.invalidate()
+                StillScreen.Step.RECONNECT -> imageReader?.let { r ->
+                    android.util.Log.i("SlengineLive", "no picture for ${SystemClock.elapsedRealtime() - lastImageMs} ms, connecting the surface again")
+                    runCatching { virtualDisplay?.surface = null; virtualDisplay?.surface = r.surface }
+                    v.invalidate()
+                }
+            }
+        }
+    }
+
+    /** After a rotation: if no picture arrives, connect the surface once more. */
+    private fun checkCapture(reader: ImageReader, since: Long, tries: Int) {
+        mainHandler.postDelayed({
+            if (imageReader !== reader || lastImageMs >= since || tries <= 0) return@postDelayed
+            android.util.Log.w("SlengineLive", "no picture after the rotation, connecting the surface again")
+            try {
+                virtualDisplay?.surface = null
+                virtualDisplay?.surface = reader.surface
+            } catch (e: RuntimeException) {
+                android.util.Log.w("SlengineLive", "surface setup failed", e)
+            }
+            hudView?.invalidate()
+            checkCapture(reader, since, tries - 1)
+        }, 1_200L)
     }
 
     /** Copies the captured image into a bitmap and hands it to the relay thread (latest frame wins). */
@@ -336,6 +491,8 @@ class LiveOverlayService : Service() {
             }
         } catch (_: Exception) {
             return
+        } catch (_: OutOfMemoryError) {
+            return
         }
         val handler = relayHandler ?: run { bmp.recycle(); return }
         relayBusy = true
@@ -343,6 +500,7 @@ class LiveOverlayService : Service() {
             try {
                 MirrorRelay.encodeAndPush(bmp, captureW, captureH)
             } catch (_: Exception) {
+            } catch (_: OutOfMemoryError) {
             } finally {
                 bmp.recycle()
                 relayBusy = false
@@ -350,29 +508,107 @@ class LiveOverlayService : Service() {
         }
     }
 
-    private fun processCapturedBitmap(bitmap: Bitmap, nowMs: Long) {
+    private var draftSeen = false
+
+    /** Emulator test only: the test creates this folder over adb. Without it no picture is ever written. */
+    private fun keepTestFrame(nowMs: Long) {
+        val dir = java.io.File(getExternalFilesDir(null) ?: return, "test-frames")
+        if (!dir.isDirectory) return
+        runCatching {
+            val b = Bitmap.createBitmap(frameBuffer.pixels, frameBuffer.width, frameBuffer.height, Bitmap.Config.ARGB_8888)
+            java.io.File(dir, "$nowMs-$nonDraftStreak.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            b.recycle()
+            android.util.Log.i("SlengineLive", "kept $nowMs-$nonDraftStreak hud=$hudNormRects")
+        }.onFailure { android.util.Log.w("SlengineLive", "test frame", it) }
+    }
+
+    private var inPicture: WindowInPicture? = null
+    /** Only the game is recorded, so our window hides nothing. */
+    @Volatile private var seesThrough = false
+
+    /** Compares this picture with our own window until it is clear whether the window is part of it. */
+    private fun checkOwnWindow() {
+        val check = inPicture ?: return
+        if (check.answer != null) return
+        mainHandler.removeCallbacks(askForPicture)
+        mainHandler.postDelayed(askForPicture, 400L)
+        val at = hudNormRects.firstOrNull() ?: return
+        val w = captureW
+        val h = captureH
+        if (frameBuffer.width != w || frameBuffer.height != h) return
+        val x0 = (at.x * w).roundToInt().coerceIn(0, w - 1)
+        val y0 = (at.y * h).roundToInt().coerceIn(0, h - 1)
+        val cw = (at.width * w).roundToInt().coerceAtMost(w - x0)
+        val ch = (at.height * h).roundToInt().coerceAtMost(h - y0)
+        if (cw < 20 || ch < 20) return
+        val picture = IntArray(cw * ch) { i -> frameBuffer.pixels[(y0 + i / cw) * w + x0 + i % cw] }
+        mainHandler.post {
+            val v = hudView ?: return@post
+            val part = v.parts().firstOrNull() ?: return@post
+            if (inPicture !== check || check.answer != null || hudNormRects.firstOrNull() != at) return@post
+            val b = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(b).apply {
+                scale(cw / part.width().toFloat(), ch / part.height().toFloat())
+                translate(-part.left.toFloat(), -part.top.toFloat())
+                v.draw(this)
+            }
+            val window = IntArray(cw * ch).also { b.getPixels(it, 0, cw, 0, 0, cw, ch) }
+            b.recycle()
+            check.compare(window, picture)
+            val answer = check.answer ?: return@post
+            android.util.Log.i("SlengineLive", "own window in the picture: $answer")
+            if (!answer) {
+                seesThrough = true
+                refreshNotice()
+            }
+        }
+    }
+
+    /** The last picture may be finished only after Live was stopped; it must not bring "Reading map" back. */
+    private fun whileLive(show: () -> Unit) { mainHandler.post { if (mediaProjection != null) show() } }
+
+    private fun processCapturedBitmap(bitmap: Bitmap, width: Int, nowMs: Long) {
+        // This picture may still show the window at its old place.
+        if (!seesThrough && nowMs - lastHudMoveMs < 250L) return
         // The capture is already at analysis size (LiveCaptureSize); never scale it down again.
-        if (!frameBuffer.loadFromBitmap(bitmap, max(captureW, captureH))) return
+        if (!frameBuffer.loadFromBitmap(bitmap, max(width, bitmap.height), width)) return
         val (lockedPicks, lockedBans) = tracker.confirmedExclusions
-        analyzer.setOcclusion(hudNormRect)
+        checkOwnWindow()
+        analyzer.setOcclusion(if (seesThrough) emptyList() else recentWindows.with(hudNormRects, nowMs))
         val analysis = analyzer.analyze(frameBuffer, lockedPicks, lockedBans)
+        watch.picture(nowMs, CaptureWatch.isBlack(frameBuffer.pixels, frameBuffer.width, frameBuffer.height, hudNormRects.map {
+            floatArrayOf(it.x.toFloat(), it.y.toFloat(), (it.x + it.width).toFloat(), (it.y + it.height).toFloat())
+        }), analysis.isDraftScreen)
+        lastReading = "${analysis.diagnosticSummary} draft=${analysis.isDraftScreen} flash=${analysis.isTransientFlash}"
 
         if (analysis.isTransientFlash) {
             return
         }
 
+        if (matchHiding.picture(analysis.isDraftScreen && tracker.currentMapInfo != null, tracker.isFinished, nowMs, SlengineSessionStore.state.value.settings.hideInMatch)) {
+            android.util.Log.i("SlengineLive", if (matchHiding.hidden) "window: hidden for the match" else "window: back")
+            mainHandler.post { showWindows() }
+        }
+
         if (!analysis.isDraftScreen) {
             nonDraftStreak++
+            if (nonDraftStreak == 4) android.util.Log.i("SlengineLive", "draft: lost")
+            if (nonDraftStreak == 4 || nonDraftStreak == 16) keepTestFrame(nowMs)
             tracker.update(analysis, null)
+            if (nonDraftStreak >= 4) publishAreas(null)
+            if (nonDraftStreak == 4) lastRead = "" // the next draft is written to the log again, also on the same screen
+            if (nonDraftStreak == 4 && SlengineSessionStore.state.value.readingMap) whileLive { SlengineSessionStore.updateLiveStatus("") }
             return
         }
 
+        if (nonDraftStreak >= 4 || !draftSeen) android.util.Log.i("SlengineLive", "draft: found")
+        draftSeen = true
         nonDraftStreak = 0
 
         // 1) Map recognition: name in the game font (website Build 867), then ML Kit OCR, then 480-dim vectors
         var mapResult: MapRecognitionResult? = null
         val ocrInterval = when {
-            tracker.currentMapInfo == null || tracker.hasPendingMapSwitch -> 550L
+            tracker.currentMapInfo == null || tracker.hasPendingMapSwitch || tracker.isMapOutdated -> 550L
             analysis.isBanPhase -> 1400L
             else -> 3200L
         }
@@ -380,7 +616,10 @@ class LiveOverlayService : Service() {
             lastMapOcrMs = nowMs
             val byName = runCatching { mapNameMatcher.match(analysis.mapNameText, analysis.modeColorHint) }.getOrNull()
             if (byName?.sure == true) mapResult = MapRecognitionResult(byName.map, byName.score, byName.map.name)
-            if (mapResult == null) analysis.mapHeaderNormalizedRect?.let { rect ->
+            // Reading the text is the most expensive step of all: with a known map only a check now and then.
+            val ocrPause = if (tracker.currentMapInfo == null || tracker.hasPendingMapSwitch || tracker.isMapOutdated) 900L else 15_000L
+            if (mapResult == null && nowMs - lastTextMs >= ocrPause) analysis.mapHeaderNormalizedRect?.let { rect ->
+                lastTextMs = nowMs
                 frameBuffer.cropBitmap(rect)?.let { crop ->
                     try {
                         mapResult = ocrRecognizer.recognizeMap(crop, analysis.modeColorHint)
@@ -400,9 +639,18 @@ class LiveOverlayService : Service() {
             }
         }
 
-        val snap = tracker.update(analysis, mapResult) ?: run {
-            mainHandler.post {
-                SlengineSessionStore.updateLiveStatus("Draft erkannt · Suche Map …", analysis.diagnosticSummary)
+        tracker.mySlot = SlengineSessionStore.state.value.snapshot?.myBlueSlot
+        val update = tracker.update(analysis, mapResult)
+        val gone = lockedPicks.keys - tracker.confirmedExclusions.first.keys
+        if (gone.isNotEmpty()) {
+            android.util.Log.i("SlengineLive", "picks taken back: $gone, window moved ${nowMs - lastHudMoveMs} ms ago")
+            keepTestFrame(nowMs)
+        }
+        publishAreas(analysis.areas)
+        "${update?.mapKey} at ${captureW}x$captureH".let { if (it != lastRead) { lastRead = it; android.util.Log.i("SlengineLive", "reads $it, screen ${recordedScreen.first}x${recordedScreen.second}") } }
+        val snap = update ?: run {
+            whileLive {
+                SlengineSessionStore.updateLiveStatus(tx("Draft erkannt · Lese Map …", "Draft detected · Reading map …"), analysis.diagnosticSummary, readingMap = true)
             }
             return
         }
@@ -411,15 +659,21 @@ class LiveOverlayService : Service() {
         var finalSnap = snap
         val accountName = SlengineSessionStore.state.value.account?.name
         if (!accountName.isNullOrBlank()) {
-            if (detectedSlotForMap != snap.mapKey) {
+            // A new draft on the same map has other places; when the picks begin, the names get another chance.
+            val started = snap.phase == DraftPhase.BAN && namePhase != DraftPhase.BAN
+            if (namePhase == DraftPhase.BAN && snap.phase == DraftPhase.PICK) playerTries = 0
+            namePhase = snap.phase
+            if (detectedSlotForMap != snap.mapKey || started) {
                 detectedSlotForMap = snap.mapKey
                 detectedMyBlueSlot = null
                 lastPlayerOcrMs = 0L
+                playerTries = 0
             }
             if (detectedMyBlueSlot != null) {
                 finalSnap = snap.copy(myBlueSlot = detectedMyBlueSlot)
-            } else if (nowMs - lastPlayerOcrMs >= 1400L && analysis.blueNameNormalizedRects.size == 3) {
+            } else if (playerTries < PLAYER_TRIES && nowMs - lastPlayerOcrMs >= (if (playerTries < 3) 1_400L else 5_000L) && analysis.blueNameNormalizedRects.size == 3) {
                 lastPlayerOcrMs = nowMs
+                playerTries++
                 val strips = analysis.blueNameNormalizedRects.mapNotNull { frameBuffer.cropBitmap(it) }
                 try {
                     if (strips.size == 3) {
@@ -434,9 +688,262 @@ class LiveOverlayService : Service() {
             }
         }
 
-        mainHandler.post {
+        whileLive {
             SlengineSessionStore.onLiveSnapshot(finalSnap, analysis.diagnosticSummary)
         }
+    }
+
+    // ── Covered places ──
+
+    @Volatile private var lastHudMoveMs = 0L
+    /** Pictures right after a move are skipped; on a still screen this redraw brings the next one. */
+    private val redrawAfterMove = Runnable { hudView?.invalidate() }
+    private var lastReconnectMs = 0L
+    private val askForPicture = Runnable {
+        // If only the game is recorded, redrawing our window brings no picture; connecting the surface again does.
+        // Only on a picture that really stands still: doing it again and again would disturb the recorded game.
+        val since = SystemClock.elapsedRealtime() - lastReconnectMs
+        if (inPicture?.answer != true && inPicture != null) {
+            if (since > 2_000L) imageReader?.let { r ->
+                lastReconnectMs = SystemClock.elapsedRealtime()
+                runCatching { virtualDisplay?.surface = null; virtualDisplay?.surface = r.surface }
+            } else askAgain(2_050L - since) // not forgotten, or the last change would never be read
+        }
+        hudView?.invalidate()
+    }
+    private fun askAgain(inMs: Long) { mainHandler.postDelayed(askForPicture, inMs) }
+    /** One line two seconds after the last move, for error reports and the emulator test. */
+    private val logState = Runnable {
+        val now = SystemClock.elapsedRealtime()
+        android.util.Log.i("SlengineLive", "state: last picture ${now - lastImageMs} ms, last read ${now - lastFrameMs} ms, busy=$isProcessingFrame, " +
+            "noDraft=$nonDraftStreak, areas=${draftAreas != null}, window=${hudNormRects.size}, open=${openPlaces.picks}/${openPlaces.bans}, notice=${coveredPlace()?.kind}, " +
+            "capture=${captureW}x$captureH, screen=${screenSize().x}x${screenSize().y}, hud=$hudNormRects, $lastReading")
+    }
+    // Main thread only from here on.
+    private var draftAreas: DraftAreas? = null
+    private var openPlaces = DraftStateTracker.Open()
+    private var unreadablePick = false
+    private var moveAnimator: ValueAnimator? = null
+
+    /** Vision thread: hands the places of this draft frame (null: no draft on the screen) to the window. */
+    private fun publishAreas(areas: DraftAreas?) {
+        val open = tracker.open
+        val unreadable = tracker.hasUnreadablePick
+        mainHandler.post {
+            if (hudView == null) return@post
+            draftAreas = areas
+            hudView?.setAreas(areas)
+            openPlaces = open
+            unreadablePick = unreadable
+            // Never placed by hand on this screen format: make room without being asked.
+            if (coveredPlace() != null && !hudPrefs.contains(posKey("x")) && moveAnimator?.isRunning != true) moveAside(remember = false)
+            refreshNotice()
+        }
+    }
+
+    private fun coveredPlace(): HudNotice? {
+        val a = draftAreas ?: return null
+        if (seesThrough || hudNormRects.isEmpty()) return null
+        return OverlayPlacement.notice(hudNormRects, a, openPlaces)
+    }
+
+    /** Also runs while the window is dragged, so the notice reacts at once. */
+    private fun refreshNotice() {
+        val covered = coveredPlace()
+        val snap = SlengineSessionStore.state.value.snapshot
+        SlengineSessionStore.setNotice(when {
+            covered != null -> covered.copy(blocking = covered.kind == HudNotice.Kind.PICK && snap?.phase == DraftPhase.PICK && !snap.fitsOrder)
+            draftAreas != null && unreadablePick -> HudNotice(HudNotice.Kind.UNREADABLE)
+            else -> null
+        })
+    }
+
+    /** Slides the window to the nearest place that hides nothing; it gets smaller only if there is no room otherwise. */
+    private fun moveAside(remember: Boolean = true) {
+        val v = hudView ?: return
+        val p = hudParams ?: return
+        val a = draftAreas ?: return
+        if (v.isMinimized || v.wholeScreen) return
+        val s = screenSize()
+        val sw = s.x.toDouble()
+        val sh = s.y.toDouble()
+        val m = dp(HUD_MARGIN_DP)
+        var scale = v.scale
+        while (true) {
+            val (w, h) = v.desiredSizePx(scale)
+            val spot = OverlayPlacement.free(p.x / sw, p.y / sh, w / sw, h / sh, a, m / sw, m / sh)
+            if (spot != null) {
+                if (scale != v.scale) v.setScale(scale)
+                slideTo((spot.first * sw).roundToInt(), (spot.second * sh).roundToInt(), remember)
+                return
+            }
+            if (scale <= FloatingHudView.MIN_SCALE) break
+            scale = max(FloatingHudView.MIN_SCALE, scale - 0.07f)
+        }
+        // No room at all: tuck it away at the edge.
+        if (remember) v.setMinimized(true)
+    }
+
+    private fun slideTo(x: Int, y: Int, remember: Boolean) {
+        val p = hudParams ?: return
+        val x0 = p.x
+        val y0 = p.y
+        moveAnimator?.cancel()
+        if (SlengineSessionStore.state.value.settings.reduceMotion) {
+            placeOverlay(x, y)
+            if (remember) savePosition()
+            return
+        }
+        moveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 220L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                placeOverlay((x0 + (x - x0) * f).roundToInt(), (y0 + (y - y0) * f).roundToInt())
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+                override fun onAnimationEnd(animation: Animator) {
+                    if (remember && !cancelled) savePosition()
+                }
+            })
+            start()
+        }
+    }
+
+    private fun placeOverlay(x: Int, y: Int) {
+        val v = hudView ?: return
+        val p = hudParams ?: return
+        p.x = x
+        p.y = y
+        applyWindows()
+        publishHudRect()
+    }
+
+    private val partParams = ArrayList<WindowManager.LayoutParams>()
+
+    /** Brings the real windows to [hudParams]: one for the classic card, several for looks that are no rectangle. */
+    private fun applyWindows() {
+        val wm = windowManager ?: return
+        val v = hudView ?: return
+        val p = hudParams ?: return
+        if (v.wholeScreen) {
+            p.x = 0
+            p.y = 0
+        }
+        val parts = v.parts()
+        val views = ArrayList<View>().apply { add(v); v.others?.let(::addAll) }
+        // Android 12+ only lets taps through a window that is translucent enough.
+        val through = v.locked
+        val flags = (p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()) or (if (through) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
+        val alpha = if (through) minOf(throughAlpha, 1f - v.state.settings.tapFade / 100f) else 1f
+        while (views.size > parts.size) {
+            val old = views.removeAt(views.size - 1)
+            partParams.removeAt(views.size)
+            runCatching { wm.removeView(old) }
+        }
+        parts.forEachIndexed { i, r ->
+            val lp = partParams.getOrNull(i) ?: WindowManager.LayoutParams().also { it.copyFrom(p); partParams.add(it) }
+            val fresh = i >= views.size
+            val same = !fresh && lp.x == p.x + r.left && lp.y == p.y + r.top && lp.width == r.width() && lp.height == r.height() && lp.flags == flags && lp.alpha == alpha
+            lp.x = p.x + r.left
+            lp.y = p.y + r.top
+            lp.width = r.width()
+            lp.height = r.height()
+            lp.flags = flags
+            lp.alpha = alpha
+            if (fresh) {
+                val part = HudPart(v, i)
+                part.visibility = v.visibility
+                views.add(part)
+                runCatching { wm.addView(part, lp) }
+            } else if (!same) runCatching { wm.updateViewLayout(views[i], lp) }
+        }
+        v.others = views.drop(1).map { it as HudPart }
+        placeLock(through)
+        v.invalidate()
+    }
+
+    private val throughAlpha by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            getSystemService(android.hardware.input.InputManager::class.java)?.maximumObscuringOpacityForTouch?.coerceIn(0.3f, 0.9f) ?: 0.8f
+        else 0.9f
+    }
+
+    private var lock: HudLock? = null
+    private var lockParams: WindowManager.LayoutParams? = null
+
+    /** The small lock: a window of its own above the others, only while taps go through. */
+    private fun placeLock(show: Boolean) {
+        val wm = windowManager ?: return
+        val v = hudView
+        val p = hudParams
+        val spot = v?.lockSpot
+        if (!show || v == null || p == null || spot == null || spot.isEmpty) {
+            lock?.let { runCatching { wm.removeView(it) } }
+            lock = null
+            lockParams = null
+            return
+        }
+        val s = screenSize()
+        val lp = lockParams ?: WindowManager.LayoutParams().also { it.copyFrom(p); lockParams = it }
+        val x = (p.x + spot.left).coerceIn(0, max(0, s.x - spot.width()))
+        val y = (p.y + spot.top).coerceIn(0, max(0, s.y - spot.height()))
+        val same = lp.x == x && lp.y == y && lp.width == spot.width()
+        lp.x = x
+        lp.y = y
+        lp.width = spot.width()
+        lp.height = spot.height()
+        val old = lock
+        if (old == null) {
+            val view = HudLock(v)
+            view.contentDescription = tx("Fenster bedienen", "Use the window")
+            view.visibility = v.visibility
+            lock = view
+            runCatching { wm.addView(view, lp) }
+        } else if (!same) runCatching { wm.updateViewLayout(old, lp) }
+    }
+
+    // The window comes back where the player left it, separately for upright and sideways.
+    private val hudPrefs by lazy { getSharedPreferences("slengine_hud", Context.MODE_PRIVATE) }
+
+    private fun posKey(axis: String): String {
+        val look = SlengineSessionStore.state.value.settings.overlayStyle.let { if (it == OverlayStyle.KLASSISCH) "" else it.id + "_" }
+        return screenSize().let { if (it.x > it.y) "pos_wide_$look$axis" else "pos_tall_$look$axis" }
+    }
+
+    private fun savePosition() {
+        val p = hudParams ?: return
+        if (hudView?.isMinimized != false || hudView?.wholeScreen == true) return
+        val s = screenSize()
+        hudPrefs.edit()
+            .putFloat(posKey("x"), p.x / max(1f, (s.x - p.width).toFloat()))
+            .putFloat(posKey("y"), p.y / max(1f, (s.y - p.height).toFloat()))
+            .apply()
+    }
+
+    /** Saved place, else the top right corner (away from the draft's own places). */
+    private fun startPosition(w: Int, h: Int): Pair<Int, Int> {
+        val s = screenSize()
+        val freeX = max(0, s.x - w)
+        val freeY = max(0, s.y - h)
+        if (!hudPrefs.contains(posKey("x"))) {
+            val m = dp(HUD_MARGIN_DP)
+            return when (SlengineSessionStore.state.value.settings.overlayStyle) {
+                OverlayStyle.KLASSISCH, OverlayStyle.INSEL -> max(0, freeX - m) to min(freeY, m)
+                OverlayStyle.UEBERTRAGUNG -> freeX to freeY
+                // The gap between the picks and the list of brawlers
+                OverlayStyle.FUGE -> min(freeX, (s.y * 0.762f).roundToInt()) to (freeY * 0.9f).roundToInt()
+                OverlayStyle.SOCKEL -> max(0, freeX - m) to freeY
+                OverlayStyle.KARTEN -> max(0, freeX - m) to max(0, freeY - m)
+                OverlayStyle.SPIEL -> 0 to 0
+            }
+        }
+        return (hudPrefs.getFloat(posKey("x"), 1f) * freeX).roundToInt().coerceIn(0, freeX) to
+            (hudPrefs.getFloat(posKey("y"), 0f) * freeY).roundToInt().coerceIn(0, freeY)
     }
 
     private fun showFloatingOverlayIfPermitted() {
@@ -463,9 +970,15 @@ class LiveOverlayService : Service() {
                     p.x >= screenW() - p.width - dp(2) && totalDx > dp(48)
                 ) {
                     v.setMinimized(true)
-                }
-            }
+                } else savePosition()
+            },
+            onMoveAside = { moveAside() },
+            onNextStyle = { SlengineSessionStore.updateSettings { it.copy(overlayStyle = it.overlayStyle.next) } },
+            onStyleChanged = { changeLook() },
+            onToggleTapThrough = { SlengineSessionStore.updateSettings { it.copy(tapThrough = !it.tapThrough) } },
+            onTouchModeChanged = { applyWindows() }
         )
+        view.updateState(SlengineSessionStore.state.value)
         val (w, h) = view.desiredSizePx()
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -481,21 +994,42 @@ class LiveOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            // Top-right corner (like the iPad picture-in-picture default), away from the draft's own buttons.
-            x = max(0, screenW() - w - dp(HUD_MARGIN_DP))
-            y = dp(HUD_MARGIN_DP)
+            val (startX, startY) = startPosition(w, h)
+            x = startX
+            y = startY
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
 
-        windowManager?.addView(view, params)
         hudView = view
+        view.motion.enter()
         hudParams = params
+        val first = WindowManager.LayoutParams().apply { copyFrom(params) }
+        partParams.clear()
+        partParams.add(first)
+        try {
+            windowManager?.addView(view, first)
+        } catch (e: RuntimeException) {
+            // Some phones refuse the window although the permission looks fine. Live goes on, the draft is in the app.
+            android.util.Log.w("SlengineLive", "window refused", e)
+            windowRefused = " window refused: ${e.javaClass.simpleName},"
+            hudView = null
+            hudParams = null
+            partParams.clear()
+            return
+        }
+        applyWindows()
         publishHudRect()
 
         stateCollectJob?.cancel()
         stateCollectJob = serviceScope.launch {
+            launch {
+                appInFront.collect {
+                    ownAppInFront = it
+                    showWindows()
+                }
+            }
             SlengineSessionStore.state.collect { s ->
                 hudView?.updateState(s)
                 updateRecommendationNotification(s)
@@ -503,24 +1037,65 @@ class LiveOverlayService : Service() {
         }
     }
 
+    private var ownAppInFront = false
+    private val matchHiding = MatchHiding()
+
+    /** Puts all windows on or off the screen: off in our own app and while the match plays. */
+    private fun showWindows() {
+        val v = hudView ?: return
+        val views = listOfNotNull(v, lock) + v.others.orEmpty()
+        val show = !ownAppInFront && !matchHiding.hidden
+        views.forEach { it.animate().cancel() }
+        if (show || ownAppInFront || SlengineSessionStore.state.value.settings.reduceMotion) {
+            if (show && v.visibility == View.GONE) v.motion.enter()
+            views.forEach { it.alpha = 1f; it.visibility = if (show) View.VISIBLE else View.GONE }
+            publishHudRect()
+        } else if (v.visibility == View.VISIBLE) {
+            // Into the match: fades out quietly.
+            views.forEach { part ->
+                part.animate().alpha(0f).setDuration(260L).withEndAction {
+                    part.visibility = View.GONE
+                    part.alpha = 1f
+                    if (part === v) publishHudRect()
+                }.start()
+            }
+        }
+        SlengineSessionStore.state.value.let { lastNotifText = null; updateRecommendationNotification(it) }
+    }
+
+    /** Another look: to its own place. */
+    private fun changeLook() {
+        val v = hudView ?: return
+        val p = hudParams ?: return
+        val (w, h) = v.desiredSizePx()
+        moveAnimator?.cancel()
+        v.motion.enter()
+        val (x, y) = startPosition(w, h)
+        p.width = w
+        p.height = h
+        p.x = x
+        p.y = y
+        applyWindows()
+        publishHudRect()
+    }
+
     private var restoreX = -1
 
-    /** After a rotation: back to the top-right corner (or the right edge when collapsed), inside the screen. */
+    /** After a rotation: to the place saved for this format (or the right edge when collapsed). */
     private fun reanchorOverlayAfterRotation() {
-        val wm = windowManager ?: return
         val v = hudView ?: return
         val p = hudParams ?: return
         val (w, h) = v.desiredSizePx()
         val dm = screenSize()
         p.width = w
         p.height = h
-        p.x = if (v.isMinimized) max(0, dm.x - w) else max(0, dm.x - w - dp(HUD_MARGIN_DP))
-        p.y = p.y.coerceIn(0, max(0, dm.y - h))
+        moveAnimator?.cancel()
+        draftAreas = null
+        val (startX, startY) = startPosition(w, h)
+        p.x = if (v.isMinimized) max(0, dm.x - w) else startX
+        p.y = if (v.isMinimized) p.y.coerceIn(0, max(0, dm.y - h)) else startY
         restoreX = -1
-        try {
-            wm.updateViewLayout(v, p)
-        } catch (_: Exception) {
-        }
+        applyWindows()
         publishHudRect()
     }
 
@@ -544,25 +1119,34 @@ class LiveOverlayService : Service() {
     private fun screenW(): Int = screenSize().x
 
     /** Where the HUD sits, normalized to the screen = to the capture. Recognition skips that area. */
-    @Volatile private var hudNormRect: RectF? = null
+    @Volatile private var hudNormRects: List<NormRect> = emptyList()
+    private val recentWindows = RecentWindows()
 
     private fun publishHudRect() {
         val p = hudParams
-        if (p == null || hudView == null) {
-            hudNormRect = null
+        recentWindows.left(hudNormRects, SystemClock.elapsedRealtime())
+        if (p == null || hudView?.visibility != View.VISIBLE) {
+            hudNormRects = emptyList()
             return
         }
         val s = screenSize()
         val sw = max(1, s.x).toFloat()
         val sh = max(1, s.y).toFloat()
-        hudNormRect = RectF(p.x / sw, p.y / sh, (p.x + p.width) / sw, (p.y + p.height) / sh)
+        lastHudMoveMs = SystemClock.elapsedRealtime()
+        mainHandler.removeCallbacks(redrawAfterMove)
+        mainHandler.postDelayed(redrawAfterMove, 320L)
+        mainHandler.removeCallbacks(logState)
+        mainHandler.postDelayed(logState, 2_000L)
+        hudNormRects = hudView!!.parts().map { r ->
+            NormRect((p.x + r.left) / sw.toDouble(), (p.y + r.top) / sh.toDouble(), r.width() / sw.toDouble(), r.height() / sh.toDouble())
+        }
+        refreshNotice()
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).roundToInt()
 
     /** Pins the collapsed tab to the right edge; expanding returns to where the card was. */
     private fun onHudMinimizedChanged(minimized: Boolean) {
-        val wm = windowManager ?: return
         val v = hudView ?: return
         val p = hudParams ?: return
         val dm = screenSize()
@@ -573,64 +1157,76 @@ class LiveOverlayService : Service() {
             val fallback = dm.x - p.width - dp(HUD_MARGIN_DP)
             p.x = (if (restoreX >= 0) restoreX else fallback).coerceIn(0, max(0, dm.x - p.width))
         }
+        v.motion.enter()
         p.y = p.y.coerceIn(0, max(0, dm.y - p.height))
-        try {
-            wm.updateViewLayout(v, p)
-        } catch (_: Exception) {
-        }
+        applyWindows()
         publishHudRect()
     }
 
     private fun dragOverlayBy(dx: Int, dy: Int) {
-        val wm = windowManager ?: return
         val v = hudView ?: return
         val p = hudParams ?: return
         val dm = screenSize()
+        moveAnimator?.cancel()
         p.x = if (v.isMinimized) max(0, dm.x - p.width) else (p.x + dx).coerceIn(0, max(0, dm.x - p.width))
         p.y = (p.y + dy).coerceIn(0, max(0, dm.y - p.height))
-        try {
-            wm.updateViewLayout(v, p)
-        } catch (_: Exception) {
-        }
+        applyWindows()
         publishHudRect()
     }
 
     private fun resizeOverlay(w: Int, h: Int) {
-        val wm = windowManager ?: return
         val v = hudView ?: return
         val p = hudParams ?: return
+        val dm = screenSize()
+        if (SlengineSessionStore.state.value.settings.overlayStyle != OverlayStyle.KLASSISCH && !v.isMinimized) {
+            // The looks grow away from the edge they stand at.
+            if (p.x + p.width / 2 > dm.x / 2) p.x += p.width - w
+            if (p.y + p.height / 2 > dm.y / 2) p.y += p.height - h
+        }
         p.width = w
         p.height = h
-        val dm = screenSize()
         p.x = if (v.isMinimized) max(0, dm.x - w) else p.x.coerceIn(0, max(0, dm.x - w))
         p.y = p.y.coerceIn(0, max(0, dm.y - h))
-        try {
-            wm.updateViewLayout(v, p)
-        } catch (_: Exception) {
-        }
+        applyWindows()
         publishHudRect()
+    }
+
+    private fun releaseProjection() {
+        val mp = mediaProjection
+        mediaProjection = null
+        virtualDisplay?.release()
+        virtualDisplay = null
+        imageReader?.setOnImageAvailableListener(null, null)
+        imageReader?.close()
+        imageReader = null
+        mp?.stop()
     }
 
     private fun stopEverything() {
         stateCollectJob?.cancel()
         stateCollectJob = null
+        moveAnimator?.cancel()
+        mainHandler.removeCallbacks(redrawAfterMove)
+        mainHandler.removeCallbacks(askForPicture)
+        mainHandler.removeCallbacks(logState)
+        draftAreas = null
         hudView?.let { v ->
+            v.others?.forEach { part -> runCatching { windowManager?.removeView(part) } }
+            v.others = null
             try {
                 windowManager?.removeView(v)
             } catch (_: Exception) {
             }
         }
+        placeLock(false)
         hudView = null
-        hudNormRect = null
+        hudNormRects = emptyList()
+        partParams.clear()
         hudParams = null
 
-        virtualDisplay?.release()
-        virtualDisplay = null
-        imageReader?.close()
-        imageReader = null
-        mediaProjection?.stop()
-        mediaProjection = null
+        releaseProjection()
 
+        visionHandler?.post { ocrRecognizer.close() }
         visionThread?.quitSafely()
         visionThread = null
         visionHandler = null
@@ -639,9 +1235,11 @@ class LiveOverlayService : Service() {
         relayThread = null
         relayHandler = null
 
+        frameBitmap = null
         tracker.reset()
+        matchHiding.show()
         analyzer.resetCache()
-        SlengineSessionStore.setLiveActive(false, "Live-Erkennung gestoppt")
+        SlengineSessionStore.setLiveActive(false, "")
     }
 
     private fun createNotificationChannel() {
@@ -649,10 +1247,10 @@ class LiveOverlayService : Service() {
             val nm = getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Slengine Live-Overlay",
+                "Slengine Live",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Live Draft-Erkennung & schwebendes Slengine-Overlay"
+                description = tx("Läuft, solange Live an ist", "Shown while Live is on")
             }
             nm.createNotificationChannel(channel)
         }
@@ -668,14 +1266,14 @@ class LiveOverlayService : Service() {
         val eng = s.settings.english
         val text = when {
             snap.phase == com.slesdrafts.slengine.model.DraftPhase.BAN -> eval.bans.firstOrNull()?.let {
-                (if (eng) "Top ban: " else "Top-Ban: ") + it.displayName
+                (if (eng) L("Top ban: ") else "Top-Ban: ") + it.displayName
             }
             snap.phase == com.slesdrafts.slengine.model.DraftPhase.FINISHED ->
-                (if (eng) "Draft done · Blue " else "Draft fertig · Blau ") + "${eval.bluePercent}%"
+                (if (eng) L("Draft done · Blue ") else "Draft fertig · Blau ") + "${eval.bluePercent}%"
             eval.activeTeam != snap.currentTurnTeam -> null
             else -> eval.picks.firstOrNull()?.let { top ->
                 val name = if (snap.isDoublePickTurn && top.partnerName != null) "${top.displayName} + ${top.partnerName}" else top.displayName
-                val who = if (eval.activeTeam == com.slesdrafts.slengine.model.TeamColor.RED) (if (eng) "Enemy: " else "Gegner: ") else "#1 Pick: "
+                val who = if (eval.activeTeam == com.slesdrafts.slengine.model.TeamColor.RED) (if (eng) L("Enemy: ") else "Gegner: ") else "#1 Pick: "
                 "$who$name · ${top.winPercent}%"
             }
         } ?: return
@@ -689,21 +1287,23 @@ class LiveOverlayService : Service() {
     }
 
     private fun buildNotification(
-        title: String = "Slengine Live-Overlay aktiv",
-        text: String = "Erkennt Brawl Stars Drafts in Echtzeit"
+        title: String = tx("Slengine Live läuft", "Slengine Live is on"),
+        text: String = tx("Öffne Brawl Stars und starte einen Draft", "Open Brawl Stars and start a draft")
     ): Notification {
         val openIntent = Intent(this, MainActivity::class.java)
         val openPi = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE)
         val stopIntent = Intent(this, LiveOverlayService::class.java).apply { action = ACTION_STOP }
         val stopPi = PendingIntent.getService(this, 1, stopIntent, PendingIntent.FLAG_IMMUTABLE)
+        val showPi = PendingIntent.getService(this, 2, Intent(this, LiveOverlayService::class.java).apply { action = ACTION_SHOW }, PendingIntent.FLAG_IMMUTABLE)
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_slengine)
             .setContentTitle(title)
             .setContentText(text)
             .setOnlyAlertOnce(true)
             .setContentIntent(openPi)
-            .addAction(0, "Stoppen", stopPi)
+            .apply { if (matchHiding.hidden) addAction(0, tx("Overlay zeigen", "Show overlay"), showPi) }
+            .addAction(0, tx("Live stoppen", "Stop live"), stopPi)
             .setOngoing(true)
             .build()
     }

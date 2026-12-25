@@ -1,9 +1,11 @@
 package com.slesdrafts.slengine.vision
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.slesdrafts.slengine.model.BrawlerCatalog
 import com.slesdrafts.slengine.model.DraftMapInfo
@@ -22,7 +24,19 @@ data class MapRecognitionResult(
  * AND automatic Blue-row player-name slot detection (`DU`)!
  */
 class MapOcrRecognizer {
-    private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    /** Started at the first text and closed when nothing is left to read: its models take much memory beside the game. */
+    private var client: TextRecognizer? = null
+    private val recognizer get() = client ?: TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).also { client = it }
+    private var usedMs = 0L
+
+    fun close() {
+        client?.close()
+        client = null
+    }
+
+    fun closeIfIdle() {
+        if (client != null && SystemClock.elapsedRealtime() - usedMs > IDLE_MS) close()
+    }
 
     fun recognizeMap(headerBitmap: Bitmap, modeColorHint: String?): MapRecognitionResult? {
         val masks = buildList {
@@ -89,6 +103,7 @@ class MapOcrRecognizer {
     }
 
     private fun runOcrSync(bitmap: Bitmap): List<String> {
+        usedMs = SystemClock.elapsedRealtime()
         return try {
             val img = InputImage.fromBitmap(bitmap, 0)
             val result = Tasks.await(recognizer.process(img), 1200, TimeUnit.MILLISECONDS)
@@ -255,5 +270,9 @@ class MapOcrRecognizer {
             val tmp = prev; prev = curr; curr = tmp
         }
         return prev[b.length]
+    }
+
+    private companion object {
+        const val IDLE_MS = 8_000L
     }
 }

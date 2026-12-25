@@ -1,0 +1,695 @@
+#!/usr/bin/env python3
+"""Installs the release APK on an emulator and uses it like a person would. Any crash or missing text fails the run.
+
+usage: test.py <Slengine.apk> <screen-debug.apk> <output folder>
+"""
+import os, re, subprocess, sys, time
+import xml.etree.ElementTree as ET
+
+APK, SCREEN, OUT = sys.argv[1:4]
+PKG = "com.slesdrafts.slengine"
+os.makedirs(OUT, exist_ok=True)
+step = 0
+
+
+def adb(*a, check=True, binary=False):
+    r = subprocess.run(["adb", *a], capture_output=True, timeout=180)
+    if check and r.returncode:
+        raise SystemExit(f"adb {' '.join(a)}: {r.stderr.decode()} {r.stdout.decode()[-500:]}")
+    return r.stdout if binary else r.stdout.decode(errors="replace")
+
+
+def sh(cmd, check=True):
+    return adb("shell", cmd, check=check)
+
+
+def shot(name):
+    global step
+    step += 1
+    with open(f"{OUT}/{step:02d}-{name}.png", "wb") as f:
+        f.write(adb("exec-out", "screencap", "-p", binary=True))
+
+
+def nodes():
+    for _ in range(4):
+        x = sh("uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml", check=False)
+        try:
+            return [n for n in ET.fromstring(x[x.index("<?xml"):]).iter("node")]
+        except (ValueError, ET.ParseError):
+            time.sleep(1)
+    return []
+
+
+def texts():
+    return [n.get("text") or n.get("content-desc") for n in nodes() if n.get("text") or n.get("content-desc")]
+
+
+def find(pattern, wait=20):
+    end = time.time() + wait
+    while time.time() < end:
+        for n in nodes():
+            if re.fullmatch(pattern, n.get("text") or "") or re.fullmatch(pattern, n.get("content-desc") or ""):
+                x0, y0, x1, y1 = map(int, re.findall(r"\d+", n.get("bounds")))
+                return (x0 + x1) // 2, (y0 + y1) // 2
+        alive()
+        time.sleep(1)
+    return None
+
+
+def all_of(pattern):
+    """The middle of everything on the screen with this text."""
+    hits = []
+    for n in nodes():
+        if re.fullmatch(pattern, n.get("text") or ""):
+            x0, y0, x1, y1 = map(int, re.findall(r"\d+", n.get("bounds")))
+            hits.append(((x0 + x1) // 2, (y0 + y1) // 2))
+    return hits
+
+
+def need(pattern, wait=20):
+    p = find(pattern, wait)
+    if p is None:
+        shot("missing")
+        raise SystemExit(f"„{pattern}“ not on the screen. Visible: {texts()}")
+    return p
+
+
+def tap(pattern, wait=20):
+    x, y = need(pattern, wait)
+    sh(f"input tap {x} {y}")
+    time.sleep(1.5)
+
+
+def alive():
+    log = adb("logcat", "-d", "-b", "crash", check=False)
+    if PKG in log:
+        shot("crash")
+        raise SystemExit("CRASH\n" + log[-6000:])
+    failed = adb("logcat", "-d", "-s", "SlengineLive:E", check=False)
+    if "reading a picture failed" in failed:
+        raise SystemExit("A picture could not be read\n" + failed[-6000:])
+
+
+def live_log():
+    return adb("logcat", "-d", "-s", "SlengineLive", check=False)
+
+
+def overlay():
+    return any(PKG in l and "MainActivity" not in l for l in sh("dumpsys window windows | grep -E 'Window #'").splitlines())
+
+
+def windows():
+    """How many floating windows of the app are open."""
+    return sum(1 for l in sh("dumpsys window windows | grep -E 'Window #'").splitlines() if PKG in l and "MainActivity" not in l)
+
+
+def install(*a):
+    adb("install", *a)
+    time.sleep(10)  # Android stops the package once more shortly after an install
+
+
+def overlay_rect():
+    """Left, top, right, bottom of the floating window (the largest one: the lock is a small window above it)."""
+    found = []
+    for block in re.split(r"\n\s*Window #\d+ ", sh("dumpsys window windows")):
+        if PKG in block.split("\n")[0] and "MainActivity" not in block.split("\n")[0]:
+            m = re.search(r"\bm?[fF]rame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", block)
+            if m:
+                found.append(list(map(int, m.groups())))
+    if not found:
+        raise SystemExit("The floating window was not found")
+    return max(found, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
+
+
+FRAMES = f"/sdcard/Android/data/{PKG}/files/test-frames"
+
+
+def keep_frames():
+    """Fetches the pictures the app itself saw when it lost something. Newer Android hides the folder from adb,
+    the emulator lets us look as root."""
+    print("root:", adb("root", check=False).strip())
+    adb("wait-for-device")
+    time.sleep(2)
+    os.makedirs(f"{OUT}/frames", exist_ok=True)
+    there = sh(f"ls /data/media/0/Android/data/{PKG}/files/test-frames", check=False).split()
+    for name in there:
+        adb("pull", f"/data/media/0/Android/data/{PKG}/files/test-frames/{name}", f"{OUT}/frames/{name}", check=False)
+    print("pictures the app kept:", len(there), "fetched:", len(os.listdir(f"{OUT}/frames")))
+
+
+def app():
+    sh(f"am start -n {PKG}/.MainActivity >/dev/null")
+    time.sleep(2)
+
+
+def screen(image, wait):
+    sh(f"am start -n com.slesdrafts.testscreen/.ScreenActivity --es image {image} >/dev/null")
+    time.sleep(wait)
+    alive()
+
+
+sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0")
+sh("settings put secure immersive_mode_confirmations confirmed", check=False)
+sh("wm size 923x2000; wm density 370")
+adb("logcat", "-c", check=False)
+failed = []
+
+# The parts are shared among several emulators at the same time (GROUP); without it one emulator does everything.
+GROUPS = {
+    "start": ("update over the installed version", "first start and pages", "draft by hand"),
+    "live": ("live reads a phone draft", "ban phase beside the game", "live reads a tablet draft", "covered pick",
+             "hidden during the match", "read through the window"),
+    "looks": ("other looks", "tap through"),
+    "devices": ("screens of other devices", "nothing to see says so"),
+    "again-1": ("again and again",),
+    "again-2": ("again and again",),
+}
+GROUP = os.environ.get("GROUP", "")
+WANTED = GROUPS[GROUP] + ("start live", "stop live") if GROUP else None
+
+
+def part(name):
+    """Runs a part at once; the other parts still run after a failure, the run fails at the end."""
+    def run(f):
+        if WANTED and name not in WANTED:
+            return
+        try:
+            f()
+            alive()
+            print(f"{name}: OK")
+        except (SystemExit, subprocess.TimeoutExpired) as e:
+            failed.append(name)
+            print(f"{name}: FAILED - {e}")
+            adb("logcat", "-b", "crash", "-c", check=False)
+    return run
+
+
+if os.path.exists("old.apk") and GROUP in ("", "start"):
+    @part("update over the installed version")
+    def _():
+        install("old.apk")
+        app()
+        p = find("Allow", 8)  # the old version asks for notifications at its first start
+        if p:
+            sh(f"input tap {p[0]} {p[1]}")
+            time.sleep(2)
+        adb("logcat", "-b", "crash", "-c", check=False)
+        install("-r", APK)
+        app()
+        need("Before you start|Start live|Live starten", 60)  # who comes from a version without the notice gets it now
+        for _ in range(5):  # right after the update a slow emulator can miss one of the two taps
+            if not find("Before you start", 3):
+                break
+            box = [n for n in nodes() if n.get("checkable") == "true"]
+            if not box or box[0].get("checked") != "true":
+                tap("I have read this and use Slengine at my own risk.")
+            tap("Continue")
+        need("Start live|Live starten", 60)
+        shot("updated")
+    adb("uninstall", PKG, check=False)
+install("-r", APK)
+install("-r", SCREEN)
+adb("logcat", "-c", check=False)
+
+
+@part("first start and pages")  # phone language (English)
+def _():
+    app()
+    need("Before you start", 60); shot("notice")
+    tap("Close app"); time.sleep(2)
+    app(); need("Before you start", 60)  # not accepted: it asks again
+    tap("Continue"); time.sleep(1); need("Before you start")  # nothing happens without the tick
+    tap("I have read this and use Slengine at my own risk."); shot("notice-ticked"); tap("Continue")
+    need("Start live", 60)
+    sh(f"am force-stop {PKG}"); app()
+    need("Start live", 60)
+    if find("Before you start", 2):
+        raise SystemExit("The notice comes a second time")
+    time.sleep(4)
+    shot("start")
+    if find("Allow", 1):
+        raise SystemExit("The app asks for a right before anything was tapped")
+    for tab, text in (("Overlay", "Your overlay"), ("History", "Recent drafts"), ("Settings", "Language")):
+        tap(tab)
+        need(text)
+        shot(tab.lower())
+    tap("Language"); tap("Deutsch"); need("Einstellungen"); tap("Sprache"); tap("English")
+    tap("Connect"); need("Your profile"); shot("me")
+    tap("Draft")
+
+
+if WANTED and "first start and pages" not in WANTED:
+    app()
+    need("Before you start", 60)
+    tap("I have read this and use Slengine at my own risk."); tap("Continue")
+    need("Start live", 60)
+
+
+@part("draft by hand")
+def _():
+    app()
+    tap("Manual"); need("Enter bans")
+    tap("Go to picks")
+    for _ in range(6):  # the list of brawlers is further down
+        if find("8-Bit", 1):
+            break
+        sh("input swipe 460 1500 460 800 400")
+        time.sleep(1)
+    sh("svc wifi disable; svc data disable")  # a short gap in the network: the app has to recover on its own
+    time.sleep(3)
+    tap("8-Bit", 3)
+    for _ in range(4):
+        sh("input swipe 460 700 460 1600 200")
+    need("No connection to the Slengine", 40)
+    shot("manual-offline")
+    sh("svc wifi enable; svc data enable")
+    for _ in range(20):
+        time.sleep(3)
+        if find("No connection to the Slengine", 1) is None:
+            break
+    else:
+        shot("manual-still-offline")
+        raise SystemExit("The app did not ask again after the network came back")
+    time.sleep(4)
+    shot("manual")
+    need("Pick 2/6")
+    tap("Close")
+
+
+@part("start live")  # without the overlay right the system page opens, with it the capture dialog
+def _():
+    app()
+    tap("Start live")
+    time.sleep(2)
+    shot("overlay-right")
+    sh(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow")
+    sh("input keyevent BACK")
+    time.sleep(3)
+    for _ in range(4):  # notification question, then the capture dialog
+        p = find("Allow|Start now|Start recording|Start|Share screen|Next", 8)
+        if p is None:
+            break
+        shot("dialog")
+        sh(f"input tap {p[0]} {p[1]}")
+        time.sleep(3)
+    alive()
+    if not overlay():
+        shot("no-overlay")
+        raise SystemExit(f"The floating window is missing after Start live. Visible: {texts()}")
+    need("Live|Stop live")
+    shot("live-waiting")
+
+
+@part("live reads a phone draft")
+def _():
+    screen("phone-pick-gemgrab-gemfort-hover.jpg", 25)
+    shot("live-phone")
+    app()
+    need("Gem Fort", 10)
+    shot("live-phone-app")
+
+
+def memory(name):
+    """Memory of our app next to the game: too much of it and Android closes the game."""
+    m = re.search(r"TOTAL(?: PSS)?:?\s+(\d+)", sh("dumpsys meminfo " + PKG, check=False))
+    mb = int(m.group(1)) // 1024 if m else -1
+    print("memory", name, mb, "MB")
+    return mb
+
+
+@part("ban phase beside the game")  # here the text recognition starts: how much memory that takes, and that it is given back
+def _():
+    sh("wm size 1396x2000; wm density 320")
+    memory("before the ban phase")
+    screen("ipad-ban-empty-gemgrab-hardrockmine.jpg", 4)
+    memory("ban phase after 4 s")
+    time.sleep(20)
+    shot("ban-phase")
+    memory("ban phase after 24 s")
+    if not overlay():
+        raise SystemExit("The window is gone")
+
+
+@part("live reads a tablet draft")  # the format changes while Live is running: five picks
+def _():
+    sh("wm size 1396x2000; wm density 320")
+    screen("ipad-pick-knockout-flaringphoenix.jpg", 30)
+    shot("live-tablet")
+    app()
+    need("Flaring Phoenix", 10)
+    found = [k for k in ("Mandy", "Max", "Barley", "Najia", "Berry") if find(k, 4)]
+    shot("live-tablet-app")
+    print("read picks:", found)
+    if len(found) < 5:
+        raise SystemExit(f"only {found} of 5 picks were read")
+    screen("ipad-pick-knockout-flaringphoenix.jpg", 8)
+    memory("beside the draft")
+
+
+sh(f"mkdir -p {FRAMES} && chmod 777 {FRAMES}", check=False)
+
+
+@part("covered pick")  # window dragged onto the open sixth pick: it says so, "Move" makes room, nothing is forgotten
+def _():
+    screen("ipad-pick-knockout-flaringphoenix.jpg", 8)
+    x0, y0, x1, y1 = overlay_rect()
+    unit = (x1 - x0) / 448
+    sh(f"input swipe {int(x0 + 60 * unit)} {int(y0 + 20 * unit)} {int(75 * unit)} {int(720 + 20 * unit)} 900")
+    time.sleep(6)
+    shot("covered")
+    a = overlay_rect()
+    if a[0] >= x0:
+        raise SystemExit(f"The window did not follow the finger: {x0} -> {a[0]}")
+    sh(f"input tap {int((a[0] + a[2]) / 2)} {int(a[1] + 68 * unit)}")
+    time.sleep(4)
+    shot("moved-aside")
+    b = overlay_rect()
+    if b[0] <= a[0]:
+        raise SystemExit(f"The window did not make room: {a} -> {b}")
+    before = live_log().count("recording follows")  # the evening's dark mode turns nothing: the window stays
+    sh("cmd uimode night yes", check=False); time.sleep(3)
+    c = overlay_rect()
+    sh("cmd uimode night no", check=False); time.sleep(3)
+    if c != b or overlay_rect() != b or live_log().count("recording follows") != before:
+        raise SystemExit(f"Dark mode moved the window: {b} -> {c} -> {overlay_rect()}")
+    app()
+    found = [k for k in ("Mandy", "Max", "Barley", "Najia", "Berry") if find(k, 4)]
+    if len(found) < 5:
+        shot("covered-app")
+        raise SystemExit(f"After covering only {found} of 5 picks are left. Visible: {texts()}\n{live_log()[-1500:]}")
+
+
+def to(text, tab):
+    """Opens a tab of the overlay page and scrolls until the text can be seen; returns its place."""
+    for _ in range(3):  # from the top: the page keeps its place
+        sh("input swipe 460 900 460 1600 200"); time.sleep(.4)
+    for _ in range(8):
+        if find(tab, 1):
+            break
+        sh("input swipe 460 1500 460 900 300"); time.sleep(1)
+    tap(tab)
+    for _ in range(8):
+        # The last hit: the page may name the same thing further up, too.
+        hits = [p for p in all_of(text) if p[1] < 2100]
+        if hits:
+            return max(hits, key=lambda p: p[1])
+        sh("input swipe 460 1500 460 1000 300"); time.sleep(1)
+    raise SystemExit(f"{text} was not found on the tab {tab}")
+
+
+def gallery(look):
+    """Chooses a look, then opens the examples of it on the next tab: they must not end the app."""
+    x, y = to(look, "Style")[:2]
+    sh(f"input tap {x} {y}"); time.sleep(1)
+    to("Without names", "Display")
+    alive()
+
+
+@part("other looks")  # every look while Live is running: its windows are there and still read the draft
+def _():
+    sh("wm size 923x2000; wm density 370")
+    lost = []
+    for look in ("Broadcast", "Cards", "Island", "Dock", "Side rail", "In game", "Classic"):
+        app()
+        tap("Overlay")
+        gallery(look)
+        screen("phone-pick-gemgrab-gemfort-hover.jpg", 9)
+        shot("look-" + look.lower().replace(" ", "-"))
+        n = windows()
+        print(look, "windows:", n)
+        if n < 1 or (look in ("Broadcast", "Dock", "Island", "Side rail", "In game") and n < 2):
+            lost.append(f"{look} ({n} windows)")
+    app()
+    tap("Draft")
+    need("Gem Fort", 10)
+    memory("after all looks")
+    if lost:
+        raise SystemExit("Windows missing: " + ", ".join(lost))
+
+
+@part("tap through")  # taps on the window reach the game, the lock makes the window usable again
+def _():
+    def touches():
+        return adb("logcat", "-d", "-s", "TestScreen", check=False).count("touch ")
+
+    def switch():
+        app()
+        tap("Overlay")
+        x, y = to("Tap through", "Behavior")[:2]
+        sh(f"input tap {x} {y}"); time.sleep(1)
+        screen("phone-pick-gemgrab-gemfort-hover.jpg", 6)
+
+    screen("phone-pick-gemgrab-gemfort-hover.jpg", 6)
+    x0, y0, x1, y1 = overlay_rect()
+    x, y = x0 + (x1 - x0) // 4, y0 + (y1 - y0) * 2 // 3
+    n = touches()
+    sh(f"input tap {x} {y}"); time.sleep(1)
+    if touches() != n:
+        raise SystemExit("The usable window let a tap through")
+    switch()
+    for _ in range(12):  # while the window has something to say, it stays usable; "Move" makes room
+        if windows() == 2:
+            break
+        a = overlay_rect()
+        k = (a[2] - a[0]) / 448
+        sh(f"input tap {int(a[2] - 40 * k)} {int(a[1] + 68 * k)}"); time.sleep(2)
+    shot("tap-through")
+    x0, y0, x1, y1 = overlay_rect()
+    x, y = x0 + (x1 - x0) // 4, y0 + (y1 - y0) * 2 // 3
+    if windows() != 2:
+        raise SystemExit(f"Window and lock expected, {windows()} windows found")
+    n = touches()
+    sh(f"input tap {x} {y}"); time.sleep(1)
+    if touches() != n + 1:
+        raise SystemExit("The tap did not reach the game")
+    unit = (x1 - x0) / 448
+    sh(f"input tap {int(x1 - 21 * unit)} {int(y0 + 21 * unit)}"); time.sleep(2)
+    if windows() != 1:
+        raise SystemExit("The lock did not make the window usable again")
+    n = touches()
+    sh(f"input tap {x} {y}"); time.sleep(1)
+    if touches() != n:
+        raise SystemExit("The window still lets taps through")
+
+
+@part("again and again")  # turning, switching and dragging many times: the draft is found every time
+def _():
+    def state():
+        l = [x for x in adb("logcat", "-d", "-s", "SlengineLive", check=False).splitlines() if "draft: " in x]
+        return l[-1].split("draft: ")[1].strip() if l else "never"
+
+    def seen(wait=10):  # the last word counts, once it stays the same for two seconds
+        end = time.time() + wait
+        while time.time() < end:
+            if state() == "found":
+                time.sleep(2)
+                if state() == "found":
+                    return True
+            time.sleep(0.5)
+        return False
+
+    def why():  # what the app itself saw, for the search
+        print(f"-- {i}: " + "\n   ".join(adb("logcat", "-d", "-s", "SlengineLive", check=False).splitlines()[-7:]))
+
+    bad = []
+    for i in range(12 if GROUP else 24):
+        app()
+        time.sleep(2)
+        tablet = i % 2 == 1
+        sh("wm size 1396x2000; wm density 320" if tablet else "wm size 923x2000; wm density 370")
+        screen("ipad-pick-knockout-flaringphoenix.jpg" if tablet else "phone-pick-gemgrab-gemfort-hover.jpg", 3)
+        if not seen():
+            bad.append(f"{i} after switching")
+            why()
+            shot(f"again-{i}-switch")
+            continue
+        x0, y0, x1, y1 = overlay_rect()
+        unit = (x1 - x0) / 448
+        x, y = int(x0 + 60 * unit), int(y0 + 20 * unit)
+        sh(f"input swipe {x} {y} {int(75 * unit)} {720 if tablet else 480} 900")
+        time.sleep(3)
+        if not seen():
+            bad.append(f"{i} after dragging")
+            why()
+            shot(f"again-{i}-drag")
+        a = overlay_rect()
+        sh(f"input swipe {int(a[0] + 60 * unit)} {int(a[1] + 20 * unit)} {x} {y} 900")
+        time.sleep(1)
+    keep_frames()
+    if bad:
+        raise SystemExit("The draft was lost: " + ", ".join(bad))
+
+
+@part("nothing to see says so")
+def _():  # before any draft, so the window is there to say it
+    sh("wm size 2136x3200; wm density 400")
+    screen("match", 4)
+    adb("logcat", "-c", check=False)
+    screen("black", 14)
+    shot("black")
+    if "problem: BLACK" not in live_log():
+        raise SystemExit("A black recording is not reported: " + live_log()[-1500:])
+    screen("ipad-pick-knockout-flaringphoenix.jpg", 10)
+    shot("after-black")
+    if "problem: NONE" not in live_log():
+        raise SystemExit("The message stays although pictures come again: " + live_log()[-1500:])
+    app()
+    tap("Settings")
+    for _ in range(8):
+        if find("Not working\\?", 1):
+            break
+        sh("input swipe 1000 2400 1000 1200 300"); time.sleep(1)
+    tap("Not working\\?")
+    for _ in range(4):
+        if find("Copy error report", 1):
+            break
+        sh("input swipe 1000 2400 1000 1600 300"); time.sleep(1)
+    shot("error-report")
+    tap("Copy error report"); need("Copied", 5)
+
+
+@part("screens of other devices")  # the format changes while Live is running, as after turning, unfolding or another resolution
+def _():
+    bad = []
+    # Xiaomi Pad 7, 16:10, 4:3, foldable opened, 16:9, 18:9, 20:9 small, 21:9 (short side x long side, density)
+    for w, h, d in ((2136, 3200, 400), (1200, 1920, 280), (800, 1280, 200), (1536, 2048, 320), (1840, 2208, 420),
+                    (1080, 1920, 420), (1080, 2160, 440), (720, 1600, 300), (1080, 2520, 420)):
+        screen("match", 3)  # first away from the last draft: it would be read in the new size before the log is emptied
+        sh(f"wm size {w}x{h}; wm density {d}")
+        screen("match", 4)
+        adb("logcat", "-c", check=False)
+        screen("ipad-pick-knockout-flaringphoenix.jpg", 3)
+        end = time.time() + 15
+        while time.time() < end and "reads FLARINGPHOENIX" not in live_log():
+            time.sleep(1)
+        time.sleep(2)
+        shot(f"device-{w}x{h}")
+        if "reads FLARINGPHOENIX" not in live_log():
+            bad.append(f"{w}x{h}")
+            print(f"-- {w}x{h}:\n" + live_log()[-1500:])
+        else:
+            print(f"{w}x{h}: read")
+    sh("wm size 923x2000; wm density 370")
+    if bad:
+        raise SystemExit("Not read on: " + ", ".join(bad))
+
+
+@part("hidden during the match")  # the draft is over: the window goes; the next draft: it is back
+def _():
+    def on_screen():
+        """Our floating windows that really have something on the screen."""
+        n = 0
+        for block in re.split(r"\n\s*Window #\d+ ", sh("dumpsys window windows")):
+            head = block.split("\n")[0]
+            if PKG in head and "MainActivity" not in head and "mHasSurface=true" in block:
+                n += 1
+        return n
+
+    def until(want, wait):
+        end = time.time() + wait
+        while time.time() < end:
+            if (on_screen() > 0) == want:
+                return True
+            time.sleep(.5)
+        return False
+
+    sh("wm size 923x2000; wm density 370")
+    for i in range(3):
+        screen("phone-pick-gemgrab-gemfort-hover.jpg", 6)
+        if not until(True, 8):
+            shot("match-missing")
+            keep_frames()
+            raise SystemExit(f"Round {i}: no window beside the draft")
+        screen("match", 3)
+        if not until(True, 1):
+            raise SystemExit(f"Round {i}: the window left too early")
+        if not until(False, 20):
+            shot("match-stays")
+            raise SystemExit(f"Round {i}: the window stays during the match")
+        shot("match")
+    t = time.time()
+    screen("phone-pick-gemgrab-gemfort-hover.jpg", 0)
+    if not until(True, 10):
+        shot("match-not-back")
+        raise SystemExit("The window did not come back with the next draft")
+    print(f"back after {time.time() - t:.1f} s")
+    time.sleep(3)
+    shot("match-back")
+
+
+@part("stop live")
+def _():
+    app()
+    tap("Live|Stop live", 10)
+    time.sleep(3)
+    if overlay():
+        raise SystemExit("The floating window stays after Stop live")
+    print("texts at the end:", texts())
+    shot("stopped")
+    if sh(f"pidof {PKG}", check=False).strip() == "":
+        raise SystemExit("The app is not running any more")
+
+
+@part("read through the window")  # Android 14+: only the game is recorded, so the window hides nothing
+def _():
+    if int(sh("getprop ro.build.version.sdk").strip()) < 34:
+        print("not offered on this Android")
+        return
+    sh("wm size 1396x2000; wm density 320")
+    screen("ipad-pick-knockout-flaringphoenix.jpg", 3)
+    app()
+    tap("Overlay")
+    x, y = to("Read through the window", "Behavior")[:2]
+    sh(f"input tap {x} {y}"); time.sleep(1)
+    shot("through-setting")
+    tap("Draft")
+    if not find("Start live", 3):  # the last draft is still open
+        tap("Close")
+    adb("logcat", "-c", check=False)
+    tap("Start live")
+    time.sleep(3)
+    shot("through-dialog")
+    print("dialog:", texts())
+    if not find("A single app|Share one app|Single app", 3):
+        for entry in ("Entire screen|Share entire screen",):
+            p = find(entry, 3)
+            if p:
+                sh(f"input tap {p[0]} {p[1]}"); time.sleep(2)
+        p = find("A single app|Share one app|Single app", 3)
+        if p is None:
+            print("This Android only records the whole screen:", texts())
+            return
+        sh(f"input tap {p[0]} {p[1]}"); time.sleep(2)
+    tap("Start|Start now|Next|Share screen|Continue")
+    time.sleep(4)
+    shot("through-apps")
+    print("apps:", texts())
+    for _ in range(5):
+        if find("Test screen", 2):
+            break
+        sh("input swipe 700 1700 700 900 300"); time.sleep(1)
+    tap("Test screen")
+    time.sleep(5)
+    screen("ipad-pick-knockout-flaringphoenix.jpg", 6)
+    x0, y0, x1, y1 = overlay_rect()
+    unit = (x1 - x0) / 448
+    # Over the red team and a part of the blue one.
+    sh(f"input swipe {int(x0 + 60 * unit)} {int(y0 + 20 * unit)} {int(75 * unit)} {int(720 + 20 * unit)} 900")
+    time.sleep(12)
+    shot("through-covered")
+    log = adb("logcat", "-d", "-s", "SlengineLive", check=False)
+    print(log[-2500:])
+    if "own window in the picture: false" not in log:
+        raise SystemExit("The app did not notice that its window is not in the picture")
+    app()
+    found = [k for k in ("Mandy", "Max", "Barley", "Najia", "Berry") if find(k, 4)]
+    shot("through-app")
+    if len(found) < 5:
+        raise SystemExit(f"Only {found} of 5 picks were read behind the window")
+
+
+print(adb("logcat", "-d", "-s", "SlengineLive", check=False)[-3000:])
+print("problems reported by the app:", [l[-40:] for l in live_log().splitlines() if "problem: " in l])
+if failed:
+    raise SystemExit("FAILED: " + ", ".join(failed))
+print("ALL OK")

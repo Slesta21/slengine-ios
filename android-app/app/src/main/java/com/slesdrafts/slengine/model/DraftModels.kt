@@ -61,6 +61,29 @@ data class DraftSnapshot(
     val isDoublePickTurn: Boolean
         get() = totalPicks + 1 < 6 && pickOrder[totalPicks] == pickOrder[totalPicks + 1]
 
+    /** The picks per team fit the fixed 1-2-2-1 order. If not, a pick was not read. */
+    val fitsOrder: Boolean
+        get() = totalPicks <= 6 && pickOrder.take(totalPicks).count { it == TeamColor.BLUE } == bluePicks.size
+
+    /**
+     * iOS d48a607: the draft right before and right after one of its picks, rebuilt from the fixed 1-2-2-1 order.
+     * null while the number of read picks per team does not fit that order (a pick is not read yet).
+     */
+    fun stateAround(pick: String, team: TeamColor): Pair<DraftSnapshot, DraftSnapshot>? {
+        if (!fitsOrder) return null
+        val index = (if (team == TeamColor.BLUE) bluePicks else redPicks).indexOf(pick)
+        val number = pickOrder.indices.filter { pickOrder[it] == team }.getOrNull(index) ?: return null
+        fun state(count: Int): DraftSnapshot {
+            val blue = pickOrder.take(count).count { it == TeamColor.BLUE }
+            return copy(
+                phase = if (count == 6) DraftPhase.FINISHED else DraftPhase.PICK,
+                bluePicks = bluePicks.take(blue), redPicks = redPicks.take(count - blue),
+                hoveringBlue = null, hoveringRed = null,
+            )
+        }
+        return state(number) to state(number + 1)
+    }
+
     val myPickNumber: Int?
         get() {
             val slot = myBlueSlot ?: return null
@@ -94,34 +117,35 @@ data class DraftSnapshot(
         ).joinToString("|")
 }
 
+/** The website's 8 grades (`lvKlasse`, `NOTE_P`, `LV_NFARBE`). [icon] is an SVG path on a 12x12 grid, [stroked] = line icon. */
 enum class PickGrade(
-    val symbol: String,
     val labelDe: String,
     val labelEn: String,
-    val colorHex: Long
+    val colorHex: Long,
+    val icon: String,
+    val stroked: Boolean = false
 ) {
-    BRILLIANT("!!", "Brillant", "Brilliant", 0xFF38D4D4),
-    GREAT("!", "Stark", "Great", 0xFF5B9DFF),
-    BEST("★", "Bester Zug", "Best", 0xFF3ECF8E),
-    GOOD("✓", "Gut", "Good", 0xFF8CD97A),
-    INACCURACY("?!", "Ungenau", "Inaccuracy", 0xFFF2C94C),
-    MISTAKE("?", "Fehler", "Mistake", 0xFFF09238),
-    BLUNDER("??", "Patzer", "Blunder", 0xFFFF6B81);
+    BRILL("Brillant", "Brilliant", 0xFF22D3EE, "M6 1.8L10 6L6 10.2L2 6Z"),
+    BEST("Bester Zug", "Best move", 0xFF3ECF8E, "M6 1.5L7.3 4.4L10.5 4.7L8.1 6.8L8.9 10.1L6 8.3L3.1 10.1L3.9 6.8L1.5 4.7L4.7 4.4Z"),
+    GUT("Stark", "Strong", 0xFF9BE7C4, "M6 2.2L9.8 6.4L7.4 6.4L7.4 9.8L4.6 9.8L4.6 6.4L2.2 6.4Z"),
+    KOMF("Komfort", "Comfort", 0xFFF9A8D4, "M6 9.8C3.2 8 2 6.7 2 5C2 3.1 4.3 2.2 6 3.8C7.7 2.2 10 3.1 10 5C10 6.7 8.8 8 6 9.8Z"),
+    OK("Solide", "Solid", 0xFFE8E8F0, "M3 6L9 6", true),
+    UNG("Ungenau", "Inaccurate", 0xFFFFC94D, "M6 9.8L9.8 5.6L7.4 5.6L7.4 2.2L4.6 2.2L4.6 5.6L2.2 5.6Z"),
+    FEHL("Fehler", "Mistake", 0xFFFB923C, "M3.2 3.2L8.8 8.8M8.8 3.2L3.2 8.8", true),
+    PATZ("Patzer", "Blunder", 0xFFFF4D6A, "M6 2.4L6 6.6M6 9.3L6 9.4", true);
+
+    fun label(english: Boolean) = if (english) L(labelEn) else labelDe
 
     companion object {
-        /**
-         * Exact chess-style classification matching `live-ui.js` / `SlengineAnalytics.swift`:
-         * `loss = (bestWin - pickedWin) * 100` (in percentage points, >= 0)
-         * `leadOverSecond = (pickedWin - secondBestWin) * 100`
-         */
-        fun classify(lossPoints: Double, leadOverSecond: Double, rank: Int): PickGrade {
-            if (rank == 1 && leadOverSecond >= 4.0) return BRILLIANT
-            if (rank == 1 && leadOverSecond >= 2.0) return GREAT
-            if (rank == 1 || lossPoints <= 0.6) return BEST
-            if (lossPoints <= 2.2) return GOOD
-            if (lossPoints <= 5.0) return INACCURACY
-            if (lossPoints <= 9.0) return MISTAKE
-            return BLUNDER
+        /** Exact `lvKlasse` (live-ui.js Build 612). [loss] and [gap] are win chances (0.01 = 1 point). */
+        fun classify(loss: Double, gap: Double, rank: Int, isComfort: Boolean = false): PickGrade = when {
+            loss < 0.003 -> if (rank == 1 && gap >= 0.02) BRILL else BEST
+            loss < 0.015 -> GUT
+            loss < 0.08 && isComfort -> KOMF
+            loss < 0.04 -> OK
+            loss < 0.08 -> UNG
+            loss < 0.15 -> FEHL
+            else -> PATZ
         }
     }
 }
@@ -133,8 +157,38 @@ data class PickHistoryEntry(
     val grade: PickGrade,
     val rank: Int,
     val deltaPoints: Double,
-    val betterKey: String?
-)
+    val betterKey: String?,
+    val loss: Double = 0.0,
+    val blueChanceAfter: Double = 0.5
+) {
+    /** What stands next to the grade: how far the chance jumped, or for a clearly weaker pick how much the better one was worth. */
+    val shownPoints: Double get() = shownPoints(deltaPoints, loss)
+}
+
+/** One rule for every number at a pick (website `lvPktW`): a weak pick never shows a plus. [delta] in points, [loss] as chance. */
+fun shownPoints(delta: Double, loss: Double): Double = if (loss >= 0.03) -loss * 100.0 else delta
+
+/** First suggestion: how far the chance jumps. The others: how much weaker they are, so numbers and order always agree. */
+fun pointsOf(picks: List<PickRecommendation>, pick: PickRecommendation, before: Double): Double {
+    val best = picks.firstOrNull() ?: return pick.shownChance - before
+    return if (pick === best || pick.key == best.key && pick.partnerKey == best.partnerKey) pick.shownChance - before
+    else minOf(0.0, pick.winChance - best.winChance)
+}
+
+/** `lvGenau`: 0..100 per team, null without a rated pick. */
+fun teamAccuracy(history: List<PickHistoryEntry>, team: TeamColor): Int? {
+    val own = history.filter { it.team == team }
+    if (own.isEmpty()) return null
+    return Math.round(own.sumOf { (1.0 - it.loss / 0.1).coerceAtLeast(0.0) } / own.size * 100.0).toInt()
+}
+
+/** `lvPkt`: "+4,2", "\u22122,1", "\u00b10,0". [value] is a win chance difference (0.042). */
+fun formatPoints(value: Double, english: Boolean): String {
+    val r = Math.round(value * 1000.0) / 10.0
+    val sign = if (r > 0) "+" else if (r < 0) "\u2212" else "\u00b1"
+    val s = String.format(java.util.Locale.US, "%.1f", kotlin.math.abs(r))
+    return sign + if (english) s else s.replace('.', ',')
+}
 
 data class PickRecommendation(
     val key: String,
@@ -146,9 +200,18 @@ data class PickRecommendation(
     val partnerName: String? = null,
     val counterGain: Int = 0,
     val instantDelta: Double? = null,
-    val isComfort: Boolean = false
+    val isComfort: Boolean = false,
+    /** The team's chance right after this pick (with partner): the number the website shows. null = old server. */
+    val chanceAfter: Double? = null,
+    /** Expected next picks, `true` = own team. */
+    val nextPicks: List<Pair<String, Boolean>> = emptyList(),
+    val counterPlaces: Int = 0,
+    val lastPickDanger: DangerWarning? = null
 ) {
-    val winPercent: Int get() = (winChance * 100.0).toInt().coerceIn(0, 100)
+    val shownChance: Double get() = chanceAfter ?: winChance
+    /** Website `gegDanach`: what the other team most likely picks right after this. */
+    val replies: List<String> get() = nextPicks.takeWhile { !it.second }.map { it.first }.take(2)
+    val winPercent: Int get() = Math.round(shownChance * 100.0).toInt().coerceIn(0, 100)
 }
 
 data class BanRecommendation(
@@ -162,13 +225,18 @@ data class MatchupSummary(
     val blueAdvantageCount: Int,
     val redAdvantageCount: Int,
     val evenCount: Int,
-    val details: List<String> = emptyList()
+    val details: List<String> = emptyList(),
+    val cells: List<MatchupCell> = emptyList()
 )
+
+/** Points of win chance in this duel, positive = good for blue. */
+data class MatchupCell(val blueKey: String, val redKey: String, val points: Double)
 
 data class DangerWarning(
     val counterKey: String,
     val counterName: String,
-    val costPoints: Double
+    val costPoints: Double,
+    val ownKey: String? = null
 )
 
 data class SlengineEvaluation(
@@ -180,60 +248,155 @@ data class SlengineEvaluation(
     val bans: List<BanRecommendation>,
     val matchups: MatchupSummary? = null,
     val dangerWarning: DangerWarning? = null,
+    /** What the player's own filter costs: how much better the best brawler outside of it is, and its name. */
     val p11LostWinPoints: Double? = null,
-    val p11SkippedBestName: String? = null
+    val p11SkippedBestName: String? = null,
+    /** The filter these picks were made with, null on other turns. */
+    val pool: com.slesdrafts.slengine.engine.PickPool? = null,
+    /** Nobody from the pool is left: [picks] are the best of all, and the screen says so. */
+    val poolMissed: Boolean = false
 ) {
-    val bluePercent: Int get() = (blueWinChance * 100.0).toInt().coerceIn(1, 99)
+    /**
+     * The strongest counter the other team can still take after [p]: against this very pick (last pick), else
+     * against a pick already made. null when the other team has no pick left.
+     */
+    fun openCounter(p: PickRecommendation, snap: DraftSnapshot): DangerWarning? {
+        val later = snap.pickOrder.drop(snap.totalPicks + if (snap.isDoublePickTurn) 2 else 1)
+        if (later.none { it != activeTeam }) return null
+        return p.lastPickDanger?.copy(ownKey = p.key) ?: dangerWarning
+    }
+
+    /** Without what has been picked or banned since: until the next answer (or without a connection) nobody is told to take it. */
+    fun without(snap: DraftSnapshot): SlengineEvaluation {
+        val taken = (snap.bluePicks + snap.redPicks + snap.bans).map { BrawlerCatalog.canonicalKey(it) }.toSet()
+        fun gone(key: String?) = !key.isNullOrEmpty() && BrawlerCatalog.canonicalKey(key) in taken
+        if (picks.none { gone(it.key) || gone(it.partnerKey) } && bans.none { gone(it.key) }) return this
+        return copy(picks = picks.filterNot { gone(it.key) || gone(it.partnerKey) }, bans = bans.filterNot { gone(it.key) })
+    }
+
+    val bluePercent: Int get() = Math.round(blueWinChance * 100.0).toInt().coerceIn(1, 99)
     val redPercent: Int get() = 100 - bluePercent
 
-    /** Exact Best-of-3 set probabilities: [2:0, 2:1, 1:2, 0:2] */
-    val bo3Probs: List<Int>
-        get() {
-            val p = blueWinChance.coerceIn(0.02, 0.98)
-            val q = 1.0 - p
-            val p20 = (p * p * 100.0).toInt()
-            val p21 = (2.0 * p * p * q * 100.0).toInt()
-            val p12 = (2.0 * p * q * q * 100.0).toInt()
-            val p02 = (100 - p20 - p21 - p12).coerceAtLeast(0)
-            return listOf(p20, p21, p12, p02)
-        }
+    /** Best-of-3 set probabilities in percent: [2:0, 2:1, 1:2, 0:2] (website `lvErg`, same as iOS). */
+    val bo3Probs: List<Int> get() = Bo3.distribution(blueWinChance).map { Math.round(it * 100.0).toInt() }
 
     val bo3BlueSetPercent: Int
-        get() {
-            val p = blueWinChance.coerceIn(0.02, 0.98)
-            val setWin = p * p * (3.0 - 2.0 * p)
-            return (setWin * 100.0).toInt().coerceIn(1, 99)
-        }
+        get() = Bo3.distribution(blueWinChance).let { Math.round((it[0] + it[1]) * 100.0).toInt().coerceIn(1, 99) }
 }
 
-/** iOS `SlengineStyle` (website styles); old Android values are mapped on load. */
-enum class SlengineStyle(val apiValue: String, val labelDe: String, val labelEn: String) {
-    ZAHLEN("zahlen", "Zahlen", "Numbers"),
-    SICHER("sicher", "Sicher", "Safe"),
-    KONTER("konter", "Konter", "Counter"),
-    TEAM("team", "Team", "Team"),
-    META("meta", "Meta", "Meta"),
-    AUTO("auto", "Auto", "Auto");
+object Bo3 {
+    val LABELS = listOf("2:0", "2:1", "1:2", "0:2")
+    private val W = arrayOf(
+        doubleArrayOf(0.2274, 0.7735, 0.1343), doubleArrayOf(-0.2188, 0.3709, -0.1066),
+        doubleArrayOf(-0.2190, -0.3271, -0.0481), doubleArrayOf(0.2103, -0.8173, 0.0204)
+    )
+
+    fun distribution(blueChance: Double): DoubleArray {
+        val q = blueChance.coerceIn(0.0001, 0.9999)
+        val z = kotlin.math.ln(q / (1.0 - q))
+        val e = DoubleArray(4) { kotlin.math.exp(W[it][0] + W[it][1] * z + W[it][2] * kotlin.math.abs(z)) }
+        val sum = e.sum()
+        return DoubleArray(4) { e[it] / sum }
+    }
+}
+
+/** On/off per factor in server order: map, counter, synergy, pick order, bans, last pick risk. */
+const val ALL_FACTORS = "111111"
+
+/** Look of the floating window; [SPIEL] = small labels at the picks themselves. */
+enum class OverlayStyle(val id: String, val labelDe: String, val labelEn: String) {
+    KLASSISCH("klassisch", "Klassisch", "Classic"),
+    UEBERTRAGUNG("uebertragung", "Übertragung", "Broadcast"),
+    KARTEN("karten", "Karten", "Cards"),
+    INSEL("insel", "Insel", "Island"),
+    SOCKEL("sockel", "Sockel", "Dock"),
+    FUGE("fuge", "Seitenleiste", "Side rail"),
+    SPIEL("spiel", "Im Spiel", "In game");
+
+    val next get() = entries[(ordinal + 1) % entries.size]
+
+    /** The size as shown to the user: 100 is how this look is meant to be. */
+    fun percentOf(scale: Float) = Math.round(scale / defaultScale * 100)
+
+    /**
+     * Any size can be chosen, but 100 % holds on for a moment. [fingerOf] is where the finger is for a size, [sizeOf]
+     * the size for the finger: around 100 % nothing changes, beside it every size can still be reached.
+     */
+    fun sizeOf(finger: Float): Float {
+        val p = finger / defaultScale - 1f
+        val end = (if (p > 0) MAX_SCALE else MIN_SCALE) / defaultScale - 1f
+        val beyond = kotlin.math.abs(p) - HOLD
+        if (beyond <= 0f) return defaultScale
+        val share = (beyond / (kotlin.math.abs(end) - HOLD)).coerceAtMost(1f)
+        return (defaultScale * Math.round((1f + end * share) * 100) / 100f).coerceIn(MIN_SCALE, MAX_SCALE)
+    }
+
+    fun fingerOf(size: Float): Float {
+        val p = size / defaultScale - 1f
+        if (kotlin.math.abs(p) < .005f) return defaultScale
+        val end = kotlin.math.abs((if (p > 0) MAX_SCALE else MIN_SCALE) / defaultScale - 1f)
+        val way = HOLD + kotlin.math.abs(p) / end * (end - HOLD)
+        return (defaultScale * (1f + if (p > 0) way else -way)).coerceIn(MIN_SCALE, MAX_SCALE)
+    }
+
+    /** Where the size is stored (`slengine_hud`): every look has its own. */
+    val scaleKey get() = if (this == KLASSISCH) "hud_scale" else "hud_scale_$id"
+    val defaultScale get() = if (this == KLASSISCH) 0.82f else 1f
 
     companion object {
-        fun fromApi(raw: String?): SlengineStyle = when (raw) {
-            "aggressiv" -> KONTER
-            else -> entries.firstOrNull { it.apiValue == raw } ?: ZAHLEN
-        }
+        const val MIN_SCALE = 0.55f
+        const val MAX_SCALE = 1.35f
+        private const val HOLD = .045f
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: KLASSISCH
     }
 }
 
 data class SlengineSettings(
-    val style: SlengineStyle = SlengineStyle.ZAHLEN,
+    val factors: String = ALL_FACTORS,
     val model: String = "kombi",
     val rankBlue: Int = 0, // 0 = Any, 1..7 = Bronze..Pro
     val rankRed: Int = 0,
+    /** Everything except German uses the English texts; [lang] then says into which language they are translated. */
     val english: Boolean = false,
+    val lang: String = "",
     val onlyPower11: Boolean = false,
+    /** With "Only Power 11": how many of the three Buffies a brawler needs, 0 = does not matter. */
+    val minBuffies: Int = 0,
     val onlyFavorites: Boolean = false,
     val favoriteBrawlerKeys: List<String> = emptyList(),
-    val compactOverlay: Boolean = false
-)
+    val compactOverlay: Boolean = false,
+    /** Floating window: full-body figures instead of the flat icons at the suggestion. */
+    val overlayFigures: Boolean = false,
+    /** Together with [overlayFigures]: the figure leans out of the coloured tile of the flat icon. */
+    val overlayMix: Boolean = false,
+    /** Floating window: every brawler in the colour of its own icon, as a frame or behind the figure. */
+    val overlayColors: Boolean = false,
+    /** Floating window: names of the brawlers next to their pictures. */
+    val overlayNames: Boolean = true,
+    /** Floating window: short message with the rating after every pick. */
+    val pickMessage: Boolean = true,
+    /** Floating window: taps go through it into the game, only its small lock can be touched. */
+    val tapThrough: Boolean = false,
+    /** Floating window: gone while the match plays, back with the next draft. */
+    val hideInMatch: Boolean = true,
+    /** How much of the game shines through the window while taps go through it, in per cent. */
+    val tapFade: Int = MIN_FADE,
+    /** Android 14+: Live may record a single app; then our window is not in the picture and hides nothing. */
+    val seeThrough: Boolean = false,
+    /** For slow phones: the floating window and its pictures in the app change at once, without transitions. */
+    val reduceMotion: Boolean = false,
+    val overlayStyle: OverlayStyle = OverlayStyle.KLASSISCH
+) {
+    val language: String get() = if (!english) "de" else if (lang != "de" && SlesLang.all.any { it.first == lang }) lang else "en"
+
+    companion object {
+        /** Android 12+ lets a tap through a window only if at least this much shines through. */
+        const val MIN_FADE = 20
+        const val MAX_FADE = 70
+    }
+
+    fun withLanguage(code: String) = copy(english = code != "de", lang = code)
+}
 
 data class ConnectedAccount(
     val tag: String,
@@ -242,8 +405,17 @@ data class ConnectedAccount(
     val rankedElo: Int?,
     val rankedRank: Int?,
     val brawlerPowers: Map<String, Int>,
-    val brawlerHypercharges: Set<String>
+    val brawlerHypercharges: Set<String>,
+    val brawlerTrophies: Map<String, Int> = emptyMap(),
+    /** Own Buffies (0–3) of the brawlers that can have them, empty = the server does not say. */
+    val brawlerBuffies: Map<String, Int> = emptyMap(),
+    /** When the profile was last loaded, 0 = unknown. */
+    val loadedAtMs: Long = 0L
 ) {
+    /** The brawlers with the most trophies, the quick way to a list of favourites. */
+    fun mostPlayed(n: Int): Set<String> = brawlerTrophies.entries.filter { it.value > 0 }
+        .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).take(n).map { it.key }.toSet()
+
     /** Own power ≥ 11 ∪ the season's boosted brawlers (iOS 50c9453), only when the account powers are known. */
     val ownedP11Keys: Set<String>
         get() {
@@ -252,6 +424,9 @@ data class ConnectedAccount(
                 .map { BrawlerCatalog.canonicalKey(it) }
                 .toSet() + BoostCatalog.boostedKeys
         }
+
+    /** Power 11 with enough Buffies; brawlers without Buffies in the game always count. */
+    fun readyKeys(minBuffies: Int): Set<String> = ownedP11Keys.filter { (brawlerBuffies[it] ?: 3) >= minBuffies }.toSet()
 }
 
 data class EloEstimate(
@@ -261,9 +436,7 @@ data class EloEstimate(
 ) {
     fun expectedElo(blueWinChance: Double): Int {
         if (stakes.size != 4) return 0
-        val p = blueWinChance.coerceIn(0.02, 0.98)
-        val q = 1.0 - p
-        val probs = doubleArrayOf(p * p, 2.0 * p * p * q, 2.0 * p * q * q, q * q)
+        val probs = Bo3.distribution(blueWinChance)
         var sum = 0.0
         for (i in 0..3) sum += probs[i] * stakes[i]
         return Math.round(sum).toInt()
@@ -274,6 +447,10 @@ data class OverlayHudState(
     val isLiveActive: Boolean = false,
     val statusText: String = "Bereit für Live-Erkennung",
     val diagnosticText: String = "",
+    /** Live is on, but the recording gives nothing to read. */
+    val captureProblem: com.slesdrafts.slengine.service.CaptureWatch.Problem = com.slesdrafts.slengine.service.CaptureWatch.Problem.NONE,
+    /** Live sees a draft whose map is not read yet. */
+    val readingMap: Boolean = false,
     val snapshot: DraftSnapshot? = null,
     val evaluation: SlengineEvaluation? = null,
     val pickHistory: List<PickHistoryEntry> = emptyList(),
@@ -283,5 +460,12 @@ data class OverlayHudState(
     val isEvaluating: Boolean = false,
     val newDraftBannerMap: String? = null,
     /** Why the last evaluation failed (shown in the HUD instead of a silent "Warte auf Draft …"). */
-    val evaluationError: String? = null
+    val evaluationError: String? = null,
+    val comfortKeys: Set<String> = emptySet(),
+    /** Something hides a place of the draft (mostly our own window). */
+    val notice: com.slesdrafts.slengine.service.HudNotice? = null,
+    /** Newer release found: its name and the download link. */
+    val updateName: String? = null,
+    val updateUrl: String? = null,
+    val savedDrafts: List<com.slesdrafts.slengine.engine.SavedDraft> = emptyList()
 )

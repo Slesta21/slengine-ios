@@ -13,13 +13,15 @@ android {
         minSdk = 26
         targetSdk = 35
         // Every CI run gets a higher version code, so a new APK installs cleanly over the old one.
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+        versionCode = (System.getenv("SLES_VERSION") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        // 32-bit Intel phones do not exist any more; x86_64 stays for Chromebooks and the emulator test.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        versionName = "1.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
 
     signingConfigs {
-        // Fixed hobby key (not for the Play Store): keeps the signature identical across builds,
-        // so updates install directly without uninstalling first.
+        // Old hobby key, public in this repository. It stays only because installed versions know it: signing/sign.sh
+        // adds the secret key (GitHub secret ANDROID_KEY) on top. Never publish an APK with this key alone.
         create("hobby") {
             storeFile = file("slengine-hobby.jks")
             storePassword = "slengine-hobby"
@@ -30,8 +32,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfig = signingConfigs.getByName("hobby")
         }
         debug {
@@ -55,8 +58,12 @@ android {
     testOptions {
         // JVM unit tests: android.jar stubs return defaults instead of throwing.
         unitTests.isReturnDefaultValues = true
+        // Screenshot tests (Robolectric) need the real resources and fonts.
+        unitTests.isIncludeAndroidResources = true
     }
     packaging {
+        // Direct download instead of the Play Store: compressed libraries halve the APK.
+        jniLibs.useLegacyPackaging = true
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -74,7 +81,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
@@ -83,4 +89,8 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

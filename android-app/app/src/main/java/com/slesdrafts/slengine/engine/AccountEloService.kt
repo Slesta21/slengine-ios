@@ -1,5 +1,6 @@
 package com.slesdrafts.slengine.engine
 
+import com.slesdrafts.slengine.model.tx
 import android.content.Context
 import com.slesdrafts.slengine.model.BrawlerCatalog
 import com.slesdrafts.slengine.model.ConnectedAccount
@@ -15,9 +16,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
-import kotlin.math.roundToInt
 
 /**
  * Exact Kotlin port of `AccountEloService.swift`:
@@ -72,16 +71,15 @@ class AccountEloService(private val context: Context) {
             rankLevel == 1 -> 900   // Bronze
             else -> 9000
         }
-        if (eloEstimate?.isExactLobby != true) {
-            recomputePreGameEstimate()
-        }
+        recomputePreGameEstimate()
     }
 
+    /** New draft = new lobby: the Elo of the previous set must not show up here. */
     fun markDraftStarted() {
         draftStartedAtMs = System.currentTimeMillis()
-        if (eloEstimate?.isExactLobby != true) {
-            recomputePreGameEstimate()
-        }
+        eloEstimate = null
+        matchStatusText = null
+        recomputePreGameEstimate()
     }
 
     fun stopPolling() {
@@ -98,77 +96,39 @@ class AccountEloService(private val context: Context) {
         recomputePreGameEstimate()
     }
 
-    suspend fun connect(rawTag: String): Result<ConnectedAccount> = withContext(Dispatchers.IO) {
-        val cleaned = rawTag.uppercase()
-            .replace('O', '0')
-            .filter { it in 'A'..'Z' || it in '0'..'9' }
-        val valid = "0289PYLQGRJCUV"
-        if (cleaned.length !in 3..14 || !cleaned.all { it in valid }) {
-            return@withContext Result.failure(IllegalArgumentException("Ungültiger Spieler-Tag (z. B. #2PP8Y9QR)."))
+    /** [refresh]: same tag again; dropped when the player disconnected or switched meanwhile. */
+    suspend fun connect(rawTag: String, refresh: Boolean = false): Result<ConnectedAccount> = withContext(Dispatchers.IO) {
+        val cleaned = cleanTag(rawTag)
+        if (!isTag(cleaned)) {
+            return@withContext Result.failure(IllegalArgumentException(tx("Diesen Tag gibt es nicht. Ein Tag sieht so aus: #2PP8Y9QR", "This tag does not exist. A tag looks like this: #2PP8Y9QR")))
         }
 
         val url = "https://slesdrafts.com/.netlify/functions/bs-player?tag=$cleaned"
-        var lastErr: Exception = IllegalStateException("Spieler konnte nicht geladen werden.")
+        var lastErr: Exception = IllegalStateException(tx("Profil konnte nicht geladen werden.", "The profile could not be loaded."))
         for (attempt in 0 until 2) {
             try {
                 val req = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
                 client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                    val text = resp.body?.string() ?: throw IllegalStateException("Leere Antwort")
-                    val root = JSONObject(text)
-                    val player = root.optJSONObject("player") ?: root
-                    val name = player.optString("name").ifEmpty { "#$cleaned" }
-                    val trophies = player.optInt("trophies", 0)
-                    val rankedElo = when {
-                        root.has("rankedElo") && !root.isNull("rankedElo") -> root.optInt("rankedElo")
-                        player.has("rankedElo") && !player.isNull("rankedElo") -> player.optInt("rankedElo")
-                        else -> null
-                    }
-                    val rankedRank = when {
-                        root.has("rankedRank") && !root.isNull("rankedRank") -> root.optInt("rankedRank")
-                        player.has("rankedRank") && !player.isNull("rankedRank") -> player.optInt("rankedRank")
-                        else -> null
-                    }
-
-                    val powers = HashMap<String, Int>()
-                    val hcs = HashSet<String>()
-                    val brawlersArr = player.optJSONArray("brawlers") ?: root.optJSONArray("brawlers")
-                    if (brawlersArr != null) {
-                        for (i in 0 until brawlersArr.length()) {
-                            val b = brawlersArr.optJSONObject(i) ?: continue
-                            val bName = b.optString("name")
-                            if (bName.isEmpty()) continue
-                            val k = BrawlerCatalog.canonicalKey(bName)
-                            val p = b.optInt("power", 1)
-                            powers[k] = p
-                            if (b.optBoolean("hasHypercharge", false)) {
-                                hcs.add(k)
-                            }
-                        }
-                    }
-
-                    val account = ConnectedAccount(
-                        tag = cleaned,
-                        name = name,
-                        trophies = trophies,
-                        rankedElo = rankedElo,
-                        rankedRank = rankedRank,
-                        brawlerPowers = powers,
-                        brawlerHypercharges = hcs
-                    )
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) throw IllegalStateException(problem(resp.code, runCatching { JSONObject(text).optString("error") }.getOrDefault("")))
+                    val account = parseAccount(JSONObject(text), cleaned)
+                    if (refresh && (activeAccount?.tag != account.tag || account.brawlerPowers.isEmpty())) return@withContext Result.failure(lastErr)
+                    if (activeAccount?.tag != account.tag) eloEstimate = null
                     activeAccount = account
                     persistAccount(account)
                     recomputePreGameEstimate()
                     return@withContext Result.success(account)
                 }
             } catch (e: Exception) {
-                lastErr = e
+                // Network and parser errors carry technical English text; keep the readable message for those.
+                if (e is IllegalStateException) lastErr = e
                 if (attempt == 0) delay(300L)
             }
         }
         Result.failure(lastErr)
     }
 
+    /** iOS 5b774a3: looks for the lobby until the set is over (about 13 min); [onUpdated] runs on the main thread. */
     fun startPostMatchPolling(
         scope: CoroutineScope,
         draft: DraftSnapshot,
@@ -176,84 +136,62 @@ class AccountEloService(private val context: Context) {
     ) {
         val acc = activeAccount ?: return
         stopPolling()
-        matchStatusText = "Suche Lobby-Elo im Battlelog …"
+        matchStatusText = tx("lädt Lobby-Elo …", "loading lobby Elo …")
         onUpdated(eloEstimate, matchStatusText)
 
         val nowMs = System.currentTimeMillis()
         val lookbackMs = maxOf(0L, maxOf(draftStartedAtMs - 12L * 60_000L, nowMs - 20L * 60_000L))
-        val delaysSec = longArrayOf(12, 18, 22, 25, 30, 30, 35, 35, 35)
 
         pollJob = scope.launch(Dispatchers.IO) {
-            for (sec in delaysSec) {
+            for (sec in POLL_DELAYS_SEC) {
                 delay(sec * 1000L)
-                val found = fetchMatchLobbyOnce(acc, draft, lookbackMs)
+                val answer = fetchMatchLobbyOnce(acc, draft, lookbackMs) ?: continue
+                // A search cancelled by a new draft never gets here, so it cannot bring back the old lobby.
                 withContext(Dispatchers.Main) {
+                    apply(answer)
                     onUpdated(eloEstimate, matchStatusText)
                 }
-                if (found) break
+                if (answer.setFinished) break
             }
         }
     }
 
-    private fun fetchMatchLobbyOnce(account: ConnectedAccount, draft: DraftSnapshot, sinceMs: Long): Boolean {
-        return try {
-            val encodedMap = URLEncoder.encode(draft.mapName, "UTF-8")
-            val url = "https://slesdrafts.com/.netlify/functions/bs-draft?tag=${account.tag}&since=$sinceMs&map=$encodedMap"
-            val req = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
+    private fun apply(answer: LobbyElo.Answer) {
+        val score = answer.setScore
+        if (answer.stakes != null) {
+            eloEstimate = EloEstimate(answer.stakes, isExactLobby = true, sourceLabel = tx("Exakte Lobby-Elo", "Exact lobby Elo"))
+            matchStatusText = when {
+                score == null -> "Lobby-Elo (Ø ${answer.ourAverage} vs ${answer.enemyAverage})"
+                answer.setFinished -> tx("Satz beendet", "Set finished") + " ($score)"
+                else -> "Live · $score"
+            }
+        } else if (score != null) {
+            matchStatusText = "$score · " + tx("lädt Lobby-Elo …", "loading lobby Elo …")
+        }
+    }
+
+    /** First with the picks, then by map only in case one pick was read differently. */
+    private fun fetchMatchLobbyOnce(account: ConnectedAccount, draft: DraftSnapshot, sinceMs: Long): LobbyElo.Answer? {
+        fun query(includePicks: Boolean): LobbyElo.Answer? = try {
+            val req = Request.Builder().url(LobbyElo.url(account.tag, draft, sinceMs, includePicks))
+                .header("Cache-Control", "no-cache").build()
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return false
-                val text = resp.body?.string() ?: return false
-                val root = JSONObject(text)
-                val lobbyArr = root.optJSONArray("players") ?: root.optJSONArray("lobby")
-                val myElo = account.rankedElo ?: fallbackRankElo
-                if (lobbyArr != null && lobbyArr.length() >= 4) {
-                    val blueElos = mutableListOf<Int>()
-                    val redElos = mutableListOf<Int>()
-                    for (i in 0 until lobbyArr.length()) {
-                        val p = lobbyArr.optJSONObject(i) ?: continue
-                        val elo = p.optInt("elo", p.optInt("rankedElo", myElo))
-                        val side = p.optString("side", p.optString("team", ""))
-                        if (side == "blue" || side == "a" || i < 3) blueElos.add(elo) else redElos.add(elo)
-                    }
-                    val avgBlue = if (blueElos.isNotEmpty()) blueElos.average().roundToInt() else myElo
-                    val avgRed = if (redElos.isNotEmpty()) redElos.average().roundToInt() else myElo
-                    val stakes = computeBo3Stakes(myElo, avgBlue, avgRed)
-                    eloEstimate = EloEstimate(stakes, isExactLobby = true, sourceLabel = "Exakte Lobby-Elo")
-                    matchStatusText = "Lobby gefunden (Ø $avgBlue vs $avgRed)"
-                    return true
-                }
-                false
+                if (!resp.isSuccessful) null else resp.body?.string()?.let { LobbyElo.parse(it, account.rankedElo) }
             }
         } catch (_: Exception) {
-            false
+            null
         }
+        val strict = query(true)
+        return if (strict != null && (strict.stakes != null || strict.setFinished)) strict else query(false) ?: strict
     }
 
     private fun recomputePreGameEstimate() {
+        // iOS 5b774a3: known lobby Elo stays until the next draft (account refresh, rank setting).
+        if (lobbyEloEstimate != null) return
         val myElo = activeAccount?.rankedElo ?: fallbackRankElo
-        val stakes = computeBo3Stakes(myElo, myElo, myElo)
-        val label = if (activeAccount?.rankedElo != null) "Account-Elo ($myElo)" else "Rang-Schätzung (~$myElo)"
+        val stakes = LobbyElo.stakes(listOf(myElo), listOf(myElo), myElo)
+        val label = if (activeAccount?.rankedElo != null) "Account-Elo ($myElo)" else tx("Schätzung", "Estimate") + " (~$myElo)"
         eloEstimate = EloEstimate(stakes, isExactLobby = false, sourceLabel = label)
-    }
-
-    /** Exact Brawl Stars Ranked Bo3 ELO delta curve for [2:0, 2:1, 1:2, 0:2]. */
-    private fun computeBo3Stakes(myElo: Int, blueAvg: Int, redAvg: Int): List<Int> {
-        val baseWin: Double
-        val baseLoss: Double
-        when {
-            myElo >= 11250 -> { baseWin = 78.0; baseLoss = -122.0 }
-            myElo >= 9750 -> { baseWin = 95.0; baseLoss = -110.0 }
-            myElo >= 8250 -> { baseWin = 105.0; baseLoss = -102.0 }
-            myElo >= 6000 -> { baseWin = 118.0; baseLoss = -92.0 }
-            myElo >= 4500 -> { baseWin = 135.0; baseLoss = -76.0 }
-            else -> { baseWin = 155.0; baseLoss = -55.0 }
-        }
-        val diffAdj = ((redAvg - blueAvg) * 0.032).coerceIn(-30.0, 30.0)
-        val w20 = (baseWin + diffAdj).roundToInt().coerceIn(20, 220)
-        val w21 = (w20 - 8).coerceAtLeast(15)
-        val l02 = (baseLoss + diffAdj).roundToInt().coerceIn(-210, -20)
-        val l12 = (l02 + 10).coerceAtMost(-15)
-        return listOf(w20, w21, l12, l02)
     }
 
     private fun persistAccount(account: ConnectedAccount) {
@@ -267,6 +205,9 @@ class AccountEloService(private val context: Context) {
             for ((k, v) in account.brawlerPowers) pObj.put(k, v)
             put("powers", pObj)
             put("hcs", JSONArray(account.brawlerHypercharges.toList()))
+            put("cups", JSONObject(account.brawlerTrophies))
+            put("buffies", JSONObject(account.brawlerBuffies))
+            put("loadedAt", account.loadedAtMs)
         }
         prefs.edit().putString("account_json", obj.toString()).apply()
     }
@@ -287,6 +228,10 @@ class AccountEloService(private val context: Context) {
             obj.optJSONArray("hcs")?.let { arr ->
                 for (i in 0 until arr.length()) hcs.add(arr.optString(i))
             }
+            val cups = HashMap<String, Int>()
+            obj.optJSONObject("cups")?.let { c -> c.keys().forEach { cups[it] = c.optInt(it, 0) } }
+            val buffies = HashMap<String, Int>()
+            obj.optJSONObject("buffies")?.let { c -> c.keys().forEach { buffies[it] = c.optInt(it, 0) } }
             activeAccount = ConnectedAccount(
                 tag = obj.optString("tag"),
                 name = obj.optString("name"),
@@ -294,9 +239,54 @@ class AccountEloService(private val context: Context) {
                 rankedElo = if (obj.has("rankedElo")) obj.optInt("rankedElo") else null,
                 rankedRank = if (obj.has("rankedRank")) obj.optInt("rankedRank") else null,
                 brawlerPowers = powers,
-                brawlerHypercharges = hcs
+                brawlerHypercharges = hcs,
+                brawlerTrophies = cups,
+                brawlerBuffies = buffies,
+                loadedAtMs = obj.optLong("loadedAt", 0L)
             )
         } catch (_: Exception) {
         }
+    }
+
+    companion object {
+        /** "#2pp o8" as typed becomes 2PP08; out of a pasted sentence like "Tag: #2PP08" only the tag is taken. */
+        fun cleanTag(raw: String): String {
+            val s = raw.uppercase().replace('O', '0')
+            val all = s.filter { it.isLetterOrDigit() }
+            return if (isTag(all)) all else Regex("#\\s*([0-9A-Z]{3,14})").find(s)?.groupValues?.get(1) ?: all
+        }
+
+        /** Answer of `bs-player`: {name, trophies, ranked: {elo, rank}, brawlers: [{name, power, trophies, hyper, buf}]}. */
+        internal fun parseAccount(root: JSONObject, tag: String, nowMs: Long = System.currentTimeMillis()): ConnectedAccount {
+            val ranked = root.optJSONObject("ranked")
+            fun number(key: String): Int? = ranked?.takeIf { it.has(key) && !it.isNull(key) }?.optInt(key)
+            val powers = HashMap<String, Int>()
+            val hcs = HashSet<String>()
+            val cups = HashMap<String, Int>()
+            val buffies = HashMap<String, Int>()
+            val brawlers = root.optJSONArray("brawlers")
+            for (i in 0 until (brawlers?.length() ?: 0)) {
+                val b = brawlers?.optJSONObject(i) ?: continue
+                val name = b.optString("name")
+                if (name.isEmpty()) continue
+                val k = BrawlerCatalog.canonicalKey(name)
+                powers[k] = b.optInt("power", 1)
+                cups[k] = b.optInt("trophies", 0)
+                if (b.optInt("hyper", 0) > 0) hcs.add(k)
+                if (b.has("buf")) buffies[k] = b.optInt("buf", 0)
+            }
+            return ConnectedAccount(tag, root.optString("name").ifEmpty { "#$tag" }, root.optInt("trophies", 0), number("elo"), number("rank"), powers, hcs, cups, buffies, nowMs)
+        }
+
+        internal fun problem(status: Int, error: String): String = when {
+            error == "not-found" || error == "bad-tag" -> tx("Diesen Spieler gibt es nicht. Stimmt der Tag?", "This player does not exist. Is the tag right?")
+            error == "rate-limit" -> tx("Gerade zu viele Anfragen. Versuch es gleich nochmal.", "Too many requests right now. Try again in a moment.")
+            error == "maintenance" -> tx("Brawl Stars ist gerade in Wartung.", "Brawl Stars is under maintenance.")
+            else -> tx("Profil konnte nicht geladen werden.", "The profile could not be loaded.") + " ($status)"
+        }
+
+        fun isTag(cleaned: String) = cleaned.length in 3..14 && cleaned.all { it in "0289PYLQGRJCUV" }
+
+        private val POLL_DELAYS_SEC = longArrayOf(10, 15, 20, 20, 25, 25, 30, 30, 35, 35, 35, 35, 35, 35, 45, 45, 60, 60, 60, 60, 60, 60)
     }
 }

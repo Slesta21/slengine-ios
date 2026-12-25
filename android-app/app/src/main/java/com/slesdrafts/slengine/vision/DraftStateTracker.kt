@@ -47,11 +47,68 @@ class DraftStateTracker {
 
     // 6 ban slots (0..2 = Blue, 3..5 = Red) + score-weighted 4-frame sliding vote history
     private val banSlots = Array(6) { SlotState() }
+    private val emptyBanStreak = IntArray(6)
     private val banVotes = HashMap<String, MutableList<Vote>>()
 
     private var nonDraftStreak = 0
     private var banPhaseStreak = 0
     private var emptyBoardStreak = 0
+    /** Frames in a row a pick was locked in the game but no brawler could be read. */
+    private val unreadStreak = IntArray(6)
+    /** The own place in the blue team (0..2), once it is known. */
+    @Volatile var mySlot: Int? = null
+    /** Frames in a row in which something else was selected that could not be read. */
+    private val staleSelection = IntArray(6)
+    /** When the selection in a place last changed (a running number). */
+    private val selectedAt = IntArray(6)
+    private var selections = 0
+
+    private fun select(i: Int, key: String, score: Float) {
+        if (slots[i].status != SlotStatus.HOVERING || slots[i].brawlerKey != key) selectedAt[i] = ++selections
+        staleSelection[i] = 0
+        slots[i] = SlotState(SlotStatus.HOVERING, key, score)
+    }
+
+    /** In a double pick two teammates select at once: the own place counts, otherwise the last change. */
+    private fun selected(places: IntRange): String? {
+        val open = places.filter { slots[it].status == SlotStatus.HOVERING && slots[it].brawlerKey != null }
+        return (open.firstOrNull { it == mySlot } ?: open.maxByOrNull { selectedAt[it] })?.let { slots[it].brawlerKey }
+    }
+
+    /** What still has to be read in this phase; the window must not cover these places. */
+    data class Open(val picks: Set<Int> = emptySet(), val bans: Set<Int> = emptySet(), val map: Boolean = false)
+
+    val open: Open
+        get() {
+            if (phase == DraftPhase.FINISHED) return Open()
+            val p = (0 until 6).filter { slots[it].status != SlotStatus.LOCKED || slots[it].brawlerKey == null }.toSet()
+            val b = (0 until 6).filter { banSlots[it].brawlerKey == null }.toSet()
+            return Open(if (phase == DraftPhase.BAN) emptySet() else p, b, currentMap == null)
+        }
+
+    val isFinished: Boolean get() = phase == DraftPhase.FINISHED
+
+    /** A new draft began and its map was not read yet; until then [currentMapInfo] is the map of the last one. */
+    var isMapOutdated = false
+        private set
+    private var outdatedFrames = 0
+    /** How long the draft was off the screen before this ban phase (someone left, lobby, a fight). */
+    private var awayFrames = 0
+    private var banHeaderStreak = 0
+
+    /**
+     * With picks on the board: is this ban phase a new draft? The yellow "BAN A BRAWLER" is proof. Without it, it may be
+     * the "Final preparation" after the last pick, which looks the same but for the headline.
+     */
+    private fun isNewDraft(): Boolean = when {
+        phase == DraftPhase.FINISHED -> banHeaderStreak >= 3 || awayFrames >= 30 && banPhaseStreak >= 18
+        awayFrames >= 6 -> banHeaderStreak >= 3 || banPhaseStreak >= 18
+        // In a running draft one picture may flicker.
+        else -> banPhaseStreak >= 18
+    }
+
+    /** A pick is locked in the game, visible, and still not readable for about two seconds. */
+    val hasUnreadablePick: Boolean get() = phase == DraftPhase.PICK && unreadStreak.any { it >= 10 }
 
     val currentMapInfo: DraftMapInfo? get() = currentMap
 
@@ -91,6 +148,9 @@ class DraftStateTracker {
         firstPickLockedByPick = false
         fpCandidate = null
         fpCandidateCount = 0
+        isMapOutdated = false
+        awayFrames = 0
+        banHeaderStreak = 0
         clearSlots()
         nonDraftStreak = 0
         banPhaseStreak = 0
@@ -101,7 +161,10 @@ class DraftStateTracker {
         for (i in 0 until 6) {
             slots[i] = SlotState()
             banSlots[i] = SlotState()
+            emptyBanStreak[i] = 0
             unlockMissCounts[i] = 0
+            unreadStreak[i] = 0
+            staleSelection[i] = 0
         }
         pickVotes.clear()
         banVotes.clear()
@@ -121,6 +184,9 @@ class DraftStateTracker {
 
         if (!analysis.isDraftScreen) {
             nonDraftStreak++
+            // Without a map there was no draft: the red "Exit" of the player search was once read as three bans of
+            // the enemy, which then stood in the real draft.
+            if (nonDraftStreak >= 3 && currentMap == null) { reset(); return null }
             // Keep a finished draft while the match plays; reset an incomplete one only after ≥ 48 frames.
             if (nonDraftStreak >= 48 && phase != DraftPhase.FINISHED) {
                 reset()
@@ -132,8 +198,11 @@ class DraftStateTracker {
             return null
         }
 
+        awayFrames = maxOf(awayFrames, nonDraftStreak)
+        banHeaderStreak = if (analysis.isBanPhase && analysis.hasBanHeader) banHeaderStreak + 1 else 0
         nonDraftStreak = 0
         frameMapRecognized = mapResult != null
+        if (mapResult != null) isMapOutdated = false
 
         // 1) Map (instant initial lock; 2–3 frame confirmation when switching to a new map)
         if (mapResult != null) {
@@ -204,10 +273,11 @@ class DraftStateTracker {
         if (analysis.isBanPhase) {
             banPhaseStreak++
             if ((phase == DraftPhase.PICK || phase == DraftPhase.FINISHED) && hasLockedPicks()) {
-                // With picks locked, a brief flash can make `isBanPhase` flicker: only ≥ 18 consecutive
-                // ban-phase frames (~3 s) start a new draft.
-                if (immediate || banPhaseStreak >= 18) {
+                // The ban phase stands almost still, so Android sends about one picture a second there: always asking
+                // for 18 of them kept the old result on the screen for most of the bans.
+                if (immediate || isNewDraft()) {
                     resetForNewDraft(currentMap)
+                    isMapOutdated = mapResult == null
                     phase = DraftPhase.BAN
                     updateBans(analysis.bans, immediate)
                 }
@@ -217,6 +287,7 @@ class DraftStateTracker {
             }
         } else if (analysis.isPickPhase) {
             banPhaseStreak = 0
+            awayFrames = 0
             // A finished draft is frozen (prep / loadout frames drop the checkmarks).
             if (phase == DraftPhase.FINISHED && !immediate) {
                 enforceUniqueness()
@@ -240,7 +311,9 @@ class DraftStateTracker {
             val lockedCount = blueLocked + redLocked
 
             // First Pick proven by locked picks (1-2-2-1 snake order), then locked for the draft.
-            if (!firstPickLockedByPick) {
+            // Not while a slot is covered: the missing pick would "prove" the wrong team.
+            val unknownSlot = analysis.picks.withIndex().any { (i, r) -> r.isHidden && slots[i].status != SlotStatus.LOCKED }
+            if (!firstPickLockedByPick && !unknownSlot) {
                 val proven: TeamColor? = when {
                     blueLocked == 1 && redLocked == 0 -> TeamColor.BLUE
                     redLocked == 1 && blueLocked == 0 -> TeamColor.RED
@@ -267,12 +340,12 @@ class DraftStateTracker {
 
     private fun buildSnapshotIfMapReady(): DraftSnapshot? {
         val map = currentMap ?: return null
+        // Not with the map of the last draft, unless the new one cannot be read.
+        if (isMapOutdated && ++outdatedFrames <= 4) return null
         val bluePicks = (0 until 3).mapNotNull { if (slots[it].status == SlotStatus.LOCKED) slots[it].brawlerKey else null }
         val redPicks = (3 until 6).mapNotNull { if (slots[it].status == SlotStatus.LOCKED) slots[it].brawlerKey else null }
-        val hoveringBlue = (0 until 3).firstOrNull { slots[it].status == SlotStatus.HOVERING && slots[it].brawlerKey != null }
-            ?.let { slots[it].brawlerKey }
-        val hoveringRed = (3 until 6).firstOrNull { slots[it].status == SlotStatus.HOVERING && slots[it].brawlerKey != null }
-            ?.let { slots[it].brawlerKey }
+        val hoveringBlue = selected(0 until 3)
+        val hoveringRed = selected(3 until 6)
         val blueBans = (0 until 3).mapNotNull { if (banSlots[it].status == SlotStatus.LOCKED) banSlots[it].brawlerKey else null }
         val redBans = (3 until 6).mapNotNull { if (banSlots[it].status == SlotStatus.LOCKED) banSlots[it].brawlerKey else null }
         val uniqueBans = (blueBans + redBans).distinct()
@@ -307,6 +380,10 @@ class DraftStateTracker {
         fpCandidate = null
         fpCandidateCount = 0
         clearSlots()
+        isMapOutdated = false
+        outdatedFrames = 0
+        awayFrames = 0
+        banHeaderStreak = 0
         banPhaseStreak = 0
         emptyBoardStreak = 0
         nonDraftStreak = 0
@@ -333,7 +410,13 @@ class DraftStateTracker {
             // Self-correction on locked slots: unlock after ≥ 3 frames without checkmark while still picking
             // (not when all checkmarks vanish at once = prep screen); replace a consistently different brawler.
             val prevKey = prev.brawlerKey
+            unreadStreak[i] = if (r.isLocked && r.matchedKey == null && prevKey == null) unreadStreak[i] + 1 else 0
             if (prev.status == SlotStatus.LOCKED && prevKey != null) {
+                if (r.isHidden) {
+                    // The window lies on a pick we already know: it stays.
+                    unlockMissCounts[i] = 0
+                    continue
+                }
                 if (!immediate && !r.isLocked) {
                     val isGlobalCheckmarkDrop = alreadyLockedCount >= 2 && visibleCheckmarksCount == 0
                     if (phase != DraftPhase.FINISHED && alreadyLockedCount < 6 && !isGlobalCheckmarkDrop) {
@@ -342,11 +425,8 @@ class DraftStateTracker {
                             unlockMissCounts[i] = 0
                             pickVotes.remove(id)
                             val hoverKey = r.matchedKey
-                            slots[i] = if (!r.isEmpty && hoverKey != null && r.matchScore >= 0.60f) {
-                                SlotState(SlotStatus.HOVERING, hoverKey, r.matchScore)
-                            } else {
-                                SlotState()
-                            }
+                            slots[i] = SlotState()
+                            if (!r.isEmpty && hoverKey != null && r.matchScore >= 0.60f) select(i, hoverKey, r.matchScore)
                         }
                     }
                     continue
@@ -386,6 +466,17 @@ class DraftStateTracker {
                 continue
             }
 
+            // Another brawler is selected, but which one cannot be read: the last one must not stay with its rating
+            // (one bad frame while the portrait slides in is normal), nor be locked in its place.
+            if (!immediate && !r.isLocked && prev.status == SlotStatus.HOVERING && (r.matchedKey == null || r.matchScore < 0.60f)) {
+                if (++staleSelection[i] >= 3) {
+                    staleSelection[i] = 0
+                    slots[i] = SlotState()
+                }
+                pickVotes.remove(id)
+                continue
+            }
+
             val newStatus = if (r.isLocked) SlotStatus.LOCKED else SlotStatus.HOVERING
             // Newly locked without a fresh match: carry over the hovered key only if confident.
             val key = r.matchedKey ?: (if (newStatus == SlotStatus.LOCKED && prev.confidence >= 0.68f) prev.brawlerKey else null)
@@ -400,7 +491,7 @@ class DraftStateTracker {
             if (newStatus == SlotStatus.HOVERING) {
                 // Switching hovered brawlers never locks a stale brawler.
                 pickVotes.remove(id)
-                if (r.matchScore >= 0.60f) slots[i] = SlotState(SlotStatus.HOVERING, resolvedKey, r.matchScore)
+                if (r.matchScore >= 0.60f) select(i, resolvedKey, r.matchScore)
                 continue
             }
 
@@ -429,8 +520,17 @@ class DraftStateTracker {
             val r = readings[i]
             val prev = banSlots[i]
             val key = r.matchedKey
-            if (!r.hasSymbol || key == null) continue
             val id = "b$i"
+            // A ban never goes away again: a place that stays empty in the ban phase was read wrongly.
+            val gone = phase == DraftPhase.BAN && r.isEmpty && !r.isHidden && prev.brawlerKey != null && !immediate
+            emptyBanStreak[i] = if (gone) emptyBanStreak[i] + 1 else 0
+            if (emptyBanStreak[i] >= 5) {
+                banSlots[i] = SlotState()
+                banVotes.remove(id)
+                emptyBanStreak[i] = 0
+                continue
+            }
+            if (!r.hasSymbol || key == null) continue
 
             // Self-correction on locked bans: replace a wrong ban once 3 frames agree (≥ 0.78).
             val prevKey = prev.brawlerKey

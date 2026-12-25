@@ -16,3 +16,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "Slengine"
 include(":app")
+
+// Helper app of the emulator test (emulator/test.py).
+include(":screen")
+project(":screen").projectDir = file("emulator/screen")

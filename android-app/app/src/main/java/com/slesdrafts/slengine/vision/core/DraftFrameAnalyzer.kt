@@ -41,6 +41,16 @@ class SlotReading(
     val matchedKey: String?,
     val matchScore: Float,
     val centerVector: FloatArray,
+    /** Portrait or checkmark is under our own window: what is missing here is not known, not empty. */
+    val isHidden: Boolean = false,
+)
+
+/** The places a draft is read from, normalized to the frame. */
+class DraftAreas(
+    /** Per pick slot (0..2 Blue, 3..5 Red): portrait and checkmark. */
+    val picks: List<List<NormRect>>,
+    val bans: List<NormRect>,
+    val map: NormRect,
 )
 
 class BanReading(
@@ -72,6 +82,9 @@ class FrameAnalysisResult(
     val isTransientFlash: Boolean = false,
     /** The map name in the header box as a soft text mask (null: unreadable or under the HUD). */
     val mapNameText: SoftText? = null,
+    val areas: DraftAreas? = null,
+    /** The yellow "BAN A BRAWLER" at the top: surely the ban phase, not the "Final preparation". */
+    val hasBanHeader: Boolean = false,
 )
 
 /**
@@ -104,35 +117,73 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
      * overlay window, so MediaProjection captures it on top of the game; probes and slots under it are skipped
      * instead of being read as "not blue / not red" or as a brawler.
      */
-    @Volatile var occlusion: NormRect? = null
+    @Volatile var occlusions: List<NormRect> = emptyList()
 
-    private var occX0 = 0
-    private var occY0 = 0
-    private var occX1 = -1
-    private var occY1 = -1
+    var occlusion: NormRect?
+        get() = occlusions.firstOrNull()
+        set(v) { occlusions = listOfNotNull(v) }
+
+    /** Left, top, right, bottom (inclusive) in px of the frame. */
+    private var occ: Array<IntArray> = emptyArray()
 
     private fun updateOcclusion(w: Int, h: Int) {
-        val o = occlusion
-        if (o == null || o.width <= 0.0 || o.height <= 0.0) {
-            occX0 = 0; occY0 = 0; occX1 = -1; occY1 = -1
-            return
-        }
-        occX0 = floor(o.x * w).toInt() - 1
-        occY0 = floor(o.y * h).toInt() - 1
-        occX1 = ceil((o.x + o.width) * w).toInt() + 1
-        occY1 = ceil((o.y + o.height) * h).toInt() + 1
+        occ = occlusions.filter { it.width > 0.0 && it.height > 0.0 }.map { o ->
+            intArrayOf(floor(o.x * w).toInt() - 1, floor(o.y * h).toInt() - 1, ceil((o.x + o.width) * w).toInt() + 1, ceil((o.y + o.height) * h).toInt() + 1)
+        }.toTypedArray()
     }
 
-    private fun isHidden(x: Int, y: Int): Boolean = x in occX0..occX1 && y in occY0..occY1
+    /**
+     * iOS 5b774a3 `panelCoverage`: how much of the enemy panel is one even team red, and how much of the ally rows
+     * is team blue (0…1). Skins, result screens and matches can hit single probe points, but never fill these areas.
+     * Android deviation: points under the HUD don't count; an area it hides almost completely is not checked (1.0).
+     */
+    private fun panelCoverage(frame: RgbaFrame, x: (Double) -> Double, y: (Double) -> Double): Pair<Double, Double> {
+        val w = frame.width; val h = frame.height; val px = frame.pixels
+        var hidden = false
+        fun at(gx: Int, gy: Int): IntArray? {
+            val xx = rnd(x(gx.toDouble())); val yy = rnd(y(gy.toDouble()))
+            if (xx < 0 || yy < 0 || xx >= w || yy >= h) return null
+            if (isHidden(xx, yy)) { hidden = true; return null }
+            val j = (yy * w + xx) * 4
+            return intArrayOf(u(px, j), u(px, j + 1), u(px, j + 2))
+        }
+        // Enemy panel without boxes, ban icons and "VS"
+        val reds = ArrayList<IntArray>()
+        for (gy in 800..1130 step 11) for (gx in intArrayOf(20, 34, 48, 254, 261, 268, 472, 478, 484)) at(gx, gy)?.let { reds.add(it) }
+        val upper = reds.size
+        for (gy in 1110..1380 step 15) for (gx in 40..640 step 40) at(gx, gy)?.let { reds.add(it) }
+        fun evenRed(points: List<IntArray>): Double {
+            if (points.size < 60) return if (hidden) 1.0 else 0.0
+            val team = points.filter { FreeFrameFinder.istRot(it[0], it[1], it[2]) }
+            if (team.size * 2 < points.size) return 0.0
+            val mid = team.map { it[0] }.sorted()[team.size / 2]
+            val tolerance = max(10, mid / 6)
+            return team.count { kotlin.math.abs(it[0] - mid) <= tolerance }.toDouble() / points.size
+        }
+        // A phone picture ends right below the boxes: inside a window its lower part is missing.
+        val red = max(evenRed(reds), evenRed(reds.subList(0, upper)))
+        hidden = false
+        var blue = 0; var total = 0
+        for (row in intArrayOf(130, 344, 557)) for (gy in row + 16..row + 190 step 14) for (gx in 260..620 step 20) {
+            val c = at(gx, gy) ?: continue
+            total++
+            if (FreeFrameFinder.istBlau(c[0], c[1], c[2])) blue++
+        }
+        return red to if (total < 60) (if (hidden) 1.0 else 0.0) else blue.toDouble() / total
+    }
 
-    /** Share of the pixel box [x0,x1)×[y0,y1) under the HUD. */
+    private fun isHidden(x: Int, y: Int): Boolean {
+        for (o in occ) if (x in o[0]..o[2] && y in o[1]..o[3]) return true
+        return false
+    }
+
+    /** Share of the pixel box [x0,x1)×[y0,y1) under the HUD (its windows hardly overlap). */
     private fun hiddenFraction(x0: Double, y0: Double, x1: Double, y1: Double): Double {
-        if (occX1 < occX0) return 0.0
         val a = max(0.0, x1 - x0) * max(0.0, y1 - y0)
         if (a <= 0.0) return 0.0
-        val ix = max(0.0, min(x1, occX1 + 1.0) - max(x0, occX0.toDouble()))
-        val iy = max(0.0, min(y1, occY1 + 1.0) - max(y0, occY0.toDouble()))
-        return ix * iy / a
+        var sum = 0.0
+        for (o in occ) sum += max(0.0, min(x1, o[2] + 1.0) - max(x0, o[0].toDouble())) * max(0.0, min(y1, o[3] + 1.0) - max(y0, o[1].toDouble()))
+        return min(1.0, sum / a)
     }
 
     fun resetCache() {
@@ -203,7 +254,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             } else {
                 val candidate = GameRect(norm.x * w, norm.y * h, norm.width * w, norm.height * h, cachedIsWidePhone, false)
                 val currentProbes = countProbesAndEdges(frame, candidate)
-                if (currentProbes >= max(8, cachedProbeCount - 3)) {
+                if (currentProbes >= max(8, cachedProbeCount - 3) || stillThereUnderHud(frame, candidate, currentProbes)) {
                     consecutiveProbeFailures = 0
                     gameRect = candidate
                 } else {
@@ -213,7 +264,11 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             }
         }
 
+        if (gameRect != null) gameRect = realign(frame, gameRect)
+        val kept = gameRect != null
         if (gameRect == null) {
+            realignIn = REALIGN_EVERY
+            shifted = null
             gameRect = findGameRect(frame)
             if (gameRect != null) {
                 cacheRect(gameRect, w, h, frame)
@@ -225,10 +280,24 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                 baselineDraftLuma = null
             }
         }
-        val r = gameRect ?: return EMPTY_RESULT
-
-        val result = readDraft(normalizeColors(frame, r), r, lockedPicksBySlot, lockedBanKeys)
-        if (result.isDraftScreen) {
+        var r = gameRect
+        var result = r?.let { readDraft(normalizeColors(frame, it), it, lockedPicksBySlot, lockedBanKeys) } ?: EMPTY_RESULT
+        // With our window over the red boxes the search finds nothing or a wrong place.
+        if (!result.isDraftScreen) {
+            fun read(at: GameRect) = readDraft(normalizeColors(frame, at), at, lockedPicksBySlot, lockedBanKeys)
+            // A place kept from a draft that lay half under our window can fit the points but not the boxes of the next one.
+            val known = (if (kept) findGameRect(frame) else null)?.let { at -> read(at).takeIf { it.isDraftScreen }?.let { at to it } }
+                ?: rememberedRects(frame).firstNotNullOfOrNull { at -> read(at).takeIf { it.isDraftScreen }?.let { at to it } }
+                ?: (phoneRects(frame) + tabletRects(frame)).map { it to read(it) }.filter { it.second.isDraftScreen }
+                    .maxByOrNull { (_, found) -> found.picks.filter { it.matchedKey != null }.map { it.matchScore }.sum() }
+            if (known != null) {
+                r = known.first
+                result = known.second
+                cacheRect(known.first, w, h, frame)
+            }
+        }
+        if (result.isDraftScreen && r != null) {
+            remember(r, w, h)
             val gameLuma = if (activeCropRect != null) luma.first else measureFrameBrightness(frame, cachedNormalizedRect).first
             if (gameLuma < 155.0) {
                 val b = baselineDraftLuma
@@ -268,6 +337,85 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         cachedIsWidePhone = r.isWidePhone
         cachedProbeCount = countProbesAndEdges(frame, r)
         consecutiveProbeFailures = 0
+    }
+
+    /** Where drafts were read on this phone. Our own window may hide so much of the next one that no search finds it. */
+    private class Place(val w: Int, val h: Int, val rect: NormRect, val wide: Boolean) { var seen = 0 }
+    private val places = ArrayList<Place>()
+
+    private fun near(a: NormRect, b: NormRect, limit: Double) =
+        kotlin.math.abs(a.x - b.x) < limit && kotlin.math.abs(a.y - b.y) < limit && kotlin.math.abs(a.width - b.width) < limit
+
+    private fun remember(r: GameRect, w: Int, h: Int) {
+        val n = r.normalized(w, h)
+        val p = places.firstOrNull { it.w == w && it.h == h && near(it.rect, n, 0.002) }
+            ?: Place(w, h, n, r.isWidePhone).also { if (places.size >= 8) places.remove(places.minBy { p -> p.seen }); places.add(it) }
+        p.seen++
+    }
+
+    private fun isRemembered(r: GameRect, w: Int, h: Int) =
+        r.normalized(w, h).let { n -> places.any { it.w == w && it.h == h && it.seen >= 3 && near(it.rect, n, 0.002) } }
+
+    /** Where drafts were read before, as far as the part outside our window still fits. */
+    private fun rememberedRects(frame: RgbaFrame): List<GameRect> {
+        val w = frame.width
+        val h = frame.height
+        return places.filter { it.w == w && it.h == h && it.seen >= 3 }.sortedByDescending { it.seen }
+            .map { GameRect(it.rect.x * w, it.rect.y * h, it.rect.width * w, it.rect.height * h, it.wide, false) }
+            .filter { stillThereUnderHud(frame, it, countProbesAndEdges(frame, it)) }
+    }
+
+    /**
+     * On a phone the draft is always as large as the height of the screen allows; only its distance from the left
+     * edge differs (cutout). So the place is known even if our window lay over the red team from the start. If all
+     * of the red team is hidden, several distances fit about equally well; the likeliest comes first.
+     */
+    private fun phoneRects(frame: RgbaFrame): List<GameRect> {
+        val h = frame.height.toDouble()
+        if (occ.isEmpty() || frame.width / h !in 1.9..2.5) return emptyList()
+        val fits = (0..PHONE_LEFT_STEPS).map { GameRect(it * PHONE_LEFT_STEP * h, PHONE_TOP * h, PHONE_WIDTH * h, PHONE_HEIGHT * h, true, false) }
+            .filter { stillThereUnderHud(frame, it, countProbesAndEdges(frame, it)) }
+        if (fits.isEmpty()) return emptyList()
+        // The red boxes repeat, so single points also fit one box further: the even areas between them decide.
+        val areas = fits.map { panelCoverage(frame, { x -> it.x + x / REF_W * it.w }, { y -> it.y + y / REF_H * it.h }) }
+        val red = areas.maxOf { it.first }
+        val possible = fits.indices.filter { areas[it].first >= red - 0.03 }
+        val bluest = possible.maxOf { areas[it].second }
+        val best = possible.filter { areas[it].second >= bluest - 0.03 }.let { it[it.size / 2] }
+        return listOf(fits[best]) + possible.filterIndexed { n, _ -> n % 3 == 0 }.map { fits[it] }
+    }
+
+    /** On a tablet the draft fills the width and starts at the top (16:10 cuts its bottom off). */
+    private fun tabletRects(frame: RgbaFrame): List<GameRect> {
+        val w = frame.width.toDouble()
+        if (occ.isEmpty() || w / frame.height !in 1.25..1.75) return emptyList()
+        return listOf(GameRect(0.0, 0.0, w, w * REF_H / REF_W, false, false)).filter { stillThereUnderHud(frame, it, countProbesAndEdges(frame, it)) }
+    }
+
+    private var realignIn = REALIGN_EVERY
+    private var shifted: NormRect? = null
+
+    /**
+     * A place found while the game was still sliding in fits just well enough to be kept. So the draft is searched
+     * again now and then; two searches in a row with the same other place replace it.
+     */
+    private fun realign(frame: RgbaFrame, r: GameRect): GameRect {
+        if (--realignIn > 0) return r
+        realignIn = REALIGN_EVERY
+        val w = frame.width
+        val h = frame.height
+        val found = FreeFrameFinder.find(frame, ::isHidden)
+        val n = found?.normalized(w, h)
+        val before = shifted
+        shifted = null
+        if (n == null || near(n, r.normalized(w, h), 0.003) || countProbesAndEdges(frame, found) < countProbesAndEdges(frame, r)) return r
+        if (before == null || !near(before, n, 0.002)) {
+            shifted = n
+            realignIn = 1
+            return r
+        }
+        cacheRect(found, w, h, frame)
+        return found
     }
 
     private fun flashResult(diag: String) = FrameAnalysisResult(
@@ -352,9 +500,12 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         var bestTotal = -1
         for (oy in offsets) {
             val c = vollTabProbes(frame, oy, rh)
-            val total = c[0]; val blue = c[1]; val red = c[2]; val visible = c[3]; val visibleRed = c[4]
+            val total = c[0]; val blue = c[1]; val red = c[2]; val visible = c[3]; val visibleRed = c[4]; val visibleBlue = c[5]
             // Probes cut off by a flat screen cannot count, so the bar drops with them (iOS: 5 / 2 / 2).
-            if (total >= min(5, visible - 1) && blue >= 2 && red >= min(2, max(1, visibleRed)) && total > bestTotal) {
+            // A foreign window over the lower blue rows leaves one blue probe: then every visible red and black one must fit.
+            val enough = total >= min(5, visible - 1) && blue >= 2 && red >= min(2, max(1, visibleRed))
+            val windowOverBlue = blue >= 1 && visibleRed >= 3 && total - blue == visible - visibleBlue
+            if ((enough || windowOverBlue) && total > bestTotal) {
                 bestTotal = total
                 best = GameRect(0.0, oy, w, rh, false, false)
             }
@@ -362,23 +513,23 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         return best
     }
 
-    /** Returns [matched, blue, red, visible, visibleRed]. */
+    /** Returns [matched, blue, red, visible, visibleRed, visibleBlue]. */
     private fun vollTabProbes(frame: RgbaFrame, oy: Double, rh: Double): IntArray {
         val w = frame.width.toDouble()
         val px = frame.pixels
-        var total = 0; var blue = 0; var red = 0; var visible = 0; var visibleRed = 0
+        var total = 0; var blue = 0; var red = 0; var visible = 0; var visibleRed = 0; var visibleBlue = 0
         for (p in PROBEN) {
             val x = rnd(p.x / REF_W * w)
             val y = rnd(oy + p.y / REF_H * rh)
             if (x < 0 || y < 0 || x >= frame.width || y >= frame.height || isHidden(x, y)) continue
             visible++
-            if (p.c == "r") visibleRed++
+            if (p.c == "r") visibleRed++ else if (p.c == "b") visibleBlue++
             if (probeMatches(px, frame.width, x, y, p.c)) {
                 total++
                 if (p.c == "b") blue++ else if (p.c == "r") red++
             }
         }
-        return intArrayOf(total, blue, red, visible, visibleRed)
+        return intArrayOf(total, blue, red, visible, visibleRed, visibleBlue)
     }
 
     /** Wide phone drafts, full-screen or embedded in a stream. */
@@ -610,6 +761,19 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         return n
     }
 
+    /** Probes under the HUD say nothing: the known draft stays while most of the visible ones fit. */
+    private fun stillThereUnderHud(frame: RgbaFrame, rect: GameRect, matching: Int): Boolean {
+        var visible = 0
+        var hidden = 0
+        for (p in PROBEN + KANTEN) {
+            val x = rnd(rect.x + p.x / REF_W * rect.w)
+            val y = rnd(rect.y + p.y / REF_H * rect.h)
+            if (x < 0 || y < 0 || x >= frame.width || y >= frame.height) continue
+            if (isHidden(x, y)) hidden++ else visible++
+        }
+        return hidden > 0 && matching >= 4 && matching * 10 >= visible * 7
+    }
+
     /** `rotBlockGenau` (Build 652). */
     private fun rotBlockGenau(frame: RgbaFrame, r: GameRect): GameRect? {
         val w = frame.width
@@ -781,25 +945,34 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         }
         fun seen(q: DoubleArray) = mittel(q[0], q[1])[0] >= 0.0
 
-        var rotN = RED_POINTS.count { q -> val c = mittel(q[0], q[1]); teamRot(c[0], c[1], c[2]) }
-        if (rotN < 2) {
-            val phoneRotN = PHONE_RED_POINTS.count { q -> val c = mittel(q[0], q[1]); teamRot(c[0], c[1], c[2]) }
-            rotN = max(rotN, phoneRotN)
+        // Android deviation: points under the HUD cannot vote, so the bar of 2 drops to what is visible (min 1).
+        // Tablet and phone points are judged apart: a phone point that is visible on a tablet never is red.
+        fun needed(points: Array<DoubleArray>) = max(1, min(2, points.count(::seen)))
+        fun reds(points: Array<DoubleArray>) = points.count { q -> val c = mittel(q[0], q[1]); teamRot(c[0], c[1], c[2]) }
+        var rotN = reds(RED_POINTS)
+        var redNeeded = needed(RED_POINTS)
+        if (rotN < redNeeded) {
+            val phone = reds(PHONE_RED_POINTS)
+            if (phone >= needed(PHONE_RED_POINTS)) { rotN = phone; redNeeded = phone } else rotN = max(rotN, phone)
         }
         val blauN = BLUE_POINTS.count { q -> val c = mittel(q[0], q[1]); teamBlau(c[0], c[1], c[2]) }
-        // Android deviation: points under the HUD cannot vote, so the bar of 2 drops to what is visible (min 1).
-        val redNeeded = max(1, min(2, max(RED_POINTS.count(::seen), PHONE_RED_POINTS.count(::seen))))
         val blueNeeded = max(1, min(2, BLUE_POINTS.count(::seen)))
+        // The whole red block lies under our window: at a place where drafts were read before, the blue rows are enough.
+        // So they are where every phone shows the draft, if all that is visible of them is blue.
+        val redHidden = rotN == 0 && RED_POINTS.none(::seen) && PHONE_RED_POINTS.none(::seen)
+        val allBlue = blauN >= 3 && blauN == BLUE_POINTS.count(::seen)
+        if (redHidden && (blauN >= 4 && isRemembered(r, w, h) || allBlue && r.isWidePhone && r.h == PHONE_HEIGHT * h)) redNeeded = 0
 
         val mapColors = MAP_COLOR_POINTS.map { mittel(it[0], it[1]) }
         val modeHint = detectModeFromColors(mapColors)
 
-        if (rotN < redNeeded || blauN < blueNeeded) {
+        val (redPanel, bluePanel) = panelCoverage(frame, ::x0, ::y0)
+        if (rotN < redNeeded || blauN < blueNeeded || redPanel < MIN_RED_PANEL || bluePanel < MIN_BLUE_PANEL) {
             return FrameAnalysisResult(
                 gameRect = r, isDraftScreen = false, isBanPhase = false, isPickPhase = false,
                 picks = emptyList(), bans = emptyList(), detectedFirstPick = null, detectedTurnTeam = null,
                 modeColorHint = modeHint, mapHeaderNormalizedRect = null,
-                diagnosticSummary = "$w×$h · R:$rotN B:$blauN",
+                diagnosticSummary = "$w×$h · R:$rotN B:$blauN · Fläche ${(redPanel * 100).toInt()}/${(bluePanel * 100).toInt()}",
             )
         }
 
@@ -814,6 +987,13 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val my1 = min(1.0, Y(125.0) / h)
         val mapCrop = NormRect(mx0, my0, max(0.01, mx1 - mx0), max(0.01, my1 - my0))
 
+        fun area(q: DoubleArray) = NormRect(X(q[0]) / w, Y(q[1]) / h, (X(q[2]) - X(q[0])) / w, (Y(q[3]) - Y(q[1])) / h)
+        val areas = DraftAreas(
+            picks = List(6) { listOf(area(pickRect(it)), area(checkRect(it))) },
+            bans = List(6) { area(banRect(it)) },
+            map = area(doubleArrayOf(908.0, 20.0, 1330.0, 118.0)),
+        )
+
         val blueNameRects = ZEILE.map { rowY ->
             val nx0 = max(0.0, X(225.0) / w)
             val ny0 = max(0.0, Y(rowY + 136) / h)
@@ -827,7 +1007,8 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         }
 
         // The HUD may cover the right end of the box: read up to its edge (a cut name only scores lower).
-        val nameEnd = if (hiddenFraction(X(908.0), Y(66.0), X(1330.0), Y(114.0)) > 0.0) occX0 - 1.0 else X(1330.0)
+        val nameEnd = occ.filter { it[0] < X(1330.0) && it[2] + 1.0 > X(908.0) && it[1] < Y(114.0) && it[3] + 1.0 > Y(66.0) }
+            .minOfOrNull { it[0] - 1.0 } ?: X(1330.0)
         val mapNameText = SoftText.fromFrame(frame, X(908.0), nameEnd, Y(66.0), Y(114.0))
 
         val curCatalogVer = matcher.catalogVersion
@@ -842,9 +1023,12 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             if (hiddenFraction(X(r0[0]), Y(r0[1]), X(r0[2]), Y(r0[3])) > 0.25) {
                 // Under the HUD: no information (neither empty nor a brawler), the tracker keeps what it had.
                 pickHidden[i] = true
-                pickReadings.add(SlotReading(false, false, 0.0, 0.0, null, 0f, centerVec))
+                pickReadings.add(SlotReading(false, false, 0.0, 0.0, null, 0f, centerVec, isHidden = true))
                 continue
             }
+            // Only the checkmark is covered: the portrait still shows the brawler, but not whether it is locked.
+            val ck = checkRect(i)
+            val checkHidden = hiddenFraction(X(ck[0]), Y(ck[1]), X(ck[2]), Y(ck[3])) > 0.25
 
             var t = 0
             var tf = 0
@@ -871,12 +1055,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             val anteil = if (t > 0) tf.toDouble() / t else 0.0
 
             // Tight green checkmark ROI (real checkmarks 0.152…0.307, unlocked 0.000…0.005).
-            val hk = if (isBlue) {
-                greenRatio(frame, X(692.0), Y(ZEILE[i] + 130), X(756.0), Y(ZEILE[i] + 202))
-            } else {
-                val q = ROT_BOXES[i - 3]
-                greenRatio(frame, X(q[1] - 56), Y(970.0), X(q[1] + 12), Y(1026.0))
-            }
+            val hk = if (checkHidden) 0.0 else greenRatio(frame, X(ck[0]), Y(ck[1]), X(ck[2]), Y(ck[3]))
 
             val hasPortraitChannels = ReferenceEngine.hasRealPortraitChannels(centerVec, isBlue)
             val slotDetail = slotColorStdDev(frame, X(r0[0]), Y(r0[1]), X(r0[2]), Y(r0[3]))
@@ -935,7 +1114,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                     else slotMatchCache.remove(cacheKey)
                 }
             }
-            pickReadings.add(SlotReading(leer, fest, anteil, hk, matchedKey, matchScore, centerVec))
+            pickReadings.add(SlotReading(leer, fest, anteil, hk, matchedKey, matchScore, centerVec, isHidden = checkHidden))
         }
 
         // Header color check (`kopf`, Build 529 + 658).
@@ -946,7 +1125,9 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val allPicksEmpty = visiblePicks.all { it.isEmpty }
         val hasLockedPick = pickReadings.any { it.isLocked }
         val hasRedPickOrHover = pickReadings.withIndex().any { (i, p) -> i >= 3 && !pickHidden[i] && !p.isEmpty }
-        val isBanPhase = !hasLockedPick && !hasRedPickOrHover && ((allPicksEmpty && !pickKopf) || banKopf)
+        // A pick we already know is under the window: the visible rest being empty does not mean a new draft.
+        val knownPickHidden = (0 until 6).any { pickReadings[it].isHidden && it in lockedPicksBySlot }
+        val isBanPhase = !hasLockedPick && !hasRedPickOrHover && ((allPicksEmpty && !pickKopf && !knownPickHidden) || banKopf)
 
         // 6 ban slots.
         val banReadings = ArrayList<BanReading>(6)
@@ -954,7 +1135,8 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             val r0 = banRect(i)
             val bw = r0[2] - r0[0]
             val bh = r0[3] - r0[1]
-            if (hiddenFraction(X(r0[0]), Y(r0[1]), X(r0[2]), Y(r0[3])) > 0.25) {
+            // The small icons differ in few pixels: with an edge of our window over one it looked like another brawler.
+            if (hiddenFraction(X(r0[0]), Y(r0[1]), X(r0[2]), Y(r0[3])) > 0.05) {
                 banReadings.add(BanReading(true, false, 0.0, null, 0f, FloatArray(0)))
                 continue
             }
@@ -1071,32 +1253,36 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                 gameRect = r, isDraftScreen = true, isBanPhase = true, isPickPhase = false,
                 picks = emptyList(), bans = banReadings, detectedFirstPick = erstB, detectedTurnTeam = null,
                 modeColorHint = modeHint, mapHeaderNormalizedRect = mapCrop,
-                blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors, mapNameText = mapNameText,
+                blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors, mapNameText = mapNameText, areas = areas, hasBanHeader = banKopf,
                 diagnosticSummary = "$layoutTag $w×$h · Ban-Phase · Bans:$banMatched/6 · R:$rotN B:$blauN",
             )
         }
 
         // Pick phase: First Pick via digit 5 vs 6 in the 3rd blue row (`ziffer`).
-        val blueRow3Locked = pickReadings.size >= 3 && pickReadings[2].isLocked
+        val blueRow3Locked = pickReadings.size >= 3 && (pickReadings[2].isLocked || pickReadings[2].isHidden)
         val digit = if (blueRow3Locked) null else readPickDigit5Or6(frame, ::X, ::Y)
-        val festA = pickReadings.take(3).count { it.isLocked }
-        val festB = pickReadings.takeLast(3).count { it.isLocked }
+        // Locked = seen now, or known from before and covered by the window. An unknown covered slot makes the
+        // count worthless: no First Pick and no turn may be derived from it.
+        fun fest(i: Int) = pickReadings[i].isLocked || (pickReadings[i].isHidden && i in lockedPicksBySlot)
+        val countKnown = (0 until 6).none { pickReadings[it].isHidden && it !in lockedPicksBySlot }
+        val festA = (0 until 3).count(::fest)
+        val festB = (3 until 6).count(::fest)
         val nF = festA + festB
 
         // Android addition: the pick-order badge of the first blue row stays visible in the pick phase
         // ("1" = Blue picks first, "2" = Red). Phones in solo queue often show no badge in row 3 (no 5/6),
         // so this is the fallback before the 5-lock rule.
-        val zb1 = if (digit == null && !pickHidden[0]) readBanZiffer(frame, ::X, ::Y, ZEILE[0]) else null
+        val zb1 = if (digit == null && !pickReadings[0].isHidden) readBanZiffer(frame, ::X, ::Y, ZEILE[0]) else null
         val rowOneFp = zb1?.let { if (it <= 0.2) TeamColor.BLUE else if (it >= 0.35 && it <= 0.7) TeamColor.RED else null }
         val fp: TeamColor? = when {
-            nF == 1 -> if (festA == 1) TeamColor.BLUE else TeamColor.RED
-            nF == 3 && abs(festA - festB) == 1 -> if (festA > festB) TeamColor.RED else TeamColor.BLUE
+            countKnown && nF == 1 -> if (festA == 1) TeamColor.BLUE else TeamColor.RED
+            countKnown && nF == 3 && abs(festA - festB) == 1 -> if (festA > festB) TeamColor.RED else TeamColor.BLUE
             digit != null -> if (digit == 5) TeamColor.BLUE else TeamColor.RED
             rowOneFp != null -> rowOneFp
-            nF == 5 && abs(festA - festB) == 1 -> if (festA > festB) TeamColor.BLUE else TeamColor.RED
+            countKnown && nF == 5 && abs(festA - festB) == 1 -> if (festA > festB) TeamColor.BLUE else TeamColor.RED
             else -> null
         }
-        val zug: TeamColor? = if (fp != null && nF < 6) {
+        val zug: TeamColor? = if (fp != null && countKnown && nF < 6) {
             val lp = fp.opponent
             listOf(fp, lp, lp, fp, fp, lp)[nF]
         } else null
@@ -1107,7 +1293,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             gameRect = r, isDraftScreen = true, isBanPhase = false, isPickPhase = true,
             picks = pickReadings, bans = banReadings, detectedFirstPick = fp, detectedTurnTeam = zug,
             modeColorHint = modeHint, mapHeaderNormalizedRect = mapCrop,
-            blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors, mapNameText = mapNameText,
+            blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors, mapNameText = mapNameText, areas = areas,
             diagnosticSummary = "$layoutTag $w×$h · Pick-Phase · P:$matchedPicks/6 B:$matchedBans/6 · Ank:${if (ank != null) "OK" else "–"} · FP:${digit ?: zb1?.let { "z%.2f".format(it) } ?: "–"}",
         )
     }
@@ -1258,6 +1444,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
         val ys = max(0, rnd(Y(32.0))); val ye = min(h, rnd(Y(100.0)))
         val xs = max(0, rnd(X(12.0))); val xe = min(w, rnd(X(560.0)))
         var t = 0; var ge = 0; var sc = 0
+        val yellowAt = BooleanArray(11)
         var y = ys
         while (y < ye) {
             var x = xs
@@ -1267,6 +1454,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
                 t++
                 if (r0 > 200 && g0 > 150 && b0 < 90 && r0 - b0 > 130) {
                     ge++
+                    yellowAt[((x - xs) * 11 / max(1, xe - xs)).coerceIn(0, 10)] = true
                 } else if (min(r0, min(g0, b0)) > 215 || (r0 > 200 && g0 < 90 && b0 < 90)) {
                     sc++
                 }
@@ -1275,7 +1463,9 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             y += 2
         }
         if (t == 0) return 0.0 to 0.0
-        return ge.toDouble() / t to sc.toDouble() / t
+        // "BAN A BRAWLER" is long; a yellow emoji in the name of a player is not.
+        val yellow = if (yellowAt.count { it } >= 4) ge.toDouble() / t else 0.0
+        return yellow to sc.toDouble() / t
     }
 
     /** `banZiffer` (Build 639): First Pick during the ban phase. */
@@ -1468,6 +1658,9 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             doubleArrayOf(1180.0, 118.0), doubleArrayOf(1190.0, 42.0), doubleArrayOf(1235.0, 65.0),
         )
 
+        private const val MIN_RED_PANEL = 0.45
+        private const val MIN_BLUE_PANEL = 0.12
+
         private val RED_POINTS = arrayOf(
             doubleArrayOf(312.0, 1198.0), doubleArrayOf(104.0, 1354.0), doubleArrayOf(625.0, 1302.0),
             doubleArrayOf(400.0, 1330.0), doubleArrayOf(180.0, 1160.0), doubleArrayOf(540.0, 1210.0),
@@ -1495,6 +1688,13 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             "0.004,0.004,0.083,0.022,0.022,0.108,0.022,0.022,0.108,0.019,0.019,0.104,0.022,0.022,0.108,0.022,0.022,0.108,-0.034,-0.036,0.028,-0.063,-0.066,-0.014,-0.073,-0.077,-0.029,-0.073,-0.077,-0.029",
             "-0.048,-0.052,0.007,0.022,0.022,0.109,0.022,0.022,0.108,0.022,0.022,0.108,0.022,0.022,0.108,0.002,0.001,0.079,-0.041,-0.044,0.016,-0.013,-0.015,0.058,-0.073,-0.077,-0.029,-0.073,-0.077,-0.029",
         ).joinToString(",").split(",").map { it.toFloat() }.toFloatArray()
+        private const val REALIGN_EVERY = 10
+        /** [phoneRect], in heights of the screen; measured on the phone pictures of the tests. */
+        private const val PHONE_TOP = -0.0015
+        private const val PHONE_WIDTH = 1.7765
+        private const val PHONE_HEIGHT = 1.241
+        private const val PHONE_LEFT_STEP = 0.004
+        private const val PHONE_LEFT_STEPS = 35
 
         private val EMPTY_RESULT = FrameAnalysisResult(
             gameRect = null, isDraftScreen = false, isBanPhase = false, isPickPhase = false,
@@ -1515,6 +1715,13 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             }
             val q = ROT_BOXES[index - 3]
             return doubleArrayOf(q[0] + 6, ROT_Y0 + 4, q[1] - 6, ROT_Y1 - 22)
+        }
+
+        /** Green checkmark of a locked pick. */
+        private fun checkRect(index: Int): DoubleArray {
+            if (index < 3) return doubleArrayOf(692.0, ZEILE[index] + 130, 756.0, ZEILE[index] + 202)
+            val q = ROT_BOXES[index - 3]
+            return doubleArrayOf(q[1] - 56, 970.0, q[1] + 12, 1026.0)
         }
 
         private fun banRect(index: Int): DoubleArray {

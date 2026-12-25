@@ -1,0 +1,357 @@
+package com.slesdrafts.slengine.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.foundation.background
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import coil.Coil
+import coil.ImageLoader
+import coil.map.Mapper
+import com.slesdrafts.slengine.engine.SavedDraft
+import com.slesdrafts.slengine.engine.SlengineApiClient
+import com.slesdrafts.slengine.model.BanRecommendation
+import com.slesdrafts.slengine.model.BrawlerCatalog
+import com.slesdrafts.slengine.model.ConnectedAccount
+import com.slesdrafts.slengine.model.DraftPhase
+import com.slesdrafts.slengine.model.DraftSnapshot
+import com.slesdrafts.slengine.model.EloEstimate
+import com.slesdrafts.slengine.model.OverlayHudState
+import com.slesdrafts.slengine.model.OverlayStyle
+import com.slesdrafts.slengine.model.PickGrade
+import com.slesdrafts.slengine.model.PickHistoryEntry
+import com.slesdrafts.slengine.model.SlengineEvaluation
+import com.slesdrafts.slengine.model.SlengineSettings
+import com.slesdrafts.slengine.model.SlesLang
+import com.slesdrafts.slengine.model.TeamColor
+import kotlinx.coroutines.Dispatchers
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import androidx.compose.foundation.layout.fillMaxSize
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * Renders the real screens from real server answers. With SLES_SHOTS=<dir> the pictures are saved there,
+ * with SLES_PORTRAITS / SLES_FIGURES / SLES_MAPS=<dir> the pictures come from local files (`<brawlifyId>.png`).
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h1750dp-xhdpi")
+class MainScreenShotTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val blue = listOf("MANDY", "MAX", "VINCE")
+    private val red = listOf("NAJIA", "BERRY", "BROCK")
+    private val bans = listOf("MORTIS", "CROW", "EDGAR", "GRAY", "PIPER")
+
+    @Before fun images() {
+        fun dir(url: String) = System.getenv(if ("/model/" in url || "/figur-" in url) "SLES_FIGURES" else if ("/maps/" in url) "SLES_MAPS" else "SLES_PORTRAITS") ?: "/nirgends"
+        com.slesdrafts.slengine.model.FigureCatalog.load(File("src/main/assets/figuren.json").readText())
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        Coil.setImageLoader(
+            ImageLoader.Builder(ctx).allowHardware(false).dispatcher(Dispatchers.Unconfined).interceptorDispatcher(Dispatchers.Unconfined).components {
+                add(Mapper<String, File> { url, _ -> if (url.startsWith("http")) File(dir(url), url.substringAfterLast('/')) else null })
+            }.build()
+        )
+    }
+
+    private fun draft(a: Int, b: Int, ban: Int = 5) = DraftSnapshot(
+        "BELLESROCK", "Belle's Rock", "KNOCKOUT", if (a + b == 6) DraftPhase.FINISHED else if (a + b == 0) DraftPhase.BAN else DraftPhase.PICK, TeamColor.BLUE,
+        blue.take(a), red.take(b), bans.take(ban), bans.take(minOf(3, ban)), bans.take(ban).drop(3), myBlueSlot = 2
+    )
+
+    private fun eval(file: String, d: DraftSnapshot, english: Boolean = false): SlengineEvaluation {
+        val json = javaClass.getResource("/ui/$file.json")!!.readText()
+        return SlengineApiClient.parseGetResponse(JSONObject(json), d, d.currentTurnTeam, SlengineSettings(english = english))
+    }
+
+    private val history = listOf(
+        PickHistoryEntry("MANDY", TeamColor.BLUE, 1, PickGrade.BRILL, 1, 2.1, null, 0.0, 0.521),
+        PickHistoryEntry("NAJIA", TeamColor.RED, 2, PickGrade.FEHL, 14, -9.6, "THUNDERFROGS", 0.096, 0.571),
+        PickHistoryEntry("BERRY", TeamColor.RED, 3, PickGrade.OK, 6, 1.9, null, 0.02, 0.552),
+        PickHistoryEntry("MAX", TeamColor.BLUE, 4, PickGrade.KOMF, 9, 0.9, "EDGAR", 0.05, 0.561),
+        PickHistoryEntry("VINCE", TeamColor.BLUE, 5, PickGrade.BEST, 1, 6.1, null, 0.001, 0.62),
+        PickHistoryEntry("BROCK", TeamColor.RED, 6, PickGrade.UNG, 8, -4.4, "LOU", 0.06, 0.664)
+    )
+
+    private val account = ConnectedAccount("TEST", "Testspieler", 61234, 9400, 7, mapOf("MANDY" to 11, "MAX" to 11), emptySet())
+
+    /** Draws until the texts in the previews have faded in. */
+    private fun settle() = repeat(12) {
+        rule.runOnUiThread { rule.activity.window.decorView.run { draw(android.graphics.Canvas(Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888))) } }
+        org.robolectric.shadows.ShadowLooper.idleMainLooper(60, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    private fun shot(name: String, state: OverlayHudState, expect: String, panel: Panel = Panel.None, manual: Boolean = false, tab: Tab = Tab.Draft) {
+        rule.setContent { SlengineTheme(state.settings.english, state.settings.language) { MainContent(state, true, null, MainActions(), panel, manual, tab) } }
+        rule.waitForIdle()
+        assertTrue("„$expect“ fehlt", rule.onAllNodesWithText(expect, substring = true).fetchSemanticsNodes().isNotEmpty())
+        val out = System.getenv("SLES_SHOTS") ?: return
+        settle()
+        val view = rule.activity.window.decorView
+        val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
+        File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun connect() = shot("ich-neu", OverlayHudState(), "Dein Profil", tab = Tab.Me)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun waiting() = shot("warten", OverlayHudState(isLiveActive = true, updateName = "1.1.99", updateUrl = "x"), "Live läuft")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun startPhone() = shot("start-handy", OverlayHudState(), "Live gelesen")
+    @Test @Config(qualifiers = "w820dp-h1180dp-xhdpi") fun tablet() = draft(2, 2).let { shot("tablet", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4)), "Matchups") }
+    @Test fun start() = shot("start", OverlayHudState(snapshot = draft(0, 0, 0)), "Live gelesen")
+
+    @Test fun live() {
+        val d = draft(2, 2)
+        shot("live", OverlayHudState(isLiveActive = true, statusText = "Liest den Draft", snapshot = d, evaluation = eval("pick", d), pickHistory = history.take(4), account = account), "BESTER ZUG")
+    }
+
+    @Test fun double() {
+        val d = draft(1, 2)
+        shot("duo", OverlayHudState(snapshot = d, evaluation = eval("duo", d), pickHistory = history.take(3)), "Weitere Picks")
+    }
+
+    @Test fun enemyEnglish() {
+        val d = draft(3, 2)
+        shot("gegner", OverlayHudState(snapshot = d, evaluation = eval("p6", d, true), pickHistory = history.take(5), settings = SlengineSettings(english = true)), "Enemy turn")
+    }
+
+    private fun language(code: String, body: () -> Unit) {
+        SlesLang.load(File("src/main/assets/sprachen.json").readText()); SlesLang.set(code)
+        try { body() } finally { SlesLang.set("de") }
+    }
+
+    private fun live(code: String, expect: String) = language(code) {
+        val d = draft(2, 2)
+        val s = SlengineSettings().withLanguage(code)
+        shot("live-$code", OverlayHudState(isLiveActive = true, statusText = "", snapshot = d, evaluation = eval("pick", d, true), pickHistory = history.take(4), account = account, settings = s), expect)
+    }
+
+    @Test fun polish() = live("pl", "%")
+    @Test fun japanese() = live("ja", "%")
+    @Test fun arabic() = live("ar", "%")
+    @Test fun spanishStart() = language("es") { shot("start-es", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("es")), "Manual") }
+    @Test fun ukrainianSettings() = language("uk") { shot("einst-uk", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("uk")), "Українська", tab = Tab.Settings) }
+
+    @Test fun hudTurkish() = language("tr") {
+        val d = draft(2, 2)
+        hud("hud-tr", OverlayHudState(isLiveActive = true, snapshot = d, evaluation = eval("pick", d, true), pickHistory = history.take(4), settings = SlengineSettings().withLanguage("tr")))
+    }
+
+    @Test fun ban() {
+        val d = draft(0, 0, 3)
+        val b = listOf("THUNDERFROGS", "VINCE", "EDGAR", "BROCK").map { BanRecommendation(it, BrawlerCatalog.displayName(it), "stark auf dieser Map", 0.2) }
+        shot("ban", OverlayHudState(snapshot = d, evaluation = eval("ban", d).copy(picks = emptyList(), bans = b)), "Gute Bans")
+    }
+
+    @Test fun finished() {
+        val d = draft(3, 3)
+        shot("fertig", OverlayHudState(snapshot = d, evaluation = eval("ende", d), pickHistory = history, account = account, eloEstimate = EloEstimate(listOf(48, 31, -22, -41), true, "")), "Draft-Zeugnis")
+    }
+
+    private fun hud(name: String, state: OverlayHudState, before: OverlayHudState = state) {
+        rule.setContent { }
+        val v = com.slesdrafts.slengine.service.FloatingHudView(rule.activity, { _, _ -> }, { _, _ -> }, {}, {}, {}, {})
+        rule.runOnUiThread { v.updateState(before); v.updateState(state) }
+        repeat(10) { Thread.sleep(80); org.robolectric.shadows.ShadowLooper.idleMainLooper(100, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        rule.runOnUiThread {
+            val (w, h) = v.desiredSizePx()
+            v.layout(0, 0, w, h)
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            v.draw(android.graphics.Canvas(bmp))
+            System.getenv("SLES_SHOTS")?.let { File(it, "$name.png").outputStream().use { o -> bmp.compress(Bitmap.CompressFormat.PNG, 100, o) } }
+        }
+    }
+
+    @Test fun hudPick() = draft(2, 2).let { hud("hud-pick", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4))) }
+    @Test fun hudCompact() = draft(2, 2).let { hud("hud-kompakt", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("pick", it), account = account, settings = SlengineSettings(compactOverlay = true, favoriteBrawlerKeys = listOf("MAX")))) }
+    @Test fun hudDouble() = draft(1, 2).let { hud("hud-duo", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("duo", it), account = account, pickHistory = history.take(3), settings = SlengineSettings(onlyPower11 = true, favoriteBrawlerKeys = listOf("MAX")))) }
+    @Test fun hudHover() = draft(2, 2).copy(hoveringBlue = "EDGAR").let { hud("hud-auswahl", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4))) }
+    @Test fun hudFigures() = draft(1, 2).let { hud("hud-figuren", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("duo", it), pickHistory = history.take(3), settings = SlengineSettings(overlayFigures = true))) }
+    /** Right after an enemy pick: message with its rating for a few seconds. */
+    @Test fun hudFresh() = draft(1, 1).let {
+        val s = OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("duo", it), pickHistory = history.take(2))
+        hud("hud-frisch", s, s.copy(pickHistory = history.take(1)))
+    }
+    @Test fun hudBan() = draft(0, 0, 3).let { d ->
+        val b = listOf("THUNDERFROGS", "VINCE", "EDGAR", "BROCK").map { BanRecommendation(it, BrawlerCatalog.displayName(it), "stark auf dieser Map", 0.2) }
+        hud("hud-ban", OverlayHudState(isLiveActive = true, snapshot = d, evaluation = eval("ban", d).copy(picks = emptyList(), bans = b)))
+    }
+    @Test fun hudFinished() = draft(3, 3).let { hud("hud-fertig", OverlayHudState(eloEstimate = EloEstimate(listOf(48, 31, -22, -41), true, ""), isLiveActive = true, snapshot = it, evaluation = eval("ende", it), pickHistory = history)) }
+
+    private fun covered(name: String, n: com.slesdrafts.slengine.service.HudNotice, compact: Boolean = false) = draft(2, 2).let {
+        hud(name, OverlayHudState(isLiveActive = true, notice = n, snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4), settings = SlengineSettings(compactOverlay = compact)))
+    }
+    @Test fun hudCovered() = covered("hud-verdeckt", com.slesdrafts.slengine.service.HudNotice(com.slesdrafts.slengine.service.HudNotice.Kind.PICK))
+    @Test fun hudCoveredMissing() = covered("hud-verdeckt-fehlt", com.slesdrafts.slengine.service.HudNotice(com.slesdrafts.slengine.service.HudNotice.Kind.PICK, 2, true))
+    @Test fun hudUnreadable() = covered("hud-unlesbar", com.slesdrafts.slengine.service.HudNotice(com.slesdrafts.slengine.service.HudNotice.Kind.UNREADABLE))
+    @Test fun hudCoveredCompact() = covered("hud-verdeckt-kompakt", com.slesdrafts.slengine.service.HudNotice(com.slesdrafts.slengine.service.HudNotice.Kind.BAN, 2), true)
+
+    private fun saved() = listOf(1766480000000, 1766400000000).mapIndexed { i, t ->
+        val d = draft(3, 3)
+        SavedDraft(t, d.mapKey, d.mapName, d.modeKey, d.firstPick, blue, red, bans, bans.take(3), bans.drop(3), if (i == 0) 66 else 41, history)
+    }
+
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun historyPage() = shot("verlauf", OverlayHudState(snapshot = draft(0, 0, 0), savedDrafts = saved()), "Letzte Drafts", tab = Tab.History)
+    @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun settingsPage() = shot("einstellungen", OverlayHudState(snapshot = draft(0, 0, 0), account = account), "Einstellungen", tab = Tab.Settings)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun mePage() = shot("account", OverlayHudState(snapshot = draft(0, 0, 0), account = account), "Masters", tab = Tab.Me)
+    private val pro = account.copy(loadedAtMs = System.currentTimeMillis() - 3 * 3_600_000L, brawlerPowers = listOf("EDGAR", "BROCK", "COLT", "MAX", "MANDY", "POCO").associateWith { 11 }, brawlerTrophies = mapOf("EDGAR" to 900, "BROCK" to 1100, "COLT" to 700, "NITA" to 1300))
+    private fun filtered(p11: Boolean, fav: Boolean, vararg favs: String) = SlengineSettings(onlyPower11 = p11, onlyFavorites = fav, favoriteBrawlerKeys = favs.toList())
+    private fun own(s: SlengineSettings): OverlayHudState {
+        val d = draft(2, 2)
+        val e = SlengineApiClient.parseGetResponse(JSONObject(javaClass.getResource("/ui/pick.json")!!.readText()), d, d.currentTurnTeam, s, pro.ownedP11Keys, s.favoriteBrawlerKeys.toSet())
+        return OverlayHudState(isLiveActive = true, statusText = "Liest den Draft", snapshot = d, evaluation = e, pickHistory = history.take(4), account = pro, settings = s)
+    }
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun connectPhone() = shot("ich-verbinden", OverlayHudState(), "Einfügen", tab = Tab.Me)
+    @Test @Config(qualifiers = "w400dp-h1000dp-xhdpi") fun meFiltered() = shot("ich-filter", own(filtered(true, true, "EDGAR", "NITA", "COLT")), "2 Brawler zur Wahl", tab = Tab.Me)
+    @Test @Config(qualifiers = "w400dp-h1000dp-xhdpi") fun meBuffies() = own(filtered(true, false).copy(minBuffies = 2)).let {
+        val b = it.account!!.copy(brawlerBuffies = mapOf("EDGAR" to 3, "COLT" to 1, "BROCK" to 0))
+        shot("ich-buffies", it.copy(account = b), "${b.readyKeys(2).size} Brawler zur Wahl", tab = Tab.Me)
+    }
+    @Test @Config(qualifiers = "w400dp-h1000dp-xhdpi") fun meNothingLeft() = shot("ich-filter-leer", own(filtered(true, true, "NITA")), "Keiner deiner Favoriten", tab = Tab.Me)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun favoritesSheet() = shot("favoriten", own(filtered(false, true, "EDGAR", "COLT")), "Meine Top 4", Panel.Favorites, tab = Tab.Me)
+    @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun liveFavorite() = shot("live-favorit", own(filtered(false, true, "EDGAR", "COLT", "BROCK")), "DEIN FAVORIT")
+    @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun liveNobodyFits() = shot("live-keiner", own(filtered(false, true, "MANDY")), "Kein Favorit passt hier")
+
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun historyEmpty() = shot("verlauf-leer", OverlayHudState(), "Beispiel testen", tab = Tab.History)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun languageSheet() = shot("sprache", OverlayHudState(), "Українська", Panel.Language, tab = Tab.Settings)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun manualPage() = draft(2, 2).let { shot("hand", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4)), "Von Hand", manual = true) }
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayClassic() = overlay(OverlayStyle.KLASSISCH)
+    /** The whole page at once, every picture and option on it. */
+    /** Any state in any order on the start page: nothing may end the app. */
+    private fun chaos(seed: Int, manual: Boolean) {
+        val rnd = kotlin.random.Random(seed)
+        val all = BrawlerCatalog.all.map { it.key }
+        val evals = listOf(eval("pick", draft(2, 2)), eval("duo", draft(1, 2)), eval("p6", draft(3, 2)), eval("ende", draft(3, 3)), eval("ban", draft(0, 0, 3)))
+        fun one(): OverlayHudState {
+            val a = rnd.nextInt(4); val b = rnd.nextInt(4); val k = all.shuffled(rnd); val ban = rnd.nextInt(7)
+            val phase = if (rnd.nextInt(4) == 0) DraftPhase.entries.random(rnd) else if (a + b == 6) DraftPhase.FINISHED else if (a + b == 0) DraftPhase.BAN else DraftPhase.PICK
+            val d = DraftSnapshot("BELLESROCK", "Belle's Rock", "KNOCKOUT", phase, TeamColor.entries.random(rnd), k.take(a), k.drop(3).take(b), k.drop(6).take(ban), k.drop(6).take(minOf(3, ban)), k.drop(6).take(ban).drop(3), hoveringBlue = k[20].takeIf { rnd.nextBoolean() }, myBlueSlot = rnd.nextInt(4).takeIf { it < 3 })
+            val e = evals.random(rnd).let { e -> e.copy(blueWinChance = listOf(.01, .5, .99).random(rnd), activeTeam = if (rnd.nextInt(3) > 0) d.currentTurnTeam else null, picks = e.picks.shuffled(rnd).take(listOf(0, 1, 3, 40).random(rnd)), bans = k.take(rnd.nextInt(4)).map { BanRecommendation(it, it, "", .0) }) }
+            return OverlayHudState(isLiveActive = rnd.nextBoolean(), snapshot = d.takeIf { rnd.nextInt(9) > 0 }, evaluation = e.takeIf { rnd.nextInt(6) > 0 }, pickHistory = history.shuffled(rnd).take(rnd.nextInt(7)), isEvaluating = rnd.nextBoolean(),
+                evaluationError = "x".takeIf { rnd.nextInt(4) == 0 }, account = account.takeIf { rnd.nextBoolean() }, eloEstimate = EloEstimate(listOf(48, 31, -22, -41).take(rnd.nextInt(5)), rnd.nextBoolean(), "").takeIf { rnd.nextBoolean() }, comfortKeys = k.take(3).toSet())
+        }
+        var s by mutableStateOf(one())
+        rule.setContent { SlengineTheme(true, "en") { MainContent(s, true, null, MainActions(), Panel.None, manual, Tab.Draft) } }
+        repeat(60) { n ->
+            val next = one()
+            try { s = next; rule.waitForIdle(); if (n % 4 == 0) settle() } catch (e: Throwable) {
+                throw AssertionError("seed $seed n $n ${next.snapshot} eval ${next.evaluation?.activeTeam} ${next.evaluation?.picks?.size}/${next.evaluation?.bans?.size} history ${next.pickHistory.size} elo ${next.eloEstimate}", e)
+            }
+        }
+    }
+    @Test @Config(qualifiers = "w400dp-h2400dp-xhdpi") fun chaosLive() = chaos(1, false)
+    @Test @Config(qualifiers = "w400dp-h2400dp-xhdpi") fun chaosByHand() = chaos(2, true)
+    @Test @Config(qualifiers = "w820dp-h1180dp-xhdpi") fun chaosTablet() = chaos(3, false)
+
+    @Test @Config(qualifiers = "w400dp-h1500dp-xhdpi") fun overlayPage() = overlayPage(false)
+    @Test @Config(qualifiers = "w400dp-h1500dp-xhdpi") fun overlayPageEnglish() = overlayPage(true)
+    @Test @Config(qualifiers = "w360dp-h1500dp-420dpi") fun overlayPageSmallPhone() = overlayPage(true, "klein")
+    @Test @Config(qualifiers = "w412dp-h1500dp-420dpi") fun overlayPagePixel() = overlayPage(true, "pixel")
+
+    /** Goes through the page like a finger: every look, on every tab, then every switch. */
+    private fun overlayPage(en: Boolean, name: String = if (en) "en" else "de") {
+        var s by mutableStateOf(SlengineSettings(english = en))
+        rule.setContent { SlengineTheme(en, s.language) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.background(SlesColors.Background)) { OverlayPage(s) { s = it(s) } } } }
+        fun tap(de: String, eng: String) { rule.onAllNodesWithText(if (en) eng else de).onLast().performClick(); rule.waitForIdle() }
+        fun picture(what: String) {
+            settle()
+            val out = System.getenv("SLES_SHOTS") ?: return
+            val view = rule.activity.window.decorView
+            val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
+            File(out, "seite-$name-$what.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        for (look in OverlayStyle.entries) {
+            tap("Stil", "Style")
+            tap(look.labelDe, look.labelEn)
+            assertEquals(look, s.overlayStyle)
+            if (look == OverlayStyle.UEBERTRAGUNG) picture("stil")
+            tap("Anzeige", "Display")
+            tap("Mix", "Mix"); assertTrue(s.overlayFigures && s.overlayMix); tap("Brawler-Farben", "Brawler colors"); assertTrue(s.overlayColors); picture("mix-${look.id}"); tap("Brawler-Farben", "Brawler colors"); tap("3D", "3D"); assertTrue(s.overlayFigures && !s.overlayMix); tap("Ohne Namen", "Without names")
+            if (look == OverlayStyle.SOCKEL) picture("anzeige") else settle()
+            tap("Flach", "Flat"); tap("Mit Namen", "With names")
+        }
+        tap("Verhalten", "Behavior")
+        tap("Durchtippen", "Tap through"); assertTrue(s.tapThrough); picture("verhalten")
+        tap("Durch das Fenster lesen", "Read through the window"); assertTrue(s.seeThrough); settle()
+        tap("Reduzierte Animationen", "Reduced animations"); assertTrue(s.reduceMotion); settle()
+        tap("Stil", "Style"); tap(OverlayStyle.INSEL.labelDe, OverlayStyle.INSEL.labelEn); settle()
+        assertEquals(OverlayStyle.INSEL, s.overlayStyle)
+    }
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayBroadcast() = overlay(OverlayStyle.UEBERTRAGUNG)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayCards() = overlay(OverlayStyle.KARTEN)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayIsland() = overlay(OverlayStyle.INSEL)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayDock() = overlay(OverlayStyle.SOCKEL)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayRail() = overlay(OverlayStyle.FUGE)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayInGame() = overlay(OverlayStyle.SPIEL)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun overlayTurned() {
+        rule.setContent { SlengineTheme { OverlayPreview(SlengineSettings(), OverlayStyle.KARTEN, null, androidx.compose.ui.Modifier.fillMaxSize(), true) } }
+        rule.waitForIdle()
+        val out = System.getenv("SLES_SHOTS") ?: return
+        val view = rule.activity.window.decorView
+        val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
+        File(out, "overlay-gross.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+    private fun overlay(s: OverlayStyle) = shot("overlay-${s.id}", OverlayHudState(settings = SlengineSettings(overlayStyle = s, tapThrough = s == OverlayStyle.INSEL)), "Dein Overlay", tab = Tab.Overlay)
+    /** The notice before the first use: in every language both buttons are on the screen, on a small phone too. */
+    @Test @Config(qualifiers = "w320dp-h480dp-xhdpi") fun ownRiskNotice() {
+        SlesLang.load(File("src/main/assets/sprachen.json").readText())
+        var lang by mutableStateOf("en"); var accepted = 0; var left = 0
+        rule.setContent { SlengineTheme(lang != "de", lang) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { androidx.compose.runtime.key(lang) { OwnRiskCard({ accepted++ }, { left++ }) } } } }
+        for (l in listOf("en", "de", "fr", "uk", "ja", "ar")) {
+            SlesLang.set(l); lang = l; rule.waitForIdle()
+            rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Weiter", "Continue")).onLast().performClick()
+            assertEquals("nothing without the tick", accepted, left)
+            rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Ich habe das gelesen und nutze Slengine auf eigene Gefahr.", "I have read this and use Slengine at my own risk.")).onLast().performClick()
+            rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Weiter", "Continue")).onLast().performClick()
+            rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("App schließen", "Close app")).onLast().performClick()
+            rule.waitForIdle()
+            System.getenv("SLES_SHOTS")?.let { out ->
+                val view = rule.activity.window.decorView
+                val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
+                File(out, "hinweis-$l.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+        }
+        SlesLang.set("de")
+        assertEquals(6 to 6, accepted to left)
+    }
+    @Test @Config(qualifiers = "w400dp-h640dp-xhdpi") fun termsOfUse() {
+        SlesLang.load(File("src/main/assets/sprachen.json").readText()); SlesLang.set("en")
+        rule.setContent { SlengineTheme(true, "en") { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { OwnRiskCard({}, {}) } } }
+        fun picture(name: String) {
+            rule.waitForIdle()
+            val view = rule.activity.window.decorView
+            val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
+            System.getenv("SLES_SHOTS")?.let { File(it, "$name.png").outputStream().use { o -> bmp.compress(Bitmap.CompressFormat.PNG, 100, o) } }
+        }
+        picture("bedingungen-zu")
+        rule.onAllNodesWithText("Terms of use").onLast().performClick(); picture("bedingungen-auf")
+        assertTrue(rule.onAllNodesWithText("If you are under 18, ask your parents first.").fetchSemanticsNodes().isNotEmpty())
+        rule.onAllNodesWithText("Back").onLast().performClick()
+        assertTrue(rule.onAllNodesWithText("Terms of use").fetchSemanticsNodes().isNotEmpty())
+        SlesLang.set("de")
+    }
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun mapSheet() = shot("map", OverlayHudState(snapshot = draft(0, 0, 0)), "Map wählen", Panel.Map)
+    @Test @Config(qualifiers = "w320dp-h1500dp-xhdpi") fun narrow() {
+        val d = draft(2, 2)
+        shot("schmal", OverlayHudState(snapshot = d, evaluation = eval("pick", d), pickHistory = history.take(4)), "Matchups")
+    }
+}

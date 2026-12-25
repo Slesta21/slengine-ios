@@ -1,0 +1,527 @@
+package com.slesdrafts.slengine.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.view.MotionEvent
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.test.core.app.ApplicationProvider
+import coil.Coil
+import coil.ImageLoader
+import coil.map.Mapper
+import com.slesdrafts.slengine.service.Pictures
+import com.slesdrafts.slengine.engine.PickPool
+import com.slesdrafts.slengine.engine.SlengineApiClient
+import com.slesdrafts.slengine.model.BanRecommendation
+import com.slesdrafts.slengine.model.BrawlerCatalog
+import com.slesdrafts.slengine.model.ConnectedAccount
+import com.slesdrafts.slengine.model.DraftPhase
+import com.slesdrafts.slengine.model.DraftSnapshot
+import com.slesdrafts.slengine.model.EloEstimate
+import com.slesdrafts.slengine.model.FigureCatalog
+import com.slesdrafts.slengine.model.OverlayHudState
+import com.slesdrafts.slengine.model.OverlayStyle
+import com.slesdrafts.slengine.model.PickGrade
+import com.slesdrafts.slengine.model.PickHistoryEntry
+import com.slesdrafts.slengine.model.SlengineSettings
+import com.slesdrafts.slengine.model.SlesLang
+import com.slesdrafts.slengine.model.TeamColor
+import com.slesdrafts.slengine.service.FloatingHudView
+import com.slesdrafts.slengine.service.HudNotice
+import com.slesdrafts.slengine.service.HudPart
+import com.slesdrafts.slengine.vision.TestAssets
+import com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer
+import com.slesdrafts.slengine.vision.core.RgbaFrame
+import kotlinx.coroutines.Dispatchers
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLooper
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/** All looks of the floating window in every state of a draft, on a phone in landscape. Pictures with SLES_SHOTS. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], application = Application::class, qualifiers = "w865dp-h399dp-land-xhdpi")
+class HudStylesTest {
+    private val blue = listOf("MANDY", "MAX", "VINCE")
+    private val red = listOf("NAJIA", "BERRY", "BROCK")
+    private val bans = listOf("MORTIS", "CROW", "EDGAR", "GRAY", "PIPER")
+    private val history = listOf(
+        PickHistoryEntry("MANDY", TeamColor.BLUE, 1, PickGrade.BRILL, 1, 2.1, null, 0.0, 0.521),
+        PickHistoryEntry("NAJIA", TeamColor.RED, 2, PickGrade.FEHL, 14, -9.6, "THUNDERFROGS", 0.096, 0.571),
+        PickHistoryEntry("BERRY", TeamColor.RED, 3, PickGrade.OK, 6, 1.9, null, 0.02, 0.552),
+        PickHistoryEntry("MAX", TeamColor.BLUE, 4, PickGrade.KOMF, 9, 0.9, "EDGAR", 0.05, 0.561),
+        PickHistoryEntry("VINCE", TeamColor.BLUE, 5, PickGrade.BEST, 1, 6.1, null, 0.001, 0.62),
+        PickHistoryEntry("BROCK", TeamColor.RED, 6, PickGrade.UNG, 8, -4.4, "LOU", 0.06, 0.664)
+    )
+    private val account = ConnectedAccount("TEST", "Testspieler", 61234, 9400, 7, mapOf("MANDY" to 11, "MAX" to 11), emptySet())
+    private var screen = "phone-wide-pick-brawlball-centerstage.jpg"
+
+    @Before fun images() {
+        fun dir(url: String) = System.getenv(if ("/model/" in url || "/figur-" in url) "SLES_FIGURES" else if ("/maps/" in url) "SLES_MAPS" else "SLES_PORTRAITS") ?: "/nirgends"
+        FigureCatalog.load(File("src/main/assets/figuren.json").readText())
+        Coil.setImageLoader(ImageLoader.Builder(ApplicationProvider.getApplicationContext<Application>()).allowHardware(false).dispatcher(Dispatchers.Unconfined).interceptorDispatcher(Dispatchers.Unconfined).components {
+            add(Mapper<String, File> { url, _ -> if (url.startsWith("http")) File(dir(url), url.substringAfterLast('/')) else null })
+        }.build())
+    }
+
+    private fun draft(a: Int, b: Int, ban: Int = 5) = DraftSnapshot(
+        "BELLESROCK", "Belle's Rock", "KNOCKOUT", if (a + b == 6) DraftPhase.FINISHED else if (a + b == 0) DraftPhase.BAN else DraftPhase.PICK, TeamColor.BLUE,
+        blue.take(a), red.take(b), bans.take(ban), bans.take(minOf(3, ban)), bans.take(ban).drop(3), myBlueSlot = 2)
+
+    private fun eval(file: String, d: DraftSnapshot, english: Boolean = false) =
+        SlengineApiClient.parseGetResponse(JSONObject(javaClass.getResource("/ui/$file.json")!!.readText()), d, d.currentTurnTeam, SlengineSettings(english = english))
+
+    private fun base(d: DraftSnapshot, file: String, english: Boolean = false) =
+        OverlayHudState(isLiveActive = true, statusText = "Liest den Draft", snapshot = d, evaluation = eval(file, d, english), pickHistory = history.take(d.totalPicks), settings = SlengineSettings(english = english))
+
+    private val states: List<Triple<String, OverlayHudState, OverlayHudState?>> by lazy {
+        val b = listOf("THUNDERFROGS", "VINCE", "EDGAR", "BROCK").map { BanRecommendation(it, BrawlerCatalog.displayName(it), "stark auf dieser Map", 0.2) }
+        val solo = base(draft(2, 2), "pick")
+        val before = base(draft(1, 1), "duo")
+        listOf(
+            Triple("solo", solo, null),
+            Triple("duo", base(draft(1, 2), "duo"), null),
+            Triple("gegner", base(draft(3, 2), "p6"), null),
+            Triple("ban", draft(0, 0, 3).let { d -> OverlayHudState(isLiveActive = true, snapshot = d, evaluation = eval("ban", d).copy(picks = emptyList(), bans = b)) }, null),
+            Triple("fertig", base(draft(3, 3), "ende").copy(eloEstimate = EloEstimate(listOf(48, 31, -22, -41), true, "")), null),
+            Triple("warten", OverlayHudState(isLiveActive = true, statusText = "Live läuft · Öffne Brawl Stars"), null),
+            Triple("auswahl", solo.copy(snapshot = draft(2, 2).copy(hoveringBlue = "EDGAR")), null),
+            Triple("meldung", before.copy(pickHistory = history.take(2)), before.copy(pickHistory = history.take(1))),
+            Triple("verdeckt", solo.copy(notice = HudNotice(HudNotice.Kind.PICK)), null),
+        )
+    }
+
+    private val areas by lazy {
+        TestAssets.loadReferences()
+        val f = TestAssets.liveFrame(screen)
+        DraftFrameAnalyzer().analyze(RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) }).areas
+    }
+
+    private fun view(style: OverlayStyle, state: OverlayHudState, before: OverlayHudState? = null, act: FloatingHudView.() -> Unit = {}): FloatingHudView {
+        val v = FloatingHudView(Robolectric.setupActivity(ComponentActivity::class.java), { _, _ -> }, { _, _ -> }, {}, {}, {}, {})
+        fun styled(s: OverlayHudState) = s.copy(settings = s.settings.copy(overlayStyle = style))
+        v.setAreas(areas)
+        v.updateState(styled(before ?: state))
+        v.updateState(styled(state))
+        repeat(5) { Thread.sleep(60); ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS) }
+        v.act()
+        return v
+    }
+
+    /** Draws the windows like the phone does: only what lies inside one of them is visible. */
+    private fun windows(v: FloatingHudView): Bitmap {
+        val (w, h) = v.desiredSizePx()
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val parts = v.parts()
+        assertTrue(parts.isNotEmpty())
+        parts.forEachIndexed { i, r ->
+            assertTrue("$r in ${w}x$h", r.width() > 0 && r.height() > 0 && Rect(0, 0, w, h).contains(r))
+            val part: View = if (i == 0) v else HudPart(v, i)
+            part.layout(0, 0, r.width(), r.height())
+            val bmp = Bitmap.createBitmap(r.width(), r.height(), Bitmap.Config.ARGB_8888)
+            part.draw(Canvas(bmp))
+            Canvas(out).drawBitmap(bmp, r.left.toFloat(), r.top.toFloat(), null)
+        }
+        return out
+    }
+
+    private fun shot(name: String, v: FloatingHudView) {
+        val bmp = windows(v)
+        val dir = System.getenv("SLES_SHOTS") ?: return
+        val w = 1730
+        val h = 798
+        val pic = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        BitmapFactory.decodeFile(System.getenv("SLES_BACKDROP") ?: File(TestAssets.screensDir, screen).path)?.let { Canvas(pic).drawBitmap(it, null, Rect(0, 0, w, h), null) }
+        val (x, y) = when (v.state.settings.overlayStyle) {
+            OverlayStyle.INSEL, OverlayStyle.KLASSISCH -> w - bmp.width - 24 to 24
+            OverlayStyle.FUGE -> 608 to ((h - bmp.height) * .9f).toInt()
+            OverlayStyle.KARTEN -> w - bmp.width - 24 to h - bmp.height - 24
+            OverlayStyle.SOCKEL -> w - bmp.width - 24 to h - bmp.height
+            else -> w - bmp.width to h - bmp.height
+        }
+        Canvas(pic).drawBitmap(bmp, x.toFloat(), y.toFloat(), null)
+        File(dir, "stil-$name.png").outputStream().use { pic.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun all(style: OverlayStyle) {
+        for ((name, s, before) in states) shot("${style.id}-$name", view(style, s, before))
+        shot("${style.id}-menue", view(style, states[0].second.copy(account = account, settings = SlengineSettings(favoriteBrawlerKeys = listOf("MAX"), onlyPower11 = true))) { styles.setMenu(true) })
+    }
+
+    /** Own filter: the chip says which one; if nobody fits, the window shows the best of all and says so. */
+    @Test fun ownFilter() {
+        val d = draft(2, 2)
+        for ((name, favs) in listOf("filter" to listOf("EDGAR", "COLT", "BROCK"), "filter-leer" to listOf("MANDY"))) {
+            val s = SlengineSettings(onlyFavorites = true, favoriteBrawlerKeys = favs)
+            val e = SlengineApiClient.parseGetResponse(JSONObject(javaClass.getResource("/ui/pick.json")!!.readText()), d, d.currentTurnTeam, s, emptySet(), favs.toSet())
+            assertEquals(name == "filter-leer", e.poolMissed)
+            for (style in OverlayStyle.entries) shot("${style.id}-$name", view(style, base(d, "pick").copy(evaluation = e, settings = s)))
+        }
+    }
+
+    /** Tapping quickly through the brawlers: at the end the window shows the last one, without a rest of the others. */
+    @Test fun quickSelection() {
+        val solo = base(draft(2, 2), "pick")
+        val keys = solo.evaluation!!.picks.take(9).map { it.key } + "SHELLY"
+        fun look(style: OverlayStyle, key: String?) = solo.copy(snapshot = draft(2, 2).copy(hoveringBlue = key), settings = solo.settings.copy(overlayStyle = style))
+        val bad = ArrayList<String>()
+        for (style in OverlayStyle.entries) for (pause in listOf(16L, 90L, 200L)) {
+            val activity = Robolectric.setupActivity(ComponentActivity::class.java)
+            val v = FloatingHudView(activity, { _, _ -> }, { _, _ -> }, {}, {}, {}, {})
+            activity.setContentView(v)
+            v.setAreas(areas)
+            v.updateState(look(style, null))
+            fun idle(ms: Long) { repeat((ms / 16).toInt()) { ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS); windows(v) } }
+            idle(700)
+            repeat(3) { round -> for (k in keys) { v.updateState(look(style, k)); idle(pause) }; if (round == 1) { v.updateState(look(style, null)); idle(pause) } }
+            val last = keys[3]
+            v.updateState(look(style, last))
+            idle(1_600)
+            if (!windows(v).sameAs(windows(view(style, look(style, last))))) bad.add("${style.id} $pause ms")
+        }
+        assertTrue("still something of another brawler: $bad", bad.isEmpty())
+    }
+
+    /** Any state, any order: no combination of draft, answer, message and settings may end the app. */
+    /** SLES_SEEDS=30 plays thirty times as many different drafts, for a long run now and then. */
+    private fun chaos(style: OverlayStyle, seed: Int) = repeat(System.getenv("SLES_SEEDS")?.toIntOrNull() ?: 1) {
+        SlesLang.load(File("src/main/assets/sprachen.json").readText())
+        try { chaosRun(style, seed + 100 * it) } finally { SlesLang.set("de") }
+    }
+
+    private fun chaosRun(style: OverlayStyle, seed: Int) {
+        val rnd = kotlin.random.Random(seed)
+        val all = BrawlerCatalog.all.map { it.key }
+        val evals = listOf("solo", "duo", "gegner", "ban", "fertig").map { n -> states.first { it.first == n }.second.evaluation }
+        fun one(): OverlayHudState {
+            val a = rnd.nextInt(4); val b = rnd.nextInt(4)
+            val keys = all.shuffled(rnd)
+            val ban = rnd.nextInt(7)
+            val phase = if (rnd.nextInt(4) > 0) (if (a + b == 6) DraftPhase.FINISHED else if (a + b == 0) DraftPhase.BAN else DraftPhase.PICK) else DraftPhase.entries.random(rnd)
+            val snap = DraftSnapshot(if (rnd.nextInt(8) == 0) "GEMFORT" else "BELLESROCK", if (rnd.nextInt(8) == 0) "" else "Belle's Rock", "KNOCKOUT", phase, if (rnd.nextBoolean()) TeamColor.BLUE else TeamColor.RED,
+                keys.take(a), keys.drop(3).take(b), keys.drop(6).take(ban), keys.drop(6).take(minOf(3, ban)), keys.drop(6).take(ban).drop(3),
+                hoveringBlue = keys.drop(20 + rnd.nextInt(3)).first().takeIf { rnd.nextBoolean() }, hoveringRed = "UNKNOWNKEY".takeIf { rnd.nextInt(4) == 0 }, myBlueSlot = rnd.nextInt(4).takeIf { it < 3 })
+            val e = evals.random(rnd)?.let { e ->
+                e.copy(blueWinChance = listOf(.01, .3, .5, .62, .99).random(rnd), activeTeam = if (rnd.nextInt(3) > 0) snap.currentTurnTeam else listOf(null, TeamColor.BLUE, TeamColor.RED).random(rnd),
+                    picks = e.picks.shuffled(rnd).take(listOf(0, 1, 2, 3, 40).random(rnd)).map { p -> if (rnd.nextInt(3) == 0) p.copy(partnerKey = listOf(null, "", "MAX").random(rnd), partnerName = listOf(null, "", "Max").random(rnd), reasons = emptyList(), nextPicks = emptyList()) else p },
+                    pool = listOf(null, PickPool(keys.take(3).toSet(), true, false), PickPool(emptySet(), true, true)).random(rnd), poolMissed = rnd.nextInt(4) == 0,
+                    bans = keys.take(rnd.nextInt(5)).map { BanRecommendation(it, BrawlerCatalog.displayName(it), "", 0.0) })
+            }?.takeIf { rnd.nextInt(7) > 0 }
+            return OverlayHudState(isLiveActive = true, statusText = "", snapshot = snap.takeIf { rnd.nextInt(12) > 0 }, evaluation = e, pickHistory = history.shuffled(rnd).take(rnd.nextInt(7)),
+                eloEstimate = EloEstimate(listOf(48, 31, -22, -41).take(rnd.nextInt(5)), rnd.nextBoolean(), "").takeIf { rnd.nextBoolean() }, account = account.takeIf { rnd.nextBoolean() },
+                evaluationError = "x".takeIf { rnd.nextInt(5) == 0 }, notice = HudNotice(HudNotice.Kind.entries.random(rnd), rnd.nextInt(4), rnd.nextBoolean()).takeIf { rnd.nextInt(4) == 0 },
+                settings = SlengineSettings(english = rnd.nextInt(4) > 0, lang = listOf("en", "es", "pl", "uk", "ja", "ar").random(rnd), onlyPower11 = rnd.nextBoolean(), minBuffies = rnd.nextInt(4), onlyFavorites = rnd.nextBoolean(), favoriteBrawlerKeys = keys.take(rnd.nextInt(3)), overlayStyle = style, overlayFigures = rnd.nextBoolean(), overlayNames = rnd.nextBoolean(), pickMessage = rnd.nextInt(4) > 0,
+                    tapThrough = rnd.nextBoolean(), reduceMotion = rnd.nextInt(3) == 0, compactOverlay = rnd.nextInt(4) == 0))
+        }
+        val bad = LinkedHashMap<String, String>()
+        for (attached in listOf(true, false)) {
+            val activity = Robolectric.setupActivity(ComponentActivity::class.java)
+            val v = FloatingHudView(activity, { _, _ -> }, { _, _ -> }, {}, {}, {}, {})
+            if (attached) activity.setContentView(v)
+            if (attached) v.setAreas(areas)
+            repeat(180) { n ->
+                val s = one()
+                try {
+                    if (n % 9 == 4) v.styles.setMenu(rnd.nextBoolean())
+                    if (n % 23 == 7) v.setMinimized(rnd.nextBoolean())
+                    if (n % 13 == 5) v.previewScale(listOf(OverlayStyle.MIN_SCALE, 1f, OverlayStyle.MAX_SCALE).random(rnd))
+                    if (n == 60) v.setAreas(areas)
+                    SlesLang.set(s.settings.language)
+                    v.updateState(s)
+                    val (w, h) = v.desiredSizePx()
+                    tapAt(v, rnd.nextInt(w).toFloat() / 2, rnd.nextInt(h).toFloat() / 2)
+                    ShadowLooper.idleMainLooper(rnd.nextLong(5, 250), TimeUnit.MILLISECONDS)
+                    if (!v.isMinimized) windows(v)
+                } catch (e: Throwable) {
+                    val at = e.stackTrace.firstOrNull { "slengine" in it.className && "Test" !in it.className }
+                    bad.putIfAbsent("${e.javaClass.simpleName} $at", "${e.message?.take(120)} seed $seed n $n ${s.snapshot?.phase} ${s.snapshot?.bluePicks?.size}+${s.snapshot?.redPicks?.size} eval ${s.evaluation?.activeTeam} ${s.evaluation?.picks?.size}/${s.evaluation?.bans?.size}")
+                }
+            }
+        }
+        assertTrue("${style.id}: " + bad.entries.joinToString("\n"), bad.isEmpty())
+    }
+    @Test fun chaosClassic() = chaos(OverlayStyle.KLASSISCH, 1)
+    @Test fun chaosBroadcast() = chaos(OverlayStyle.UEBERTRAGUNG, 2)
+    @Test fun chaosCards() = chaos(OverlayStyle.KARTEN, 3)
+    @Test fun chaosIsland() = chaos(OverlayStyle.INSEL, 4)
+    @Test fun chaosDock() = chaos(OverlayStyle.SOCKEL, 5)
+    @Test fun chaosRail() = chaos(OverlayStyle.FUGE, 6)
+    @Test fun chaosInGame() = chaos(OverlayStyle.SPIEL, 7)
+
+    @Test fun broadcast() = all(OverlayStyle.UEBERTRAGUNG)
+    @Test fun dock() = all(OverlayStyle.SOCKEL)
+    @Test fun island() = all(OverlayStyle.INSEL)
+    @Test fun sideRail() = all(OverlayStyle.FUGE)
+    @Test fun inGame() = all(OverlayStyle.SPIEL)
+    @Test fun cards() {
+        all(OverlayStyle.KARTEN)
+        for (tab in 1..2) for (i in listOf(0, 1, 2, 4)) shot("karten-${states[i].first}-$tab", view(OverlayStyle.KARTEN, states[i].second) { tapAt(this, 278f, 33f + tab * 67f) })
+    }
+
+    /** Every look with figures and without names, and what the ban phase looks like. */
+    @Test fun figuresAndNames() {
+        for (style in OverlayStyle.entries) for ((name, s, before) in states) {
+            fun shots(kind: String, change: (SlengineSettings) -> SlengineSettings) =
+                shot("$kind-${style.id}-$name", view(style, s.copy(settings = change(s.settings)), before?.let { it.copy(settings = change(it.settings)) }))
+            if (name == "ban") shots("flach") { it }
+            if (name in listOf("solo", "duo", "ban")) shots("figur") { it.copy(overlayFigures = true) }
+            if (name in listOf("solo", "duo", "ban", "gegner", "auswahl", "meldung")) shots("ohne") { it.copy(overlayNames = false) }
+            if (name in listOf("solo", "duo", "ban")) shots("mix") { it.copy(overlayFigures = true, overlayMix = true) }
+            if (name in listOf("solo", "ban")) shots("farbe") { it.copy(overlayColors = true) }
+            if (name in listOf("solo", "duo")) shots("farbe3d") { it.copy(overlayColors = true, overlayFigures = true) }
+            if (name in listOf("duo", "ban")) shots("beides") { it.copy(overlayFigures = true, overlayNames = false) }
+        }
+    }
+
+    private fun tapAt(v: FloatingHudView, x: Float, y: Float) {
+        windows(v) // the places of the buttons come from the last picture
+        val d = v.resources.displayMetrics.density
+        for (a in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) v.dispatchTouchEvent(MotionEvent.obtain(0, 0, a, x * d, y * d, 0))
+    }
+
+    @Test fun languages() {
+        SlesLang.load(File("src/main/assets/sprachen.json").readText())
+        try {
+            for (code in listOf("tr", "ja")) {
+                SlesLang.set(code)
+                for (style in OverlayStyle.entries.drop(1)) shot("${style.id}-$code", view(style, base(draft(2, 2), "pick", true).let { it.copy(settings = it.settings.withLanguage(code)) }))
+            }
+        } finally {
+            SlesLang.set("de")
+        }
+    }
+
+    /** "In game" must never hide what the recognition reads. */
+    @Test fun inGameLeavesThePlacesFree() {
+        for ((name, s, before) in states) {
+            val v = view(OverlayStyle.SPIEL, s, before)
+            val (w, h) = v.desiredSizePx()
+            val n = com.slesdrafts.slengine.service.OverlayPlacement.notice(
+                v.parts().map { com.slesdrafts.slengine.vision.core.NormRect(it.left / w.toDouble(), it.top / h.toDouble(), it.width() / w.toDouble(), it.height() / h.toDouble()) },
+                areas!!, com.slesdrafts.slengine.vision.DraftStateTracker.Open((0..5).toSet(), (0..5).toSet(), true))
+            assertEquals(name, null, n)
+        }
+    }
+
+    /** The same on a tablet, where the draft has other proportions. */
+    @Test @Config(qualifiers = "w1000dp-h698dp-land-xhdpi")
+    fun inGameOnTablet() {
+        screen = "ipad-pick-knockout-flaringphoenix.jpg"
+        inGameLeavesThePlacesFree()
+        val dir = System.getenv("SLES_SHOTS") ?: return
+        for (i in listOf(0, 1, 2, 4)) {
+            val bmp = windows(view(OverlayStyle.SPIEL, states[i].second))
+            val pic = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
+            Canvas(pic).drawBitmap(BitmapFactory.decodeFile(File(TestAssets.screensDir, screen).path), null, Rect(0, 0, bmp.width, bmp.height), null)
+            Canvas(pic).drawBitmap(bmp, 0f, 0f, null)
+            File(dir, "tablet-${states[i].first}.png").outputStream().use { pic.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    /** Taps go through: a lock at the place of the menu button, and no window over another one (Android adds up their opacity). */
+    @Test fun tapThrough() {
+        for (style in OverlayStyle.entries) for ((name, s, before) in states) {
+            val v = view(style, s.copy(settings = s.settings.copy(tapThrough = true)), before?.let { it.copy(settings = it.settings.copy(tapThrough = true)) })
+            windows(v)
+            ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
+            // A notice has something to tap.
+            assertEquals("$style $name", name != "verdeckt", v.locked)
+            if (!v.locked) continue
+            val (w, h) = v.desiredSizePx()
+            assertTrue("$style $name ${v.lockSpot} in $w x $h", !v.lockSpot.isEmpty && Rect(0, 0, w, h).contains(v.lockSpot.centerX(), v.lockSpot.centerY()))
+            val parts = v.parts()
+            for (i in parts.indices) for (j in 0 until i) Rect(parts[i]).let { assertTrue("$style $name $it ${parts[j]}", !it.intersect(parts[j]) || it.width() <= 2 || it.height() <= 2) }
+            val dir = System.getenv("SLES_SHOTS") ?: continue
+            if (name != "solo") continue
+            val out = Bitmap.createBitmap(w + 40, h + 40, Bitmap.Config.ARGB_8888).also { it.eraseColor(0xFF5A3A6A.toInt()) }
+            val c = Canvas(out)
+            c.drawBitmap(windows(v), 20f, 20f, android.graphics.Paint().apply { alpha = 204 })
+            c.translate(20f + v.lockSpot.left, 20f + v.lockSpot.top)
+            v.drawLock(c, v.lockSpot.width().toFloat(), v.lockSpot.height().toFloat())
+            File(dir, "schloss-${style.id}.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    /** Pulled with the corner: 100 % holds on, every other size stays possible, and the menu steps through 100. */
+    @Test fun size() {
+        for (style in OverlayStyle.entries) {
+            assertEquals(100, style.percentOf(style.defaultScale))
+            var last = 0f
+            var held = 0
+            for (i in 0..800) {
+                val s = style.sizeOf(OverlayStyle.MIN_SCALE + i / 1000f)
+                assertTrue("$style $i", s >= last)
+                if (style.percentOf(s) == 100) { held++; assertEquals(style.defaultScale, s, 0f) }
+                last = s
+            }
+            assertTrue("$style held $held", held in 55..110)
+            assertEquals(OverlayStyle.MAX_SCALE, last, .006f)
+            assertEquals(OverlayStyle.MIN_SCALE, style.sizeOf(OverlayStyle.MIN_SCALE), .006f)
+            for (p in 72..134) { val s = style.defaultScale * p / 100; if (s in OverlayStyle.MIN_SCALE..OverlayStyle.MAX_SCALE) assertEquals("$style $p", p, style.percentOf(style.sizeOf(style.fingerOf(s)))) }
+        }
+        val v = view(OverlayStyle.KLASSISCH, states[0].second)
+        v.setScale(OverlayStyle.KLASSISCH.defaultScale * .8f)
+        val seen = ArrayList<Int>()
+        fun at() = OverlayStyle.KLASSISCH.percentOf(v.scale)
+        val d = v.resources.displayMetrics.density
+        windows(v)
+        val (w, h) = v.desiredSizePx()
+        fun touch(a: Int, x: Float) = v.dispatchTouchEvent(MotionEvent.obtain(0, 0, a, x, h - 5 * d, 0))
+        touch(MotionEvent.ACTION_DOWN, w - 5 * d)
+        for (i in 1..120) { touch(MotionEvent.ACTION_MOVE, w - 5 * d + i * 2 * d); seen.add(at()); if (i == 20) shot("groesse-frei", v) }
+        assertTrue("$seen", seen.count { it == 100 } >= 5 && seen.any { it in 85..98 } && seen.any { it in 102..115 })
+        while (at() > 100) touch(MotionEvent.ACTION_MOVE, w - 5 * d + (240 - 2 * seen.size.also { seen.add(at()) } + 240) * d)
+        assertEquals(100, at())
+        shot("groesse-100", v)
+        touch(MotionEvent.ACTION_UP, w.toFloat())
+        assertEquals(OverlayStyle.KLASSISCH.defaultScale, v.prefs.getFloat("hud_scale", 0f), 0f)
+        v.setScale(OverlayStyle.KLASSISCH.defaultScale * .93f)
+        v.step(1); assertEquals(95, at()); v.step(1); assertEquals(100, at()); v.step(1); assertEquals(105, at()); v.step(-1); assertEquals(100, at()); v.step(-1); assertEquals(95, at())
+    }
+
+    /** From one suggestion to the next: only what changes moves, and the window never gets a hole. */
+    @Test fun blends() {
+        for (style in OverlayStyle.entries.filter { it != OverlayStyle.SPIEL }) {
+            val activity = Robolectric.setupActivity(ComponentActivity::class.java)
+            val v = FloatingHudView(activity, { _, _ -> }, { _, _ -> }, {}, {}, {}, {})
+            fun set(i: Int) = v.updateState(states[i].second.let { s -> s.copy(settings = s.settings.copy(overlayStyle = style, pickMessage = false)) })
+            set(0)
+            activity.setContentView(v)
+            assertTrue(v.isAttachedToWindow)
+            repeat(12) { windows(v); Thread.sleep(20); ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS) }
+            val a = windows(v)
+            set(2)
+            val frames = arrayListOf(windows(v))
+            repeat(16) { ShadowLooper.idleMainLooper(30, TimeUnit.MILLISECONDS); frames.add(windows(v)) }
+            repeat(12) { Thread.sleep(20); ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS); windows(v) }
+            val b = windows(v)
+            System.getenv("SLES_SHOTS")?.let { dir -> for (i in frames.indices) File(dir, "weich-${style.id}-$i.png").outputStream().use { frames[i].compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            fun far(p: Bitmap, q: Bitmap): Double {
+                var sum = 0L
+                for (y in 0 until p.height step 3) for (x in 0 until p.width step 3) { val m = p.getPixel(x, y); val n = q.getPixel(x, y); for (sh in intArrayOf(0, 8, 16)) sum += kotlin.math.abs((m shr sh and 255) - (n shr sh and 255)) }
+                return sum / (p.width * p.height / 3.0)
+            }
+            val way = far(a, b)
+            assertTrue("$style $way", way > 1)
+            assertTrue("$style in between", far(a, frames[2]) > way * .02 && far(b, frames[2]) > way * .02)
+            assertEquals("$style is there after half a second", 0.0, far(b, frames.last()), way * .02)
+            assertTrue("$style ends at the new picture: ${far(b, frames.last())} of $way", far(b, frames.last()) < way * .2)
+            // What is the same before and after stands still; only a suggestion on its way to another place passes over it.
+            for ((n, f) in frames.withIndex()) {
+                var same = 0
+                var moved = 0
+                for (y in 0 until a.height step 2) for (x in 0 until a.width step 2) if (a.getPixel(x, y) == b.getPixel(x, y)) { same++; if (f.getPixel(x, y) != a.getPixel(x, y)) moved++ }
+                assertTrue("$style picture $n: $moved of $same", moved < same * (if (style == OverlayStyle.KARTEN) .5 else .25))
+            }
+            val x = a.width - a.width / 3
+            val y = a.height * 3 / 5
+            for (f in frames) assertTrue("$style hole ${f.getPixel(x, y) ushr 24}", f.getPixel(x, y) ushr 24 >= minOf(a.getPixel(x, y) ushr 24, b.getPixel(x, y) ushr 24) - 4)
+        }
+    }
+
+    /** The own pick clicks into place, and in the result the charts grow; both end exactly where they stand still, and neither moves with reduced animations. */
+    private fun moments(name: String, style: OverlayStyle, from: OverlayHudState, to: OverlayHudState, reduced: Boolean = false, card: Int = 0) {
+        val activity = Robolectric.setupActivity(ComponentActivity::class.java)
+        val v = FloatingHudView(activity, { _, _ -> }, { _, _ -> }, {}, {}, {}, {})
+        v.prefs.edit().putInt("hud_card", card).apply()
+        fun set(s: OverlayHudState) = v.updateState(s.copy(settings = s.settings.copy(overlayStyle = style, pickMessage = name == "meldung", overlayFigures = false, reduceMotion = reduced)))
+        fun run(ms: Long) = ShadowLooper.idleMainLooper(ms, TimeUnit.MILLISECONDS)
+        fun pixels(b: Bitmap) = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        // Without the folder with portraits (build server) plain colours stand in for them.
+        val drawn = to.snapshot!!.let { it.bluePicks + it.redPicks }.map { "b:" + BrawlerCatalog.canonicalKey(it) }.filter { v.bitmap(it) == null && System.getenv("SLES_PORTRAITS") == null }
+        for (id in drawn) Pictures.cache.put(id, Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).also { it.eraseColor(id.hashCode() or 0xFF000000.toInt()) })
+        set(to); activity.setContentView(v)
+        repeat(12) { windows(v); Thread.sleep(20); run(100) }
+        set(from)
+        repeat(12) { windows(v); Thread.sleep(20); run(100) }
+        set(to)
+        val frames = List(26) { windows(v).also { run(40) } }
+        val end = pixels(frames.last())
+        System.getenv("SLES_SHOTS")?.let { dir -> if (!reduced) for (i in frames.indices) File(dir, "moment-$name-${style.id}-%02d.png".format(i)).outputStream().use { frames[i].compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        val moving = frames.count { !pixels(it).contentEquals(end) }
+        if (reduced) assertEquals("$name $style stands still", 0, moving) else {
+            assertTrue("$name $style moves: $moving", moving in 10..22)
+            v.motion.enter()
+            repeat(6) { windows(v); run(100) }
+            assertTrue("$name $style ends clean", pixels(windows(v)).contentEquals(end))
+        }
+        drawn.forEach { Pictures.cache.remove(it) }
+    }
+    @Test fun ownPickClicksIntoPlace() {
+        val after = states[0].second.let { it.copy(snapshot = it.snapshot!!.copy(myBlueSlot = 1)) }
+        val d = after.snapshot!!
+        val hover = after.copy(snapshot = d.copy(bluePicks = d.bluePicks.take(1), hoveringBlue = d.bluePicks[1]))
+        for (reduced in listOf(false, true)) moments("einrasten", OverlayStyle.KLASSISCH, hover, after, reduced)
+    }
+    @Test fun resultGrows() {
+        val before = states[2].second
+        val end = states[4].second
+        for (style in listOf(OverlayStyle.KLASSISCH, OverlayStyle.UEBERTRAGUNG)) for (reduced in listOf(false, true)) moments("ergebnis", style, before, end, reduced)
+        for (card in 0..1) moments("ergebnis$card", OverlayStyle.KARTEN, before, end, card = card)
+    }
+
+    private fun everyChange(figures: Boolean, styles: List<OverlayStyle>) {
+        val bad = ArrayList<String>()
+        for (style in styles) {
+            val activity = Robolectric.setupActivity(ComponentActivity::class.java)
+            val v = FloatingHudView(activity, { _, _ -> }, { _, _ -> }, {}, {}, {}, {})
+            fun set(i: Int) = v.updateState(states[i].second.let { s -> s.copy(settings = s.settings.copy(overlayStyle = style, pickMessage = false, overlayFigures = figures)) })
+            fun pixels(b: Bitmap) = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+            fun run(ms: Long) = ShadowLooper.idleMainLooper(ms, TimeUnit.MILLISECONDS)
+            fun rest(): Bitmap { repeat(9) { windows(v); run(100) }; return windows(v) }
+            v.setAreas(areas)
+            set(0)
+            activity.setContentView(v)
+            for (i in states.indices) { set(i); rest(); Thread.sleep(25) } // load the pictures
+            val still = states.indices.map { set(it); val b = rest(); v.motion.enter(); rest().let { again -> if (!pixels(again).contentEquals(pixels(b))) bad.add("$style ${states[it].first}: moving there ends differently from opening there") }; pixels(b) }
+            for (i in states.indices) for (j in states.indices) if (i != j) {
+                set(i); rest()
+                set(j)
+                repeat(3) { windows(v); run(40) }
+                set((j + 1) % states.size) // the next change comes while everything still moves
+                repeat(2) { windows(v); run(40) }
+                set(j)
+                val end = pixels(rest())
+                if (end.size != still[j].size) bad.add("$style ${states[i].first} > ${states[j].first}: size")
+                else { val n = end.indices.count { end[it] != still[j][it] }; if (n > 0) bad.add("$style ${states[i].first} > ${states[j].first}: $n pixels left over") }
+            }
+        }
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+
+    @Test fun everyChangeEndsCleanA() = everyChange(false, listOf(OverlayStyle.KLASSISCH))
+    @Test fun everyChangeEndsCleanB() = everyChange(true, listOf(OverlayStyle.KLASSISCH))
+    @Test fun everyChangeEndsCleanC() = everyChange(false, listOf(OverlayStyle.KARTEN, OverlayStyle.UEBERTRAGUNG))
+    @Test fun everyChangeEndsCleanD() = everyChange(false, OverlayStyle.entries.filter { it !in listOf(OverlayStyle.KLASSISCH, OverlayStyle.KARTEN, OverlayStyle.UEBERTRAGUNG) })
+    @Test fun everyChangeEndsCleanE() = everyChange(true, listOf(OverlayStyle.KARTEN, OverlayStyle.UEBERTRAGUNG))
+    @Test fun everyChangeEndsCleanF() = everyChange(true, OverlayStyle.entries.filter { it !in listOf(OverlayStyle.KLASSISCH, OverlayStyle.KARTEN, OverlayStyle.UEBERTRAGUNG) })
+
+    @Test fun sizeAndMenu() {
+        val asked = ArrayList<Pair<Int, Int>>()
+        val v = FloatingHudView(Robolectric.setupActivity(ComponentActivity::class.java), { _, _ -> }, { w, h -> asked.add(w to h) }, {}, {}, {}, {})
+        v.updateState(states[0].second.let { it.copy(settings = it.settings.copy(overlayStyle = OverlayStyle.KARTEN)) })
+        val before = v.desiredSizePx().first
+        tapAt(v, 100f, 60f)
+        assertTrue(v.styles.menuOpen)
+        tapAt(v, 30f, 172f) // first button: size
+        tapAt(v, 30f, 172f) // smaller
+        assertTrue(v.desiredSizePx().first < before)
+        assertEquals(v.desiredSizePx(), asked.last())
+        // Every look keeps its own size.
+        v.updateState(states[0].second.let { it.copy(settings = it.settings.copy(overlayStyle = OverlayStyle.SOCKEL)) })
+        assertEquals(1f, v.scale)
+    }
+}

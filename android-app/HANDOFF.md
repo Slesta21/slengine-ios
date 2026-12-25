@@ -15,11 +15,11 @@ Startsatz für eine neue Sitzung:
 1. **Alles kostenlos.** Kein Play Store, kein Billing. Gebaut wird nur per GitHub Actions in diesem
    **öffentlichen** Repo (`.github/workflows/build-android-apk.yml`). Private Repos können auf diesem
    Account nicht bauen (Billing gesperrt).
-2. **Kein Android-SDK im Claude-Container** (Download von dl.google.com ist gesperrt). Kompilieren und
-   Tests laufen nur in GitHub Actions. Nach jedem Push Build abwarten, Log lesen, reparieren.
-3. **Kein Testgerät vorhanden.** Erkennung wird mit Screenshots getestet (siehe Abschnitt 5).
+2. **Kein Emulator im Claude-Container** (kein KVM). Kompilieren, Unit- und Bildtests gehen lokal, der
+   Emulator läuft nur in GitHub Actions.
+3. **Kein Testgerät vorhanden.** Erkennung wird mit Screenshots getestet, die fertige APK im Emulator (Abschnitt 5).
 4. **iOS-App nicht verändern.** Nur `android-app/**` und `.github/workflows/build-android-apk.yml`.
-5. **Release:** Nur Builds auf `main` aktualisieren `android-latest`. Arbeiten auf dem Arbeitszweig,
+5. **Release:** Nur Builds auf `main` aktualisieren `android-latest`, und nur wenn der Emulator-Test grün ist. Arbeiten auf dem Arbeitszweig,
    erst bei grünem Build auf `main` mergen.
 6. **Signatur:** Fester Hobby-Schlüssel `app/slengine-hobby.jks` bleibt, damit Updates über die alte
    Version installieren.
@@ -132,7 +132,7 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   Kein `.local`-Name (Android veröffentlicht keinen mDNS-Hostnamen).
 - **Drehen (Dezember 2026):** Ab Android 14 darf eine MediaProjection nur einmal `createVirtualDisplay` aufrufen. Beim
   Drehen wird der virtuelle Bildschirm deshalb nur per `resize` + neuer `ImageReader`-Fläche angepasst (vorher: Absturz,
-  Overlay weg). Das Overlay springt danach wieder nach oben rechts. Testbild `phone-portrait-ban-bounty-hideout.jpg`
+  Overlay weg). Das Overlay geht danach an die für dieses Format gemerkte Stelle (sonst oben rechts). Testbild `phone-portrait-ban-bounty-hideout.jpg`
   (Handy hochkant, Spiel als Band, HUD darüber) wird als Ban-Phase / Bounty erkannt.
 - **Nutzer-Screenshots (Dezember 2026):** (1) 20:9-Handy: das Spiel schneidet den Draft unten ab; `probeCount`
   verwarf deshalb jeden Kandidaten (Probe außerhalb → −1), nichts wurde erkannt, auch die Map-Ausschnitt-Position
@@ -153,7 +153,6 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   Refresh `bs-live-muster?standard=1` (t = 1794918307904, 495 Bans) ist älter als das gebündelte `live-standard.json`
   (t = 1795715659074, 540 Bans) und hat es ersetzt (iOS macht das genauso). Jetzt wird ein Standard-Satz mit älterem
   `t` abgelehnt; geladen wird erst das Asset, dann der Cache. Test `olderOnlineStandardDoesNotReplaceBundledBans`.
-- Offen: Emulator-Smoke-Test in Actions.
 
 - **Bewertung nur über GET (Website-Build 816):** `bs-slengine` lehnt App-POSTs mit 403 ab. Die Website hat den GET-Weg für die Apps ausgebaut, und Android nutzt nur noch ihn: `GET bs-slengine?map&erst&a&b&bans&seite&ra&rb&modell=ranked|pro&stil&fak=111111&n=40&voll=1`. Die Antwort liefert chance, vorschlaege (sieg, jetzt, linie), sicher {q,n} und matchups {tau,wir,sie,mx,schlecht}. Daraus entstehen wie bei iOS P11/Favoriten-Filter, Duo-Paare (Partner aus `linie`), Konfidenz, Matchup-Zusammenfassung und Konter-Warnung (`schlecht`, ≥ 2,2 Punkte). Pick-Noten nutzen zwei GETs (vor und nach dem Pick). Gründe (`gruende`) und `lvKonter` gibt es per GET nicht. Limit: 3000 Anfragen pro IP und Tag, deshalb wird nur bei geänderter changeSignature angefragt. Stile wie iOS: zahlen, sicher, konter, team, meta, auto.
 - **Overlay wie iOS (`drawSlesdraftsOverlay`):** Die rechte Hälfte zeigt die Augenbraue (DU BIST DRAN / GEGNER AM ZUG / DOPPEL-PICK / BESTER BAN, P11/FAV) und die weiße #1-Karte mit großem „+X“ (Punkte gegenüber der jetzigen Teamchance, `formatPoints`). Darunter folgen die Konter-Leiste, ELO oder Bo3 · Vorsprung, die Karten #2–#4 und beim Warten „<Map> · Rechne …“. Alte Vorschläge bleiben nur für denselben Zug stehen (`pendingEvaluation`). Maße in iOS-Einheiten × 0,56 (`u()`), weil die Android-Karte ~448 dp statt 800 px breit ist.
@@ -171,6 +170,11 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
 - **iOS 51eb83a übernommen:** Ist ein Pick-Slot fest, aber ohne sicheren Treffer, wird er einmal ohne Ban-Ausschluss erneut gematcht. Das gilt nur, wenn Bans erkannt sind. Der Treffer zählt nur, wenn er in den Bans steht, mit Score ≥ 0,85 und Abstand ≥ 0,12. Die Eindeutigkeitsregel im Tracker entfernt dann den falschen Ban. Ein b2-Ban-Treffer zählt nicht, wenn std einen anderen Brawler mit ≥ 0,84 nennt (Amber → BROCK).
 - **iOS 258c75f übernommen:** Falsch beschriftete Community-Muster werden beim Laden aussortiert (`ReferenceEngine.refreshCommunityFilterLocked`). p2 wird gegen standard.p und sle-ref (rot und blau) geprüft, b2 gegen standard.b. Ein Muster fliegt raus, wenn sein Key dort bekannt ist, der beste Treffer auf einen anderen Key ≥ 0,90 liegt und den besten auf den eigenen Key um ≥ 0,08 übertrifft. Unbekannte Keys bleiben. Mit dem Community-Satz vom 17.12. fallen 28 von 761 p2 und 1 von 1200 b2 weg; auf Android sind die b2 auf 1200 gekappt, iOS prüft 3651.
 - **Android-Fix Spielfeld-Unterkante (Nutzer-Screenshots 17.12.):** `suchRectBreit` und `findAnchor` suchten die Unterkante der roten Pick-Boxen über 2–3 Zeilen Hintergrund-Rot. Ein rotes Porträt in der Box (Clancy, Grom mit roter Kapuze) enthält solche Läufe, dann lag das Raster ~50 px zu hoch, alle Picks wurden an falschen Stellen gelesen und das zwischengespeicherte Rechteck hielt das für die nächsten Frames. Jetzt zählt eine Kante nur, wenn die 30 Rasterpunkte darunter zu ≥ 75 % Hintergrund sind (`mostlyBackground`). Test: `DraftRecognitionTest.phonePicksWithRedPortraitsInTheRedBoxes` mit drei echten 20:9-Screenshots (Pinball Dreams, Parallel Plays, Belle's Rock). iOS hat denselben Code und wurde informiert.
+- **Aus iOS Build 49 (d48a607, 5b774a3) übernommen:**
+  - Kein Geister-Draft auf dem Siegbildschirm: `panelCoverage` verlangt ≥ 45 % einheitliche Rotfläche und ≥ 12 % Teamblau. Android-Zusatz: Punkte unter dem HUD zählen nicht; ist ein Bereich fast ganz verdeckt, entfällt die Prüfung.
+  - Bewertung für jeden Pick: `SlengineSessionStore.gradeMissingPicks` + `DraftSnapshot.stateAround` (auch Doppelpicks, Start mitten im Draft, 3 Versuche). Vorher nur bei genau einem neuen Pick.
+  - Lobby-Elo: Android fragte `bs-draft` mit `since`/`map` und las `players`; beides kennt der Server nicht. Jetzt `engine/LobbyElo` mit `ab`/`ma`/`br`/`geg` und `spieler` sowie der Website-Formel (`lvEloErg`). Suche ab 4 Picks, einmal neu bei 6 Picks, bis der Satz beendet ist; bleibt bis zum nächsten Draft und wird dann gelöscht. **Noch nicht mit einem echten Match getestet.** Android-Abweichung: nach Ablauf der Suche kein erneuter Start für denselben Draft.
+  - Tests: `LobbyEloTest`, `DraftRecognitionTest.unevenRedIsNoDraft`.
 - **Website Build 867 übernommen (Erkennung unabhängig von Gerät und Farbe):**
   - `core/FreeFrameFinder` (`suchRectFrei`/`freiPruef`): Rahmen nur über Farbverhältnisse und die sechs Kanten der roten Boxen; läuft vor den alten Suchen, die als Reserve bleiben. Android-Zusätze: HUD-Pixel zählen nie; zweiter, lockerer Blau-Durchgang für die hellblaue aktive Zeile im Nachtmodus.
   - `core/ColorNormalizer` (`farbNorm`/`farbAnwenden`): 3×3-Farbkorrektur ab Abweichung 26, alle 8 Bilder neu gemessen.
@@ -182,3 +186,33 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
   - Tests: `DraftRecognitionTest.colorsAndDimmingDoNotMatter`, `mapNamesInTheGameFontAreDistinct`.
 - **App-Kennung + Server-Pause (iOS 89156ba, Website Build 819–821):** Alle OkHttp-Clients senden an slesdrafts.com `x-sd-app: android/<versionName>+<versionCode>` (`engine/SlesdraftsApp.interceptor`). Die Version wird in `SlengineSessionStore.init` aus dem PackageManager gesetzt, versionCode ist die GitHub-Run-Nummer. Ein 503 mit „paus“ im Body pausiert für 5 Minuten alle slesdrafts.com-Anfragen (`PausedException`, keine Wiederholung). Das HUD zeigt dann „PAUSE“ in der Kopfzeile und „Slengine pausiert · Neuer Versuch in 5 Min.“.
 - **Boost-Brawler (iOS 50c9453, Website Build 838):** `model/BoostCatalog` lädt `boost.json` beim Start (no-cache, mit x-sd-app), speichert die Datei in den Prefs `slengine_boost/boost_v1` und behält die alte Liste bei Fehlern, 404 oder Nicht-JSON. Ist `bis` gesetzt und vorbei, ist die Liste leer. `ConnectedAccount.ownedP11Keys` = eigene Power ≥ 11 ∪ Boost, aber nur bei bekannten Account-Powers. Am 17.12. lieferte `boost.json` aus der Build-Umgebung noch die HTML-Seite.
+- **Oberfläche wie die Website (23.12.):** `MainScreen.kt` neu, Verlauf, Zeugnis und Matchups wie auf iOS. Bildtests `MainScreenShotTest` liegen in `src/testDebug` (im Release-Lauf fehlt die Test-Activity), Zahlenvergleich `WebsiteParityTest`.
+- **Neues Design wie Website 895–897 (23.12.):** untere Leiste (Draften, Verlauf, Ich, Einstellungen), `ui/Stage.kt` = Draft-Bühne mit
+  Figuren (`model/FigureCatalog`, Maße und Bildnamen in `assets/figuren.json`, erzeugt aus `figur-mass.json` der Website; neue Brawler dort
+  nachtragen), `ui/Pages.kt` = Verlauf, Ich, Einstellungen. Icons nur über `Glyph` (`ui/Parts.kt`), auch im schwebenden Fenster.
+- **Texte:** `t("de","en")` in Compose, `tx("de","en")` überall sonst. Jeder neue englische Text muss in beide `sprachen.json` (iOS + Android gleich).
+- **Direkt-Download ohne Play Store:** `engine/Updates` vergleicht `android.json` neben der APK im Release mit der eigenen Version und bietet die
+  neue APK an. Hinweis „auf eigene Gefahr“ unten in den Einstellungen und in der Release-Notiz.
+- **Emulator-Test:** `emulator/test.py` benutzt die fertige (mit R8 verkleinerte) APK auf Android 10, 14 und 15: alle Seiten, Draft von Hand, Live über
+  zwei echten Draft-Bildern (`emulator/screen` = kleine Helfer-App), Formatwechsel, Stoppen. Bilder als Artefakt `Emulator-<api>`.
+- **Fenster verdeckt etwas (23.12.):** `core/DraftFrameAnalyzer` liefert `areas` (Porträt + Häkchen je Pick, Bans, Mapname) und `isHidden`. Ein schon
+  bekannter Pick unter dem Fenster bleibt; bei unbekanntem verdecktem Platz werden weder First Pick noch Zug aus der Pick-Zahl geschlossen.
+  `service/OverlayPlacement` (reines Kotlin): Hinweis `HudNotice` nur für noch nicht gelesene Plätze, nächste freie Stelle für „Verschieben“.
+  Ohne eigene Position (Prefs `slengine_hud`, je Quer-/Hochformat) weicht das Fenster von selbst aus. X beendet Live erst beim zweiten Tippen. Ist die eigene App offen (nicht im geteilten Bildschirm), ist das Fenster ausgeblendet.
+  Tests: `CoveredPlacesTest`, Bilder `hud-verdeckt*`/`hud-unlesbar`, Emulator-Abschnitt „covered pick“. iOS hat das noch nicht.
+- **Fenster-Inhalt (24.12.):** Vorschlag mit flachen Icons (Wunsch von Slesta), darunter „Gegner danach“ (`PickRecommendation.replies`) und der stärkste freie
+  Konter (`SlengineEvaluation.openCounter`, nur wenn der Gegner noch pickt). Schwacher Pick: Bild des besten Picks in der Ecke. 3D-Figur nur in der
+  kurzen Meldung nach einem Pick (`drawPickMessage`). Beides wählbar: Einstellungen → Schwebendes Fenster (`overlayFigures`, `pickMessage`). Wahl vor dem Bestätigen: gestrichelter Rahmen mit Note. iOS hat das noch nicht.
+- **Drehen:** altes Bildziel erst nach 1 s schließen; kommt danach kein Bild, wird es neu verbunden (`checkCapture`, Android 10).
+- **Gemeinsamer Bildersatz:** `src/test/resources/screens/soll.json` enthält die Soll-Werte je Screenshot, iOS prüft damit in `ios-screenshots.yml`. Neue Bilder dort mit eintragen.
+
+- **Sieben Fenster-Stile (24.12.):** `OverlayStyle` (Klassisch = Standard, Übertragung, Karten, Insel, Sockel, Seitenleiste `FUGE`, Im Spiel). Klassisch zeichnet
+  `FloatingHudView` selbst, alle anderen `service/HudStyles.kt`. Durchsichtige Fensterflächen fangen Tipper ab, darum besteht ein Stil aus mehreren Fenstern
+  (`parts()`, `HudPart`), die dasselbe Bild versetzt zeigen; `LiveOverlayService.applyWindows()` ist die einzige Stelle, die Fenster setzt. `hudParams` ist nur
+  das gedachte Rechteck. Größe und Platz werden je Stil gemerkt (`scaleKey`, `posKey`): zwei Finger, Menü −/+, Regler in den Einstellungen. „Im Spiel“ legt Schilder
+  nur auf Stellen, die die Erkennung nicht braucht. Bilder je Stil und Zustand: `HudStylesTest` mit `SLES_SHOTS` (Hintergrund `SLES_BACKDROP`). iOS hat die Stile noch nicht.
+- **Fenster über dem roten Feld (Android 10 mit Knopfleiste):** Tablet- und Handy-Messpunkte werden getrennt gezählt, verdeckte Messpunkte verwerfen das gemerkte
+  Spielfeld nicht mehr (`stillThereUnderHud`). Wird Live erst gestartet, wenn das Fenster schon fast das ganze rote Feld verdeckt, findet die Suche den Draft weiterhin nicht.
+- **Durchtippen (24.12., Nutzerwunsch):** `SlengineSettings.tapThrough`. Alle Fenster bekommen `FLAG_NOT_TOUCHABLE` und werden leicht durchsichtig, weil Android 12+ Tipper
+  sonst nicht durchlässt (`maximumObscuringOpacityForTouch`, Fenster einer App zählen zusammen → Teile dürfen sich nicht überlappen). Nur `HudLock` (Schloss an der Stelle
+  des Menüknopfs) bleibt bedienbar. Bei Verdeckt-Hinweis, offenem Menü und Randlasche ist das Fenster immer bedienbar (`FloatingHudView.locked`).
