@@ -375,7 +375,8 @@ def _():
     app()
     found = [k for k in ("Mandy", "Max", "Barley", "Najia", "Berry") if find(k, 4)]
     if len(found) < 5:
-        raise SystemExit(f"After covering only {found} of 5 picks are left")
+        shot("covered-app")
+        raise SystemExit(f"After covering only {found} of 5 picks are left. Visible: {texts()}\n{live_log()[-1500:]}")
 
 
 def to(text, tab):
