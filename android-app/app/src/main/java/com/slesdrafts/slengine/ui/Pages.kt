@@ -181,12 +181,18 @@ private fun ProfileHead(account: ConnectedAccount, onRefresh: suspend () -> Bool
 @Composable
 private fun PoolCard(state: OverlayHudState, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onFavorites: () -> Unit) {
     val s = state.settings
-    val p11 = state.account?.ownedP11Keys.orEmpty()
+    val p11 = state.account?.readyKeys(s.minBuffies).orEmpty()
     val favs = s.favoriteBrawlerKeys.toSet()
     val pool = PickPool.of(s, p11, favs)
     Card(padding = 14.dp, gap = 4.dp) {
         Text(t("Vorschläge für deinen Pick", "Suggestions for your pick"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
         if (p11.isNotEmpty()) ToggleRow(t("Nur Power 11", "Only Power 11"), s.onlyPower11) { v -> onUpdate { it.copy(onlyPower11 = v) } }
+        if (s.onlyPower11 && state.account?.brawlerBuffies?.isNotEmpty() == true) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Buffies", color = SlesColors.TextSecondary, fontSize = 14.sp)
+                Segmented(listOf(t("Egal", "Any"), "1+", "2+", t("Alle 3", "All 3")), s.minBuffies, Modifier.weight(1f), height = 40.dp) { n -> onUpdate { it.copy(minBuffies = n) } }
+            }
+        }
         ToggleRow(t("Nur Favoriten", "Only favorites"), s.onlyFavorites && favs.isNotEmpty()) { v ->
             onUpdate { it.copy(onlyFavorites = v) }
             // Nothing chosen yet: a switch that does nothing would only confuse.
@@ -196,7 +202,7 @@ private fun PoolCard(state: OverlayHudState, onUpdate: ((SlengineSettings) -> Sl
         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             val text = when {
                 pool == null -> t("Alle Brawler zur Wahl. Bei Mates und Gegnern zählen immer alle.", "All brawlers to choose from. Teammates and enemies always use all of them.")
-                pool.keys.isEmpty() -> t("Keiner deiner Favoriten ist auf Power 11.", "None of your favorites is on Power 11.")
+                pool.keys.isEmpty() -> t("Keiner deiner Favoriten passt zu diesen Filtern.", "None of your favorites fits these filters.")
                 pool.keys.size == 1 -> t("1 Brawler zur Wahl", "One brawler to choose from")
                 else -> t("${pool.keys.size} Brawler zur Wahl", "${pool.keys.size} brawlers to choose from")
             }

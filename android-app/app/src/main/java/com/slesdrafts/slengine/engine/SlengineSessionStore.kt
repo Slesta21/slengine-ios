@@ -586,7 +586,7 @@ object SlengineSessionStore {
 
     private fun triggerEvaluate(snapshot: DraftSnapshot, force: Boolean) {
         val curSettings = _state.value.settings
-        val p11Keys = _state.value.account?.ownedP11Keys ?: emptySet()
+        val p11Keys = _state.value.account?.readyKeys(curSettings.minBuffies) ?: emptySet()
         val favKeys = curSettings.favoriteBrawlerKeys.map { BrawlerCatalog.canonicalKey(it) }.toSet()
         val sig = "${snapshot.changeSignature}|${snapshot.myBlueSlot}|${PickPool.of(curSettings, p11Keys, favKeys)}|${curSettings.rankBlue}|${curSettings.rankRed}|${curSettings.model}|${curSettings.factors}|${curSettings.english}"
         // Same draft: skip, unless the last request failed more than 8 s ago (retry without hammering).
@@ -627,6 +627,7 @@ object SlengineSessionStore {
             put("english", s.english)
             put("lang", s.lang)
             put("onlyPower11", s.onlyPower11)
+            put("minBuffies", s.minBuffies)
             put("onlyFavorites", s.onlyFavorites)
             put("favorites", JSONArray(s.favoriteBrawlerKeys))
             put("compactOverlay", s.compactOverlay)
@@ -662,6 +663,7 @@ object SlengineSessionStore {
                 english = o.optBoolean("english", false),
                 lang = o.optString("lang", ""),
                 onlyPower11 = o.optBoolean("onlyPower11", false),
+                minBuffies = o.optInt("minBuffies", 0).coerceIn(0, 3),
                 onlyFavorites = o.optBoolean("onlyFavorites", false),
                 favoriteBrawlerKeys = favs,
                 compactOverlay = o.optBoolean("compactOverlay", false),

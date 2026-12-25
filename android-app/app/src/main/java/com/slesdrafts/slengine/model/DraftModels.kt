@@ -360,6 +360,8 @@ data class SlengineSettings(
     val english: Boolean = false,
     val lang: String = "",
     val onlyPower11: Boolean = false,
+    /** With "Only Power 11": how many of the three Buffies a brawler needs, 0 = does not matter. */
+    val minBuffies: Int = 0,
     val onlyFavorites: Boolean = false,
     val favoriteBrawlerKeys: List<String> = emptyList(),
     val compactOverlay: Boolean = false,
@@ -405,6 +407,8 @@ data class ConnectedAccount(
     val brawlerPowers: Map<String, Int>,
     val brawlerHypercharges: Set<String>,
     val brawlerTrophies: Map<String, Int> = emptyMap(),
+    /** Own Buffies (0–3) of the brawlers that can have them, empty = the server does not say. */
+    val brawlerBuffies: Map<String, Int> = emptyMap(),
     /** When the profile was last loaded, 0 = unknown. */
     val loadedAtMs: Long = 0L
 ) {
@@ -420,6 +424,9 @@ data class ConnectedAccount(
                 .map { BrawlerCatalog.canonicalKey(it) }
                 .toSet() + BoostCatalog.boostedKeys
         }
+
+    /** Power 11 with enough Buffies; brawlers without Buffies in the game always count. */
+    fun readyKeys(minBuffies: Int): Set<String> = ownedP11Keys.filter { (brawlerBuffies[it] ?: 3) >= minBuffies }.toSet()
 }
 
 data class EloEstimate(

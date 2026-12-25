@@ -80,7 +80,7 @@ class PickPoolTest {
 
     /** Shape of the real answer. Before, the Elo was looked for at a place where the server never puts it. */
     @Test fun profileAnswer() {
-        val json = """{"tag":"#2PP","name":"Test","trophies":166,"ranked":{"elo":9400,"rank":18},"brawlers":[{"name":"SHELLY","power":11,"trophies":38,"hyper":1},{"name":"EL PRIMO","power":3,"trophies":12,"hyper":0}]}"""
+        val json = """{"tag":"#2PP","name":"Test","trophies":166,"ranked":{"elo":9400,"rank":18},"brawlers":[{"name":"SHELLY","power":11,"trophies":38,"hyper":1,"buf":2},{"name":"EL PRIMO","power":3,"trophies":12,"hyper":0}]}"""
         val a = AccountEloService.parseAccount(JSONObject(json), "2PP", 5L)
         assertEquals(9400, a.rankedElo)
         assertEquals(18, a.rankedRank)
@@ -88,7 +88,17 @@ class PickPoolTest {
         assertEquals(setOf("SHELLY"), a.brawlerHypercharges)
         assertEquals(setOf("SHELLY"), a.mostPlayed(1))
         assertEquals(5L, a.loadedAtMs)
+        assertEquals(mapOf("SHELLY" to 2), a.brawlerBuffies)
         assertNull(AccountEloService.parseAccount(JSONObject("""{"name":"x","ranked":null}"""), "2PP").rankedElo)
+    }
+
+    @Test fun buffies() {
+        val a = ConnectedAccount("2PP", "x", 0, null, null, listOf("EDGAR", "NITA", "BO", "HANK").associateWith { 11 }, emptySet(), brawlerBuffies = mapOf("EDGAR" to 3, "NITA" to 1, "BO" to 0))
+        val boosted = a.ownedP11Keys - a.brawlerPowers.keys
+        assertEquals(a.ownedP11Keys, a.readyKeys(0))
+        assertEquals(setOf("EDGAR", "NITA", "HANK"), a.readyKeys(1) - boosted)
+        assertEquals(setOf("EDGAR", "HANK"), a.readyKeys(3) - boosted)
+        assertEquals(a.ownedP11Keys, a.copy(brawlerBuffies = emptyMap()).readyKeys(3))
     }
 
     @Test fun mostPlayed() {

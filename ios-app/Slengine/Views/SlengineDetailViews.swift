@@ -264,7 +264,7 @@ struct MePage: View {
 
     /// What Slengine may suggest for the player's own pick, with the brawlers that are left at once below it.
     private var poolCard: some View {
-        let p11 = viewModel.ownedP11Keys
+        let p11 = viewModel.readyKeys
         let favs = viewModel.favoriteBrawlerKeys
         let pool = PickPool.of(viewModel.settings, p11Keys: p11, favoriteKeys: favs)
         let cups = accountService.activeAccount?.brawlerTrophies ?? [:]
@@ -273,6 +273,12 @@ struct MePage: View {
             GroupTitle(text: english ? L("Suggestions for your pick") : "Vorschläge für deinen Pick")
             if !p11.isEmpty {
                 SwitchLine(title: english ? L("Only Power 11") : "Nur Power 11", isOn: Binding(get: { viewModel.settings.onlyPower11 }, set: { _ in viewModel.toggleOnlyPower11() }))
+                if viewModel.settings.onlyPower11, accountService.activeAccount?.brawlerBuffies?.isEmpty == false {
+                    HStack(spacing: 12) {
+                        Text(verbatim: "Buffies").font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary)
+                        SlesSegmented(options: [english ? L("Any") : "Egal", "1+", "2+", english ? L("All 3") : "Alle 3"], selected: viewModel.settings.minBuffies, height: 40) { viewModel.setMinBuffies($0) }
+                    }
+                }
             }
             SwitchLine(title: english ? L("Only favorites") : "Nur Favoriten", isOn: Binding(get: { viewModel.settings.onlyFavorites && !favs.isEmpty }, set: { on in
                 if viewModel.settings.onlyFavorites != on { viewModel.toggleOnlyFavorites() }
@@ -297,7 +303,7 @@ struct MePage: View {
 
     private func poolText(_ pool: PickPool?) -> String {
         guard let pool else { return english ? L("All brawlers to choose from. Teammates and enemies always use all of them.") : "Alle Brawler zur Wahl. Bei Mates und Gegnern zählen immer alle." }
-        if pool.keys.isEmpty { return english ? L("None of your favorites is on Power 11.") : "Keiner deiner Favoriten ist auf Power 11." }
+        if pool.keys.isEmpty { return english ? L("None of your favorites fits these filters.") : "Keiner deiner Favoriten passt zu diesen Filtern." }
         if pool.keys.count == 1 { return english ? L("One brawler to choose from") : "1 Brawler zur Wahl" }
         return english ? L("\(pool.keys.count) brawlers to choose from") : "\(pool.keys.count) Brawler zur Wahl"
     }

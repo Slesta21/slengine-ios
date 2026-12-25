@@ -25,6 +25,8 @@ struct ConnectedAccount: Codable, Identifiable, Equatable {
     var brawlerHypercharges: [String]? = nil
     var updatedAt: TimeInterval
     var brawlerTrophies: [String: Int]? = nil
+    /// Own Buffies (0–3) of the brawlers that can have them, nil or empty = the server does not say.
+    var brawlerBuffies: [String: Int]? = nil
 
     /// The most played brawlers by trophies, a good start for the favourites.
     func mostPlayed(_ count: Int) -> [String] {
@@ -397,6 +399,7 @@ final class AccountEloService: ObservableObject {
             var powers: [String: Int] = [:]
             var hcKeys: [String] = []
             var cups: [String: Int] = [:]
+            var buffies: [String: Int] = [:]
             if let brawlers = json["brawlers"] as? [[String: Any]] {
                 for b in brawlers {
                     if let bName = b["name"] as? String {
@@ -404,6 +407,7 @@ final class AccountEloService: ObservableObject {
                         let pw = (b["power"] as? Int) ?? 0
                         powers[key] = pw
                         cups[key] = (b["trophies"] as? Int) ?? 0
+                        if let own = b["buf"] as? Int { buffies[key] = own }
                         let hasHC = ((b["hyperCharges"] as? [[String: Any]])?.isEmpty == false)
                             || ((b["hypercharges"] as? [[String: Any]])?.isEmpty == false)
                             || ((b["hypercharge"] as? Bool) == true)
@@ -425,7 +429,8 @@ final class AccountEloService: ObservableObject {
                 brawlerPowers: powers,
                 brawlerHypercharges: hcKeys.isEmpty ? nil : hcKeys,
                 updatedAt: Date().timeIntervalSince1970,
-                brawlerTrophies: cups
+                brawlerTrophies: cups,
+                brawlerBuffies: buffies
             )
 
             if let previous = activeAccount, previous.tag != account.tag { clearLobby() }

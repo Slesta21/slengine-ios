@@ -62,6 +62,17 @@ func runPoolTests() {
         expect(PickPool.of(settings(fav: true), p11Keys: [], favoriteKeys: ["COLT", "BO"])?.askFor, ["BO", "COLT"])
         expect(PickPool(keys: Set((1...41).map { "B\($0)" }), power11: true, favorites: false).askFor, [])
     }
+    test("buffies") {
+        let own: Set<String> = ["EDGAR", "NITA", "BO", "HANK"], buffies = ["EDGAR": 3, "NITA": 1, "BO": 0]
+        expect(PickPool.ready(own, buffies: buffies, min: 0), own)
+        expect(PickPool.ready(own, buffies: buffies, min: 1), ["EDGAR", "NITA", "HANK"])
+        expect(PickPool.ready(own, buffies: buffies, min: 3), ["EDGAR", "HANK"])
+        expect(PickPool.ready(own, buffies: nil, min: 3), own)
+        var s = SlengineSettings()
+        s.minBuffies = 2
+        expect((try? JSONDecoder().decode(SlengineSettings.self, from: JSONEncoder().encode(s)))?.minBuffies, 2)
+        expect((try? JSONDecoder().decode(SlengineSettings.self, from: Data("{}".utf8)))?.minBuffies, 0)
+    }
     test("tags") {
         for s in ["2pp8y9qr", " #2PP8Y9QR ", "#2PP 8Y9QR", "Tag: #2PP8Y9QR (me)"] { expect(PlayerTag.clean(s), "2PP8Y9QR", s) }
         expect(PlayerTag.clean("#2ppo8"), "2PP08")

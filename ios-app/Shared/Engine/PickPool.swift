@@ -17,6 +17,11 @@ struct PickPool: Equatable {
         return PickPool(keys: p11 && fav ? a.intersection(b) : fav ? b : a, power11: p11, favorites: fav)
     }
 
+    /// Power 11 with enough Buffies; brawlers without Buffies in the game always count.
+    static func ready(_ p11Keys: Set<String>, buffies: [String: Int]?, min: Int) -> Set<String> {
+        p11Keys.filter { (buffies?[$0] ?? 3) >= min }
+    }
+
     /// Teammates and the other team always see everything; without a known slot every blue pick counts as yours.
     static func applies(to draft: DraftSnapshot) -> Bool {
         draft.currentTurnTeam == .blue && (draft.myBlueSlot == nil || draft.isMyOwnPickTurn)

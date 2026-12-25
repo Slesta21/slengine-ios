@@ -218,6 +218,10 @@ class MainScreenShotTest {
     }
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun connectPhone() = shot("ich-verbinden", OverlayHudState(), "Einfügen", tab = Tab.Me)
     @Test @Config(qualifiers = "w400dp-h1000dp-xhdpi") fun meFiltered() = shot("ich-filter", own(filtered(true, true, "EDGAR", "NITA", "COLT")), "2 Brawler zur Wahl", tab = Tab.Me)
+    @Test @Config(qualifiers = "w400dp-h1000dp-xhdpi") fun meBuffies() = own(filtered(true, false).copy(minBuffies = 2)).let {
+        val b = it.account!!.copy(brawlerBuffies = mapOf("EDGAR" to 3, "COLT" to 1, "BROCK" to 0))
+        shot("ich-buffies", it.copy(account = b), "${b.readyKeys(2).size} Brawler zur Wahl", tab = Tab.Me)
+    }
     @Test @Config(qualifiers = "w400dp-h1000dp-xhdpi") fun meNothingLeft() = shot("ich-filter-leer", own(filtered(true, true, "NITA")), "Keiner deiner Favoriten", tab = Tab.Me)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun favoritesSheet() = shot("favoriten", own(filtered(false, true, "EDGAR", "COLT")), "Meine Top 4", Panel.Favorites, tab = Tab.Me)
     @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun liveFavorite() = shot("live-favorit", own(filtered(false, true, "EDGAR", "COLT", "BROCK")), "DEIN FAVORIT")

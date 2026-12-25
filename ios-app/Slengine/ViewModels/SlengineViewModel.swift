@@ -202,6 +202,11 @@ final class SlengineViewModel: ObservableObject {
         return own.union(BoostCatalog.shared.boostedKeys)
     }
 
+    /// Power 11 with enough Buffies, what "Only Power 11" filters by.
+    var readyKeys: Set<String> {
+        PickPool.ready(ownedP11Keys, buffies: accountService.activeAccount?.brawlerBuffies, min: settings.minBuffies)
+    }
+
     var favoriteBrawlerKeys: Set<String> {
         Set(settings.favoriteBrawlerKeys.map { BrawlerCatalog.canonicalKey($0) })
     }
@@ -210,7 +215,7 @@ final class SlengineViewModel: ObservableObject {
         liveBridgeServer.updateSyncedConfig(
             settings: settings,
             comfortKeys: archiveStore.comfortBrawlerKeys,
-            p11Keys: ownedP11Keys,
+            p11Keys: readyKeys,
             favoriteKeys: favoriteBrawlerKeys,
             playerName: accountService.activeAccount?.name,
             manualMyBlueSlot: isMyBlueSlotManual ? myBlueSlot : nil,
@@ -479,7 +484,7 @@ final class SlengineViewModel: ObservableObject {
                 let snapForEnrich = currentSnapshot
                 if snapForEnrich.phase != .ban {
                     let activeSettings = settings
-                    let p11Set = ownedP11Keys
+                    let p11Set = readyKeys
                     let favSet = favoriteBrawlerKeys
                     Task { [weak self] in
                         if let full = try? await SlengineAPIClient.shared.evaluate(
@@ -559,6 +564,14 @@ final class SlengineViewModel: ObservableObject {
 
     func toggleOnlyPower11() {
         settings.onlyPower11.toggle()
+        saveSettings()
+        syncConfigToBroadcast()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        triggerEvaluation()
+    }
+
+    func setMinBuffies(_ count: Int) {
+        settings.minBuffies = count
         saveSettings()
         syncConfigToBroadcast()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -839,7 +852,7 @@ final class SlengineViewModel: ObservableObject {
         activeSettings: SlengineSettings
     ) async {
         let comfortSet = archiveStore.comfortBrawlerKeys
-        let p11Set = ownedP11Keys
+        let p11Set = readyKeys
         let favSet = favoriteBrawlerKeys
         do {
             async let evalFuture = SlengineAPIClient.shared.evaluate(

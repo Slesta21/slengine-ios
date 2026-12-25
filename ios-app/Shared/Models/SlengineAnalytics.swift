@@ -298,13 +298,15 @@ struct SlengineSettings: Codable, Equatable {
     var english: Bool = false
     var lang: String? = nil
     var onlyPower11: Bool = false
+    /// With "Only Power 11": how many of the three Buffies a brawler needs, 0 = does not matter.
+    var minBuffies: Int = 0
     var onlyFavorites: Bool = false
     var favoriteBrawlerKeys: [String] = []
     var voiceCallouts: Bool = false
     var overlay = OverlayLook()
 
     private enum CodingKeys: String, CodingKey {
-        case style, model, factors, rankBlue, rankRed, english, lang, onlyPower11, onlyFavorites, favoriteBrawlerKeys, voiceCallouts, overlay
+        case style, model, factors, rankBlue, rankRed, english, lang, onlyPower11, minBuffies, onlyFavorites, favoriteBrawlerKeys, voiceCallouts, overlay
     }
 
     init() {}
@@ -330,6 +332,7 @@ struct SlengineSettings: Codable, Equatable {
         english = (try? c.decodeIfPresent(Bool.self, forKey: .english)) ?? false
         lang = try? c.decodeIfPresent(String.self, forKey: .lang)
         onlyPower11 = (try? c.decodeIfPresent(Bool.self, forKey: .onlyPower11)) ?? false
+        minBuffies = min(3, max(0, (try? c.decodeIfPresent(Int.self, forKey: .minBuffies)) ?? 0))
         onlyFavorites = (try? c.decodeIfPresent(Bool.self, forKey: .onlyFavorites)) ?? false
         favoriteBrawlerKeys = (try? c.decodeIfPresent([String].self, forKey: .favoriteBrawlerKeys)) ?? []
         voiceCallouts = (try? c.decodeIfPresent(Bool.self, forKey: .voiceCallouts)) ?? false
