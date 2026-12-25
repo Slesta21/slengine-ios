@@ -141,7 +141,7 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                     }
                     if (settings.tapThrough) FadeRow(settings.tapFade, t("Transparenz", "Transparency"), SlengineSettings.MIN_FADE..SlengineSettings.MAX_FADE) { v -> onUpdate { it.copy(tapFade = v) }; play(true, PreviewScene.Tap) }
                     Hairline()
-                    SwitchRow(t("Im Spiel markieren", "Mark in the game"), t("Rahmen um die Vorschläge in der Auswahl. Weiß: bester Pick, türkise Ecken: Alternativen, orange mit X: Ban. Je kräftiger, desto besser.", "Frames around the suggestions in the selection. White: best pick, turquoise corners: alternatives, orange with an X: ban. The stronger, the better."), settings.markGrid, Tag.Trial) { v -> onUpdate { it.copy(markGrid = v) } }
+                    MarkRows(settings, onUpdate)
                     if (Build.VERSION.SDK_INT >= 34) {
                         Hairline()
                         SwitchRow(
@@ -310,6 +310,33 @@ private fun SwitchRow(label: String, text: String, on: Boolean, tag: Tag? = null
         }
         Toggle(on)
     }
+
+/** Marks in the grid of the game. Weak devices get a warning before it is switched on, and it stays below the switch. */
+@Composable
+private fun MarkRows(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit) {
+    val context = LocalContext.current
+    val weak = remember { com.slesdrafts.slengine.service.HeatRisk.of(context) }
+    var ask by rememberSaveable { mutableStateOf(false) }
+    SwitchRow(t("Im Spiel markieren", "Mark in the game"), t("Zeigt den besten Pick und die besten Bans groß auf den Brawlern in der Auswahl.", "Shows the best pick and the best bans in large on the brawlers in the selection."), settings.markGrid, Tag.Trial) { v ->
+        if (v && weak) ask = true else onUpdate { it.copy(markGrid = v) }
+    }
+    if (settings.markGrid) {
+        Segmented(listOf(t("Mit Rang", "With ranks"), t("Bester groß", "Best one large")), settings.markStyle.ordinal, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(markStyle = com.slesdrafts.slengine.model.MarkStyle.entries[i]) } }
+        SwitchRow(t("Rest abdunkeln", "Darken the rest"), t("Nur die Vorschläge bleiben hell.", "Only the suggestions stay bright."), settings.markDim) { v -> onUpdate { it.copy(markDim = v) } }
+        if (weak) Text(t("Dein Gerät wird damit wahrscheinlich heiß. Schalte es aus, wenn das Spiel ruckelt.", "This will probably make your device hot. Turn it off if the game stutters."), color = SlesColors.TextPrimary, fontSize = 13.5.sp, lineHeight = 18.5.sp, modifier = Modifier.padding(bottom = 14.dp))
+    }
+    if (ask) Dialog({ ask = false }) { HeatCard({ ask = false; onUpdate { it.copy(markGrid = true) } }) { ask = false } }
+}
+
+@Composable
+internal fun HeatCard(onAccept: () -> Unit, onLeave: () -> Unit) = Card(padding = 20.dp, gap = 14.dp) {
+    Text(t("Dein Gerät wird wahrscheinlich heiß", "Your device will probably get hot"), fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.ExtraBold)
+    Text(t("Es ist nicht besonders stark. Mit den Markierungen kann es überhitzen, und das Spiel kann ruckeln.", "It is not very powerful. With the marks it can overheat, and the game can stutter."), color = SlesColors.TextSecondary, fontSize = 15.sp, lineHeight = 21.sp)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ActionButton(t("Auslassen", "Leave it off"), Modifier.fillMaxWidth(), primary = true, onClick = onLeave)
+        ActionButton(t("Trotzdem einschalten", "Turn on anyway"), Modifier.fillMaxWidth(), onClick = onAccept)
+    }
+}
 
 /** About as large as in the game: on a phone held upright the picture is turned. */
 @Composable

@@ -175,6 +175,12 @@ fun pointsOf(picks: List<PickRecommendation>, pick: PickRecommendation, before: 
     else minOf(0.0, pick.winChance - best.winChance)
 }
 
+/** How the marks in the grid of the game look: every suggestion with its rank, or one that stands out with what it gains. */
+enum class MarkStyle(val id: String) {
+    RANK("rank"), BANNER("banner");
+    companion object { fun of(id: String) = entries.firstOrNull { it.id == id } ?: RANK }
+}
+
 /** `lvGenau`: 0..100 per team, null without a rated pick. */
 fun teamAccuracy(history: List<PickHistoryEntry>, team: TeamColor): Int? {
     val own = history.filter { it.team == team }
@@ -388,6 +394,9 @@ data class SlengineSettings(
     val seeThrough: Boolean = false,
     /** Marks around the suggested brawlers in the grid of the game (`service/GridMarks`). */
     val markGrid: Boolean = false,
+    val markStyle: MarkStyle = MarkStyle.RANK,
+    /** Everything in the grid but the marked brawlers gets dark. */
+    val markDim: Boolean = true,
     /** A notice over Brawl Stars when Live is off (`service/LiveReminderService`). */
     val liveReminder: Boolean = false,
     /** For slow phones: the floating window and its pictures in the app change at once, without transitions. */

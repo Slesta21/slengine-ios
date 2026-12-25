@@ -38,6 +38,27 @@ class GridScrollTest {
         }
     }
 
+    /** Darkened to a third and brightened again as the service does it, the marks left out. */
+    @Test fun measuresInTheDark() {
+        for (name in listOf("tablet-ban-class-brawlball-pinballdreams", "phone-wide-pick-brawlball-centerstage")) {
+            val f = TestAssets.liveFrame("$name.jpg")
+            val s = GridScroll()
+            var at = 0
+            fun dark(by: Int) = luma(f, by, 100).let { l -> GridScroll.Luma { x, y -> minOf(255, Math.round(l.at(x, y) * .32f + 5.4f) * 800 shr 8) } }
+            val mark = listOf(NormRect(.6, .3, .12, .16), NormRect(.8, .6, .12, .16))
+            s.next(f.width, f.height, area, mark, dark(0))
+            for (step in listOf(0, 3, 12, 40, 90, 150, -7, -60, -140, 1, 0)) {
+                at += step
+                assertEquals("$name $step", step, s.next(f.width, f.height, area, mark, dark(at)))
+            }
+            // The light goes on: nothing is measured, nothing is lost.
+            s.pause()
+            assertEquals(0, s.next(f.width, f.height, area, emptyList(), luma(f, at, 100)))
+            assertEquals(12, s.next(f.width, f.height, area, emptyList(), luma(f, at + 12, 100)))
+            assertEquals(0, s.epoch)
+        }
+    }
+
     @Test fun noticesAnotherScreen() {
         val a = TestAssets.liveFrame("tablet-ban-class-brawlball-pinballdreams.jpg")
         val b = TestAssets.liveFrame("tablet-map-open-brawlball-pinballdreams.jpg")

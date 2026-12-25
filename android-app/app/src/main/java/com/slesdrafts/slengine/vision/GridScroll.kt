@@ -27,6 +27,9 @@ class GridScroll {
 
     fun reset() { had = false; epoch++ }
 
+    /** The light over the grid changes: nothing to compare with, but the grid is still the same. */
+    fun pause() { had = false }
+
     /** [area]: the grid, [covered]: our own windows, which do not scroll. All as shares of the picture. */
     fun next(w: Int, h: Int, area: NormRect, covered: List<NormRect>, luma: Luma): Int {
         val x0 = (area.x * w).roundToInt()

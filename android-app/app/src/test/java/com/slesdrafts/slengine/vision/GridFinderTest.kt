@@ -19,7 +19,7 @@ class GridFinderTest {
     private fun areas(f: ArgbFrameBuffer) = DraftFrameAnalyzer().analyze(RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) }).areas!!
 
     /** Checked by eye against the portraits. In the pick phase only those that are not darkened. */
-    private val visible = mapOf(
+    internal val visible = mapOf(
         "ipad-pick-brawlball-centerstage-shellyban" to "8BIT ASH BARLEY BEA BELLE BIBI BO BONNIE BROCK BULL CARL COLETTE COLT DARRYL DYNAMIKE EDGAR ELPRIMO EMZ FRANK GALE GRIFF GROM GUS HANK JACKY JESSIE LARRYLAWRIE LOLA MAISIE MANDY MEEPLE NANI NITA PAM PEARL PENNY PIPER POCO RICO ROSA SAM SHADE STU TICK",
         "phone-wide-pick-brawlball-centerstage" to "BONNIE BUZZ EDGAR ELPRIMO EMZ FRANK GUS JANET LOU LUMI MAX MELODIE MICO MINA MORTIS SHADE SPIKE STARRNOVA",
         "tablet-pick-gemgrab-undermine" to "BIBI DRACO ELPRIMO",
@@ -37,6 +37,40 @@ class GridFinderTest {
             val finder = GridFinder(json)
             var out = emptyList<GridFinder.Found>()
             repeat(4) { out = finder.find(f, a, all, emptyList()) }
+            assertEquals(name, emptySet<String>(), out.map { it.key }.toSet() - there)
+            assertTrue("$name: only ${out.size} of ${there.size}", out.size >= there.size * 0.9)
+        }
+    }
+
+    /** The grid moved without us noticing: the mark lies on another brawler and has to go, whoever that is. */
+    @Test fun aMarkOnTheWrongBrawlerGoes() {
+        for ((name, names) in visible) {
+            val f = TestAssets.liveFrame("$name.jpg")
+            val a = areas(f)
+            val there = names.split(" ")
+            val finder = GridFinder(json)
+            repeat(4) { finder.find(f, a, there, emptyList()) }
+            val found = finder.find(f, a, there, emptyList())
+            val gone = all.filter { it !in there }
+            for ((i, x) in found.withIndex()) {
+                val wrong = gone[i * 7 % gone.size]
+                val out = GridFinder(json).let { g -> repeat(3) { g.find(f, a, listOf(wrong), emptyList(), 0, GridLight(mapOf(wrong to x.cell), 1f)) }; g.find(f, a, listOf(wrong), emptyList(), 0, GridLight(mapOf(wrong to x.cell), 1f)) }
+                assertTrue("$name: $wrong on ${x.key}", out.none { kotlin.math.abs(it.cell.x - x.cell.x) < x.cell.width / 2 && kotlin.math.abs(it.cell.y - x.cell.y) < x.cell.height / 2 })
+            }
+        }
+    }
+
+    /** In the dark a brawler that can be picked is found, one the game itself has darkened is not. */
+    @Test fun findsTheGridInTheDark() {
+        for ((name, names) in visible) {
+            val f = TestAssets.liveFrame("$name.jpg")
+            val a = areas(f)
+            fun dark(v: Int) = Math.round(v * .32f + 8 * .68f)
+            val d = ArgbFrameBuffer().also { it.width = f.width; it.height = f.height; it.pixels = IntArray(f.pixels.size) { i -> val p = f.pixels[i]; (255 shl 24) or (dark(p shr 16 and 255) shl 16) or (dark(p shr 8 and 255) shl 8) or dark(p and 255) } }
+            val finder = GridFinder(json)
+            var out = emptyList<GridFinder.Found>()
+            repeat(4) { out = finder.find(d, a, all, emptyList(), 0, GridLight(emptyMap(), .32f)) }
+            val there = names.split(" ").toSet()
             assertEquals(name, emptySet<String>(), out.map { it.key }.toSet() - there)
             assertTrue("$name: only ${out.size} of ${there.size}", out.size >= there.size * 0.9)
         }

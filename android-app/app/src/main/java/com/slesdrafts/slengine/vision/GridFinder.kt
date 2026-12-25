@@ -11,6 +11,16 @@ import kotlin.math.sqrt
 import org.json.JSONObject
 
 /**
+ * What our own marks do to the grid in the recording: the [cells] of the marked brawlers stay bright but are covered at the bottom,
+ * [rest] is what is left of the light everywhere else, 1 = untouched.
+ */
+data class GridLight(val cells: Map<String, NormRect>, val rest: Float) {
+    /** Whose mark lies here. */
+    fun marked(x: Double, y: Double) = cells.entries.firstOrNull { (_, r) -> x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height }?.key
+    companion object { val BRIGHT = GridLight(emptyMap(), 1f) }
+}
+
+/**
  * Finds given brawlers in the game's selection grid by the face part of their portraits (`grid-ref.json`).
  * Darkened cells (level too low, not owned) are left out: the player cannot pick them.
  * A place only counts if the wanted brawler fits it clearly better than every other one: no mark beats a wrong one.
@@ -51,8 +61,8 @@ class GridFinder(json: String) {
         return NormRect(x, y, 1 - x, 1 - y)
     }
 
-    /** [by]: how far the grid was scrolled since the last call, in pixels. */
-    fun find(f: ArgbFrameBuffer, areas: DraftAreas, keys: Collection<String>, covered: List<NormRect>, by: Int = 0): List<Found> {
+    /** [by]: how far the grid was scrolled since the last call, in pixels. [light]: our own marks in this picture. */
+    fun find(f: ArgbFrameBuffer, areas: DraftAreas, keys: Collection<String>, covered: List<NormRect>, by: Int = 0, light: GridLight = GridLight.BRIGHT): List<Found> {
         val wanted = refs.filter { it.key in keys }
         val p0 = areas.picks.firstOrNull()?.firstOrNull() ?: return emptyList()
         if (wanted.isEmpty() || f.width < 64 || f.height < 64) return emptyList()
@@ -65,9 +75,19 @@ class GridFinder(json: String) {
 
         val sizes = if (unit > 0) listOf(unit) else listOf(SIZES[turn % SIZES.size], SIZES[(turn + 1) % SIZES.size]).also { turn += 2 }
         val best = HashMap<String, Pair<Ref, Spot>>()
+        fun marked(x: Double, y: Double, size: Double) = light.marked((left + x + size * (FACE_X + FACE_W / 2)) / f.width, (top + y + size * (FACE_Y + FACE_H / 2)) / f.height)
+        fun cellOf(ref: Ref, s: Spot) = NormRect((left + s.x - ref.dx * s.size) / f.width, (top + s.y - ref.dy * s.size) / f.height, s.size / ref.scale * CELL_W / f.width, s.size / ref.scale * CELL_H / f.height)
+        /** The mark of this very brawler lies exactly here. */
+        fun ownMark(ref: Ref, s: Spot): Boolean {
+            val m = light.cells[ref.key] ?: return false
+            val c = cellOf(ref, s)
+            return abs(c.x - m.x) < m.width * 0.08 && abs(c.y - m.y) < m.height * 0.08
+        }
+        // Under a mark of ours the free upper part of the face is enough.
+        fun like(ref: Ref, v: FloatArray, marked: Boolean) = if (marked) max(dot(ref.full, v), dotTop(ref.full, v)) else dot(ref.full, v)
         // On a still grid a look at the old places is enough; the whole grid is searched for the rest, every second time.
         if (unit > 0) for (ref in wanted) at[ref]?.let { Spot(it.x, it.y + by, it.size, it.score) }?.let { old ->
-            if (old.x < area.w && old.y < area.h) area.sample(old.x, old.y, old.size)?.let { v -> dot(ref.full, v).let { if (it > SURE + 0.02f) best[ref.key] = ref to Spot(old.x, old.y, old.size, it) } }
+            if (old.x < area.w && old.y < area.h) area.sample(old.x, old.y, old.size)?.let { v -> val own = ownMark(ref, old); like(ref, v, own).let { if (it > if (own) STILL_THERE else SURE + 0.02f) best[ref.key] = ref to Spot(old.x, old.y, old.size, it) } }
         }
         val rest = wanted.filter { it.key !in best }
         val moved = by != 0 || rest.any { it in at } || rest.any { it.key !in asked }
@@ -79,11 +99,14 @@ class GridFinder(json: String) {
         skipped = !skipped
         at.clear()
         val out = best.values.mapNotNull { (ref, s) ->
-            if (s.score < SURE) return@mapNotNull null
+            val own = marked(s.x, s.y, s.size)
+            val half = ownMark(ref, s)
+            if (s.score < SURE && !half) return@mapNotNull null
             val v = area.sample(s.x, s.y, s.size) ?: return@mapNotNull null
-            if (area.contrast < ref.contrast * DARK) return@mapNotNull null
-            if (refs.any { it.key != ref.key && dot(it.full, v) > s.score - MARGIN }) return@mapNotNull null
-            val cell = NormRect((left + s.x - ref.dx * s.size) / f.width, (top + s.y - ref.dy * s.size) / f.height, s.size / ref.scale * CELL_W / f.width, s.size / ref.scale * CELL_H / f.height)
+            if (area.contrast < ref.contrast * DARK * (if (own != null) 1f else light.rest)) return@mapNotNull null
+            val score = like(ref, v, half)
+            if (score < (if (half) STILL_THERE else SURE) || refs.any { it.key != ref.key && like(it, v, half) > score - (if (half) 0f else MARGIN) }) return@mapNotNull null
+            val cell = cellOf(ref, s)
             if (covered.any { it.x < cell.x + cell.width && cell.x < it.x + it.width && it.y < cell.y + cell.height && cell.y < it.y + it.height }) return@mapNotNull null
             at[ref] = s
             Found(ref.key, cell, s.score)
@@ -201,6 +224,8 @@ class GridFinder(json: String) {
     private companion object {
         const val W = 24
         const val H = 22
+        /** Free of our own marks, and with .95 against .54 still far from every other brawler. */
+        const val TOP_ROWS = 8
         const val RW = 8
         const val RH = 7
         // The part of a portrait that is free of the level, "MAX" and the gadgets.
@@ -220,6 +245,8 @@ class GridFinder(json: String) {
         const val ROUGH = 0.5f
         const val SURE = 0.8f
         const val MARGIN = 0.08f
+        /** Under its own mark a brawler was already found for certain: only another one there would take the mark away. */
+        const val STILL_THERE = 0.45f
         // Ban phase about 0.77, darkened about 0.37.
         const val DARK = 0.55f
 
@@ -239,6 +266,21 @@ class GridFinder(json: String) {
             val f = 1f / sqrt(sum)
             for (i in v.indices) v[i] *= f
             return 1f / f
+        }
+
+        /** [dot] of the upper [TOP_ROWS] only, both brought to length 1 again. */
+        fun dotTop(a: FloatArray, b: FloatArray): Float {
+            val n = W * TOP_ROWS
+            var ab = 0f; var aa = 0f; var bb = 0f
+            for (c in 0..2) {
+                var ma = 0f; var mb = 0f
+                var i = c
+                while (i < n * 3) { ma += a[i]; mb += b[i]; i += 3 }
+                ma /= n; mb /= n
+                i = c
+                while (i < n * 3) { val p = a[i] - ma; val q = b[i] - mb; ab += p * q; aa += p * p; bb += q * q; i += 3 }
+            }
+            return if (aa <= 0f || bb <= 0f) 0f else ab / sqrt(aa * bb)
         }
 
         fun dot(a: FloatArray, b: FloatArray): Float {

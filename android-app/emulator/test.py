@@ -216,7 +216,7 @@ GROUPS = {
     "start": ("update over the installed version", "first start and pages", "draft by hand"),
     "live": ("live reads a phone draft", "ban phase beside the game", "live reads a tablet draft", "covered pick",
              "hidden during the match", "read through the window"),
-    "looks": ("other looks", "tap through"),
+    "looks": ("other looks", "marks in the game", "tap through"),
     "devices": ("screens of other devices", "nothing to see says so"),
     "again-1": ("again and again",),
     "again-2": ("again and again",),
@@ -487,6 +487,52 @@ def _():
     memory("after all looks")
     if lost:
         raise SystemExit("Windows missing: " + ", ".join(lost))
+
+
+@part("marks in the game")  # the best pick stands out, the rest is dark, nothing flickers and taps still reach the game
+def _():
+    def lines(what):
+        return [l for l in adb("logcat", "-d", "-s", "SlengineLive", check=False).splitlines() if what in l]
+
+    def touches():
+        return adb("logcat", "-d", "-s", "TestScreen", check=False).count("touch ")
+
+    app()
+    tap("Overlay")
+    x, y = to("Mark in the game", "Behavior")[:2]
+    sh(f"input tap {x} {y}"); time.sleep(1.5)
+    if find("Turn on anyway", 4):  # the emulator counts as a weak device
+        shot("heat-warning")
+        tap("Turn on anyway")
+    else:
+        print("  no heat warning on this device")
+    try:
+        for dark in (True, False):
+            if not dark:
+                app()
+                x, y = to("Darken the rest", "Behavior")[:2]
+                sh(f"input tap {x} {y}"); time.sleep(1)
+            n = len(lines("grid marks: "))
+            screen("phone-pick-gemgrab-gemfort-hover.jpg", 14)
+            seen = [l for l in lines("grid marks: ")[n:] if " best at " in l]
+            shot(f"marks-{'dark' if dark else 'bright'}")
+            if not seen:
+                raise SystemExit("No mark in the game\n" + live_log()[-3000:])
+            print("  " + seen[-1].split("grid marks: ")[1], "windows:", windows())
+            d, m = len(lines("grid dark: ")), len(lines("grid marks: "))
+            time.sleep(8)
+            d, m = len(lines("grid dark: ")) - d, len(lines("grid marks: ")) - m
+            if d or m:
+                raise SystemExit(f"The marks flicker: light changed {d} times, marks {m} times on a still screen")
+            bx, by = map(int, re.search(r"best at (\d+),(\d+)", seen[-1]).groups())
+            t = touches()
+            sh(f"input tap {bx} {by}"); time.sleep(1)
+            if touches() != t + 1:
+                raise SystemExit("The tap on the marked brawler did not reach the game")
+    finally:
+        app()
+        x, y = to("Mark in the game", "Behavior")[:2]
+        sh(f"input tap {x} {y}"); time.sleep(1)
 
 
 @part("tap through")  # taps on the window reach the game, the lock makes the window usable again
