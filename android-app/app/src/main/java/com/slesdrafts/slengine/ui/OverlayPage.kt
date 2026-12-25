@@ -109,7 +109,7 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                                 ChoiceCard(label, on, Modifier.weight(1f), settings.copy(overlayFigures = figures, overlayMix = mix), scale, true) { onUpdate { it.copy(overlayFigures = figures, overlayMix = mix) } }
                             }
                         }
-                        Card(padding = 0.dp, gap = 0.dp) {
+                        Section(gap = 0.dp) {
                             SwitchRow(t("Brawler-Farben", "Brawler colors"), t("Jeder Brawler bekommt seine eigene Farbe als Rahmen.", "Every brawler gets a frame in its own color."), settings.overlayColors) { v -> onUpdate { it.copy(overlayColors = v) } }
                         }
                     }
@@ -125,7 +125,7 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
             }
             else -> item("behavior") {
                 fun play(on: Boolean, s: PreviewScene) { demo = if (on) s else null }
-                Card(padding = 0.dp, gap = 0.dp) {
+                Section(gap = 0.dp) {
                     SwitchRow(t("Meldung nach jedem Pick", "Message after each pick"), t("Sagt sofort, wie gut der Pick war.", "Says at once how good the pick was."), settings.pickMessage, Tag.Recommended) { v ->
                         onUpdate { it.copy(pickMessage = v) }; demo = null; moment = MOMENTS.indexOf(PreviewScene.Rated); held = true
                     }
@@ -153,7 +153,7 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
 }
 
 @Composable
-private fun SizeCard(style: OverlayStyle, scale: Float, covered: Int, onMove: (Float) -> Unit, onSet: (Float) -> Unit) = Card(padding = 14.dp, gap = 6.dp) {
+private fun SizeCard(style: OverlayStyle, scale: Float, covered: Int, onMove: (Float) -> Unit, onSet: (Float) -> Unit) = Section(gap = 6.dp) {
     val label = t("Größe", "Size")
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -190,7 +190,7 @@ private fun SizeCard(style: OverlayStyle, scale: Float, covered: Int, onMove: (F
 
 /** How much of the game shines through the window while taps go through it. */
 @Composable
-private fun FadeRow(fade: Int, onSet: (Int) -> Unit) = Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+private fun FadeRow(fade: Int, onSet: (Int) -> Unit) = Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
     val label = t("Transparenz", "Transparency")
     var at by remember(fade) { mutableIntStateOf(fade) }
     Text(label, fontSize = 13.5.sp, color = SlesColors.TextSecondary, maxLines = 1)
@@ -219,7 +219,7 @@ private fun Tabs(names: List<String>, selected: Int, onSelect: (Int) -> Unit) = 
 
 @Composable
 private fun Group(title: String, content: @Composable () -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-    Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+    SectionTitle(title, Modifier.padding(start = 4.dp))
     content()
 }
 
@@ -251,17 +251,18 @@ private fun Chosen(on: Boolean) = Box(
     contentAlignment = Alignment.Center,
 ) { if (on) GlyphIcon(Glyph.Check, 13.dp, Color.Black) }
 
-private fun Modifier.card(selected: Boolean): Modifier {
-    val shape = RoundedCornerShape(18.dp)
-    return clip(shape).background(SlesColors.Surface).border(if (selected) 2.dp else 1.dp, if (selected) SlesColors.TextPrimary else SlesColors.Hairline, shape)
+/** The picture of a choice; a white frame around the chosen one. */
+private fun Modifier.choice(selected: Boolean): Modifier {
+    val shape = RoundedCornerShape(14.dp)
+    return clip(shape).then(if (selected) Modifier.border(2.dp, SlesColors.TextPrimary, shape) else Modifier)
 }
 
 /** One look: the whole screen with the window on it, what it is good for, and whether it is on. */
 @Composable
 private fun LookCard(settings: SlengineSettings, s: OverlayStyle, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.card(selected).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OverlayPreview(settings.copy(tapThrough = false), s, null, Modifier.fillMaxWidth().aspectRatio(RATIO).clip(RoundedCornerShape(11.dp)))
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier.selectable(selected, role = Role.RadioButton, onClick = onClick).padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OverlayPreview(settings.copy(tapThrough = false), s, null, Modifier.fillMaxWidth().aspectRatio(RATIO).choice(selected))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(t(s.labelDe, s.labelEn), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text(purpose(s), color = SlesColors.TextSecondary, fontSize = 12.5.sp, maxLines = 1)
@@ -279,9 +280,9 @@ private fun Pair2(a: @Composable (Modifier) -> Unit, b: @Composable (Modifier) -
 /** One of two variants, shown by the window of the chosen look. */
 @Composable
 private fun ChoiceCard(label: String, selected: Boolean, modifier: Modifier, shown: SlengineSettings, scale: Float, picture: Boolean = false, onClick: () -> Unit) {
-    Column(modifier.card(selected).selectable(selected, role = Role.RadioButton, onClick = onClick).padding(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OverlayPreview(shown.copy(tapThrough = false), shown.overlayStyle, scale, Modifier.fillMaxWidth().aspectRatio(if (picture) 1f else 1.35f).clip(RoundedCornerShape(11.dp)), close = true, picture = picture)
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier.selectable(selected, role = Role.RadioButton, onClick = onClick).padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OverlayPreview(shown.copy(tapThrough = false), shown.overlayStyle, scale, Modifier.fillMaxWidth().aspectRatio(if (picture) 1f else 1.35f).choice(selected), close = true, picture = picture)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
             Chosen(selected)
         }
@@ -291,7 +292,7 @@ private fun ChoiceCard(label: String, selected: Boolean, modifier: Modifier, sho
 /** An option that is on or off; the large picture on top shows what it does. */
 @Composable
 private fun SwitchRow(label: String, text: String, on: Boolean, tag: Tag? = null, onChange: (Boolean) -> Unit) =
-    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange).padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange).padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(label, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
             Text(text, color = SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 18.5.sp)
@@ -329,9 +330,8 @@ private fun purpose(s: OverlayStyle) = when (s) {
 @Composable
 fun OverlayRow(settings: SlengineSettings, onOpen: () -> Unit) {
     val s = settings.overlayStyle
-    val shape = RoundedCornerShape(18.dp)
     Row(
-        Modifier.fillMaxWidth().clip(shape).border(1.dp, SlesColors.Hairline, shape).clickable(onClick = onOpen).padding(10.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         val inner = RoundedCornerShape(10.dp)

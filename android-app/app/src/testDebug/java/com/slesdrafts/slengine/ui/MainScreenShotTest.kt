@@ -177,6 +177,28 @@ class MainScreenShotTest {
         }
     }
 
+    /** The notice over the game: both buttons work, and it fits a small phone held upright in the longest language. */
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun liveOffNotice() {
+        SlesLang.load(File("src/main/assets/sprachen.json").readText())
+        for (l in listOf("de", "en", "it", "uk", "fr")) for (width in listOf(420, 296)) {
+            SlesLang.set(l)
+            var started = 0; var closed = 0
+            rule.runOnUiThread {
+                val v = com.slesdrafts.slengine.service.LiveOffNotice(rule.activity, width < 376, { started++ }, { closed++ })
+                v.measure(android.view.View.MeasureSpec.makeMeasureSpec(v.dp(width), android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED))
+                v.layout(0, 0, v.measuredWidth, v.measuredHeight)
+                val close = v.getChildAt(v.childCount - 1)
+                v.getChildAt(v.childCount - 2).performClick(); close.performClick()
+                assertEquals("close stays inside", true, close.right <= v.width)
+                val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+                v.draw(android.graphics.Canvas(bmp))
+                System.getenv("SLES_SHOTS")?.let { File(it, "live-aus-$l-$width.png").outputStream().use { o -> bmp.compress(Bitmap.CompressFormat.PNG, 100, o) } }
+            }
+            assertEquals(1 to 1, started to closed)
+        }
+        SlesLang.set("de")
+    }
+
     @Test fun hudPick() = draft(2, 2).let { hud("hud-pick", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4))) }
     @Test fun hudCompact() = draft(2, 2).let { hud("hud-kompakt", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("pick", it), account = account, settings = SlengineSettings(compactOverlay = true, favoriteBrawlerKeys = listOf("MAX")))) }
     @Test fun hudDouble() = draft(1, 2).let { hud("hud-duo", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("duo", it), account = account, pickHistory = history.take(3), settings = SlengineSettings(onlyPower11 = true, favoriteBrawlerKeys = listOf("MAX")))) }

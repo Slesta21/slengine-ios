@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -81,16 +82,17 @@ fun RelayCard() {
         copied = suffix
     }
 
-    Card(padding = 14.dp, gap = 10.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.clickable { enabled = !enabled; MirrorRelay.setEnabled(context, enabled) }) {
+    Column {
+    Section(gap = 10.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.clickable { enabled = !enabled; MirrorRelay.setEnabled(context, enabled) }.padding(vertical = 17.dp)) {
             GlyphIcon(Glyph.Monitor, 20.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(t("Auf den PC spiegeln", "Mirror to PC"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(t("Auf den PC spiegeln", "Mirror to PC"), fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Text(t("Für Discord oder OBS", "For Discord or OBS"), color = SlesColors.TextSecondary, fontSize = 13.sp)
             }
             Toggle(enabled)
         }
-        if (!enabled) return@Card
+        if (!enabled) return@Section
 
         val status = when {
             !relay.isRunning -> t("Startet …", "Starting …")
@@ -170,5 +172,8 @@ fun RelayCard() {
                 )
             }
         }
+        Spacer(Modifier.height(8.dp))
+    }
+    Hairline(Modifier.padding(horizontal = 4.dp))
     }
 }

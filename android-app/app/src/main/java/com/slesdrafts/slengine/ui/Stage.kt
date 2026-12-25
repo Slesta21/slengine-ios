@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -84,12 +85,11 @@ fun DraftStage(
 ) {
     val example = badge != null
     val map = MapCatalog.mapForKey(snap.mapKey)
-    val shape = RoundedCornerShape(20.dp)
-    Box(modifier.fillMaxWidth().clip(shape).background(SlesColors.Surface).border(1.dp, SlesColors.Hairline, shape)) {
-        map?.imageUrl?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().alpha(0.2f)) }
+    Box(modifier.bleed(12.dp).clipToBounds()) {
+        map?.imageUrl?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().alpha(0.26f)) }
         Column {
             Row(
-                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -134,14 +134,14 @@ private fun StageTeam(snap: DraftSnapshot, team: TeamColor, percent: Int?, histo
     val open = if (!turn) 0 else if (snap.isDoublePickTurn) 2 else 1
     val narrow = LocalConfiguration.current.screenWidthDp < 360
     val graded = history.isNotEmpty()
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(if (graded) 186.dp else 160.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(if (graded) 194.dp else 168.dp)) {
         Column(Modifier.width(if (example) 66.dp else if (narrow) 88.dp else 104.dp).fillMaxHeight().padding(top = 8.dp)) {
             Text(if (blue) t("Ihr", "You") else t("Gegner", "Enemy"), color = accent, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             if (!example) Text(
                 buildAnnotatedString {
                     append(percent?.toString() ?: "–")
                     if (percent != null) withStyle(SpanStyle(fontSize = 20.sp, color = SlesColors.TextSecondary, letterSpacing = 0.sp)) { append("%") }
-                }, fontSize = if (narrow) 34.sp else 42.sp, lineHeight = 46.sp, letterSpacing = (-1.8).sp, fontWeight = FontWeight.Bold, maxLines = 1
+                }, fontSize = if (narrow) 38.sp else 50.sp, lineHeight = 54.sp, letterSpacing = (-2.4).sp, fontWeight = FontWeight.Bold, maxLines = 1
             )
             Spacer(Modifier.weight(1f))
             if (!example) Row(Modifier.padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {

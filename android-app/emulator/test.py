@@ -74,8 +74,18 @@ def need(pattern, wait=20):
     return p
 
 
+def bar_top():
+    """Where the floating bar begins; what lies below it cannot be tapped. None without the bar (dialogs, other apps)."""
+    p = all_of("History")
+    return min(y for _, y in p) - 130 if p and all_of("Settings") and all_of("Overlay") else None
+
+
 def tap(pattern, wait=20):
     x, y = need(pattern, wait)
+    top = None if pattern in ("Draft", "Overlay", "History", "Settings") else bar_top()
+    if top and y > top:
+        sh("input swipe 460 1400 460 1000 400"); time.sleep(1)
+        x, y = need(pattern, wait)
     sh(f"input tap {x} {y}")
     time.sleep(1.5)
 
@@ -390,7 +400,7 @@ def to(text, tab):
     tap(tab)
     for _ in range(8):
         # The last hit: the page may name the same thing further up, too.
-        hits = [p for p in all_of(text) if p[1] < 2100]
+        hits = [p for p in all_of(text) if p[1] < (bar_top() or 2100)]
         if hits:
             return max(hits, key=lambda p: p[1])
         sh("input swipe 460 1500 460 1000 300"); time.sleep(1)

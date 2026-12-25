@@ -29,7 +29,9 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.slesdrafts.slengine.engine.SlengineSessionStore
+import com.slesdrafts.slengine.service.GameWatch
 import com.slesdrafts.slengine.service.LiveOverlayService
+import com.slesdrafts.slengine.service.LiveReminderService
 import com.slesdrafts.slengine.ui.MainActions
 import com.slesdrafts.slengine.ui.MainScreen
 import com.slesdrafts.slengine.ui.OwnRiskNotice
@@ -38,6 +40,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var hasOverlayPermission by mutableStateOf(false)
+    private var canSeeGame by mutableStateOf(false)
     private var screenshotFeedback by mutableStateOf<String?>(null)
 
     private val overlayPermLauncher = registerForActivityResult(
@@ -62,8 +65,15 @@ class MainActivity : ComponentActivity() {
                 putExtra(LiveOverlayService.EXTRA_RESULT_DATA, result.data)
             }
             ContextCompat.startForegroundService(this, svcIntent)
+            if (backToGame) openGame()
         }
+        backToGame = false
     }
+
+    /** Live was started from the notice over the game: go back there afterwards. */
+    private var backToGame = false
+    /** The reminder was just switched on and may still need a second right. */
+    private var askForReminder = false
 
     private val screenshotPickerLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
@@ -102,17 +112,52 @@ class MainActivity : ComponentActivity() {
                         onStopLive = { LiveOverlayService.stop(this) },
                         onPickScreenshot = { screenshotPickerLauncher.launch("image/*") },
                         onOpenGame = { openGame() },
-                        onOpenUrl = { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
-                    )
+                        onOpenUrl = { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) },
+                        onReminder = { setReminder(it) }
+                    ),
+                    canSeeGame = canSeeGame
                 )
                 OwnRiskNotice(onLeave = { finish() })
             }
         }
+        if (savedInstanceState == null) startFromReminder(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        startFromReminder(intent)
+    }
+
+    private fun startFromReminder(intent: Intent?) {
+        if (intent?.action != LiveReminderService.ACTION_START_LIVE || SlengineSessionStore.state.value.isLiveActive) return
+        backToGame = true
+        startLiveFlow()
+    }
+
+    private fun setReminder(on: Boolean) {
+        SlengineSessionStore.updateSettings { it.copy(liveReminder = on) }
+        askForReminder = on
+        nextReminderRight()
+        LiveReminderService.sync(this)
+    }
+
+    /** One right at a time; coming back from the first page opens the second one. */
+    private fun nextReminderRight() {
+        if (!askForReminder) return
+        if (!Settings.canDrawOverlays(this)) {
+            open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            return
+        }
+        askForReminder = false
+        if (!GameWatch.allowed(this)) open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
     }
 
     override fun onResume() {
         super.onResume()
         hasOverlayPermission = Settings.canDrawOverlays(this)
+        canSeeGame = GameWatch.allowed(this)
+        if (askForReminder && hasOverlayPermission) nextReminderRight()
+        LiveReminderService.sync(this)
         LiveOverlayService.appInFront.value = !isInMultiWindowMode // Split screen: the game is visible too.
     }
 
@@ -160,7 +205,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openGame() {
-        val game = packageManager.getLaunchIntentForPackage("com.supercell.brawlstars")
+        val game = packageManager.getLaunchIntentForPackage(GameWatch.GAME)
         if (game != null) open(game) else screenshotFeedback = tx("Brawl Stars ist nicht installiert.", "Brawl Stars is not installed.")
     }
 

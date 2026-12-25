@@ -657,6 +657,7 @@ object SlengineSessionStore {
             put("tapThrough", s.tapThrough)
             put("tapFade", s.tapFade)
             put("seeThrough", s.seeThrough)
+            put("liveReminder", s.liveReminder)
             put("reduceMotion", s.reduceMotion)
             put("overlayStyle", s.overlayStyle.id)
         }
@@ -693,6 +694,7 @@ object SlengineSessionStore {
                 tapThrough = o.optBoolean("tapThrough", false),
                 tapFade = o.optInt("tapFade", SlengineSettings.MIN_FADE).coerceIn(SlengineSettings.MIN_FADE, SlengineSettings.MAX_FADE),
                 seeThrough = o.optBoolean("seeThrough", false),
+                liveReminder = o.optBoolean("liveReminder", false),
                 reduceMotion = o.optBoolean("reduceMotion", false),
                 overlayStyle = com.slesdrafts.slengine.model.OverlayStyle.of(o.optString("overlayStyle", ""))
             )
