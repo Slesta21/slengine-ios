@@ -87,6 +87,7 @@ class LiveOverlayService : Service() {
         private const val UNNAMED_MS = 2_500L
         /** One picture of the screen, until a moved mark is visible. */
         private const val DRAW_MS = 17.0
+        private const val SCROLL_SCAN_MS = 90L
         /** In cells of the grid. */
         private const val MAX_AHEAD = .6
         private const val CHANNEL_ID = "slengine_live_channel"
@@ -313,17 +314,18 @@ class LiveOverlayService : Service() {
             followGrid(img, now)
             val moving = scrollSpeed != 0.0 || scrollSpeedX != 0.0
             // While the grid scrolls, brawlers come into view: look more often.
+            val recentSwipe = gridArea != null && now - lastScrollMs < 500L
             val interval = when {
                 nonDraftStreak >= 20 -> 850L
                 gridArea != null && moving != wasMoving -> 0L
-                gridArea != null && now - lastScrollMs < 500L -> 90L
+                recentSwipe -> SCROLL_SCAN_MS
                 else -> 190L
             }
             if (isProcessingFrame || now - lastFrameMs < interval) {
                 img.close()
                 // This may have been the last picture for a while (Android sends none of a still screen): ask for one more.
                 mainHandler.removeCallbacks(askForPicture)
-                mainHandler.postDelayed(askForPicture, 400L)
+                mainHandler.postDelayed(askForPicture, if (recentSwipe) SCROLL_SCAN_MS else 400L)
                 return@setOnImageAvailableListener
             }
 
@@ -425,8 +427,8 @@ class LiveOverlayService : Service() {
         if (oldReader != null) mainHandler.postDelayed({ oldReader.close() }, 1_000L)
         if (vd != null) checkCapture(reader, SystemClock.elapsedRealtime(), 3)
         // New frame size: drop the cached game rect.
-        scroll.reset()
-        followed.clear()
+        gridArea = null
+        resetTracking()
         gridMarks?.clear()
         visionHandler?.post { analyzer.resetCache(); lastAnalysis = null }
     }
@@ -619,7 +621,10 @@ class LiveOverlayService : Service() {
 
         if (analysis.isTransientFlash) {
             lastAnalysis = null
-            mainHandler.post { gridMarks?.hide() }
+            if (gridArea != null) {
+                gridArea = null
+                mainHandler.post { resetTracking(); gridMarks?.hide() }
+            }
             return
         }
 
@@ -628,8 +633,9 @@ class LiveOverlayService : Service() {
             mainHandler.post { showWindows() }
         }
 
-        if (early == null || !analysis.isDraftScreen || analysis.areas == null) markGrid(analysis, nowMs)
-        else lastAnalysis = analysis
+        if (early == null || !analysis.isDraftScreen || early.areas?.picks != analysis.areas?.picks) {
+            markGrid(analysis, nowMs)
+        } else lastAnalysis = analysis
 
         if (!analysis.isDraftScreen) {
             nonDraftStreak++
@@ -769,6 +775,15 @@ class LiveOverlayService : Service() {
     private var delayMs = 0.0
     private val settle = Runnable { scrollSpeed = 0.0; scrollSpeedX = 0.0; placeMarks() }
 
+    private fun resetTracking() {
+        mainHandler.removeCallbacks(settle)
+        scrollSpeed = 0.0
+        scrollSpeedX = 0.0
+        lastScrollMs = 0L
+        followed.clear()
+        scroll.reset()
+    }
+
     /** Main thread, every picture: moves the marks along with the grid, long before the brawlers are found again. */
     private fun followGrid(img: android.media.Image, now: Long) {
         val area = gridArea ?: return
@@ -822,9 +837,8 @@ class LiveOverlayService : Service() {
         if (gridArea == null) return
         if (!s.settings.markGrid) {
             gridArea = null
-            followed.clear()
+            resetTracking()
             gridMarks?.clear()
-            scroll.reset()
             return
         }
         if (gridTips(s) == gridTipsNow) return
@@ -840,7 +854,7 @@ class LiveOverlayService : Service() {
         if (!on) {
             if (gridArea != null) {
                 gridArea = null
-                mainHandler.post { followed.clear(); scroll.reset(); placeMarks() }
+                mainHandler.post { resetTracking(); placeMarks() }
             }
             return
         }
@@ -1392,8 +1406,7 @@ class LiveOverlayService : Service() {
         mainHandler.removeCallbacks(logState)
         draftAreas = null
         gridArea = null
-        mainHandler.removeCallbacks(settle)
-        followed.clear()
+        resetTracking()
         hudView?.let { v ->
             v.others?.forEach { part -> runCatching { windowManager?.removeView(part) } }
             v.others = null
