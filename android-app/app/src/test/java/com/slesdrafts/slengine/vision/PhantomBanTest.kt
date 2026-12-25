@@ -37,4 +37,24 @@ class PhantomBanTest {
         repeat(20) { bans(map, 3 to empty.copy(isHidden = true)) }
         assertEquals(listOf("MORTIS"), bans(map, 3 to empty.copy(isHidden = true))!!.redBans)
     }
+
+    private fun finished() {
+        val keys = listOf("COLT", "BROCK", "GALE", "MAX", "LOU", "GUS")
+        repeat(8) { tracker.update(FrameAnalysisResult.EMPTY.copy(isDraftScreen = true, isBanPhase = false, isPickPhase = true,
+            picks = keys.map { SlotReading(false, true, 1.0, 1.0, it, .95f) }, bans = List(6) { empty }), map) }
+        assertEquals(true, tracker.isFinished)
+        repeat(60) { tracker.update(FrameAnalysisResult.EMPTY, null) }
+    }
+
+    @Test fun thePlayerSearchAfterAMatchIsNoNewDraft() {
+        finished()
+        repeat(40) { bans(null, *nita) }
+        assertEquals(true, tracker.isFinished)
+    }
+
+    @Test fun aNewDraftAfterAMatchIsSeenByItsMap() {
+        finished()
+        repeat(20) { bans(map) }
+        assertEquals(false, tracker.isFinished)
+    }
 }

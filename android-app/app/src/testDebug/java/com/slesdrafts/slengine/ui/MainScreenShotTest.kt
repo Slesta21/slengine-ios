@@ -111,13 +111,30 @@ class MainScreenShotTest {
 
     @Test fun connect() = shot("ich-neu", OverlayHudState(), "Dein Profil", tab = Tab.Me)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun waiting() = shot("warten", OverlayHudState(isLiveActive = true, updateName = "1.1.99", updateUrl = "x"), "Live läuft")
-    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun startPhone() = shot("start-handy", OverlayHudState(), "Live gelesen")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun startPhone() = shot("start-handy", OverlayHudState(), "Live-Draft")
     @Test @Config(qualifiers = "w820dp-h1180dp-xhdpi") fun tablet() = draft(2, 2).let { shot("tablet", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4)), "Matchups") }
-    @Test fun start() = shot("start", OverlayHudState(snapshot = draft(0, 0, 0)), "Live gelesen")
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWide() = draft(2, 2).let { shot("tablet-quer", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4), account = account), "Matchups") }
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideStart() = shot("tablet-quer-start", OverlayHudState(), "Live-Draft")
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideSettings() = shot("tablet-quer-einst", OverlayHudState(account = account), "Einstellungen", tab = Tab.Settings)
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideOverlay() = shot("tablet-quer-overlay", OverlayHudState(), "Verhalten", tab = Tab.Overlay)
+    /** The label stands under exactly one look: Island on phones, also held sideways, Classic on tablets. */
+    private fun recommended(name: String, style: String, other: String) {
+        language("it") { shot(name, OverlayHudState(settings = SlengineSettings().withLanguage("it")), "Consigliato", tab = Tab.Overlay) }
+        val tag = rule.onAllNodesWithText("Consigliato", substring = true).fetchSemanticsNodes()
+        assertEquals(1, tag.size)
+        val text = tag.single().config.toString()
+        assertTrue(text, text.contains(style) && !text.contains(other))
+    }
+    @Test @Config(qualifiers = "sw400dp-w400dp-h1500dp-xhdpi") fun recommendedPhone() = recommended("stile-telefono", "Isola", "Classico")
+    @Test @Config(qualifiers = "sw800dp-w800dp-h1500dp-hdpi") fun recommendedTablet() = recommended("stile-tablet", "Classico", "Isola")
+
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideHistory() = shot("tablet-quer-verlauf", OverlayHudState(savedDrafts = saved()), "Letzte Drafts", tab = Tab.History)
+    @Test @Config(qualifiers = "w800dp-h1280dp-hdpi") fun tabletStart() = shot("tablet-start", OverlayHudState(), "Live-Draft")
+    @Test fun start() = shot("start", OverlayHudState(snapshot = draft(0, 0, 0)), "Live-Draft")
 
     @Test fun live() {
         val d = draft(2, 2)
-        shot("live", OverlayHudState(isLiveActive = true, statusText = "Liest den Draft", snapshot = d, evaluation = eval("pick", d), pickHistory = history.take(4), account = account), "BESTER ZUG")
+        shot("live", OverlayHudState(isLiveActive = true, statusText = "Liest den Draft", snapshot = d, evaluation = eval("pick", d), pickHistory = history.take(4), account = account), "Bester Zug")
     }
 
     @Test fun double() {
@@ -143,13 +160,20 @@ class MainScreenShotTest {
 
     @Test fun polish() = live("pl", "%")
     @Test fun japanese() = live("ja", "%")
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun japaneseOverlay() = language("ja") { shot("overlay-ja", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("ja")), "オーバーレイ", tab = Tab.Overlay) }
     @Test fun arabic() = live("ar", "%")
+    @Test fun russian() = live("ru", "%")
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun russianSettings() = language("ru") { shot("einst-ru", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("ru")), "Русский", tab = Tab.Settings) }
     @Test fun spanishStart() = language("es") { shot("start-es", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("es")), "Manual") }
     @Test fun ukrainianSettings() = language("uk") { shot("einst-uk", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("uk")), "Українська", tab = Tab.Settings) }
 
     @Test fun hudTurkish() = language("tr") {
         val d = draft(2, 2)
         hud("hud-tr", OverlayHudState(isLiveActive = true, snapshot = d, evaluation = eval("pick", d, true), pickHistory = history.take(4), settings = SlengineSettings().withLanguage("tr")))
+    }
+    @Test fun hudRussian() = language("ru") {
+        val d = draft(2, 2)
+        hud("hud-ru", OverlayHudState(isLiveActive = true, snapshot = d, evaluation = eval("pick", d, true), pickHistory = history.take(4), settings = SlengineSettings().withLanguage("ru")))
     }
 
     @Test fun ban() {
@@ -175,6 +199,28 @@ class MainScreenShotTest {
             v.draw(android.graphics.Canvas(bmp))
             System.getenv("SLES_SHOTS")?.let { File(it, "$name.png").outputStream().use { o -> bmp.compress(Bitmap.CompressFormat.PNG, 100, o) } }
         }
+    }
+
+    /** The notice over the game: both buttons work, and it fits a small phone held upright in the longest language. */
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun liveOffNotice() {
+        SlesLang.load(File("src/main/assets/sprachen.json").readText())
+        for (l in listOf("de", "en", "it", "uk", "fr", "ru")) for (width in listOf(420, 296)) {
+            SlesLang.set(l)
+            var started = 0; var closed = 0
+            rule.runOnUiThread {
+                val v = com.slesdrafts.slengine.service.LiveOffNotice(rule.activity, width < 376, { started++ }, { closed++ })
+                v.measure(android.view.View.MeasureSpec.makeMeasureSpec(v.dp(width), android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED))
+                v.layout(0, 0, v.measuredWidth, v.measuredHeight)
+                val close = v.getChildAt(v.childCount - 1)
+                v.getChildAt(v.childCount - 2).performClick(); close.performClick()
+                assertEquals("close stays inside", true, close.right <= v.width)
+                val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+                v.draw(android.graphics.Canvas(bmp))
+                System.getenv("SLES_SHOTS")?.let { File(it, "live-aus-$l-$width.png").outputStream().use { o -> bmp.compress(Bitmap.CompressFormat.PNG, 100, o) } }
+            }
+            assertEquals(1 to 1, started to closed)
+        }
+        SlesLang.set("de")
     }
 
     @Test fun hudPick() = draft(2, 2).let { hud("hud-pick", OverlayHudState(isLiveActive = true, snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4))) }
@@ -225,7 +271,7 @@ class MainScreenShotTest {
     }
     @Test @Config(qualifiers = "w400dp-h1000dp-xhdpi") fun meNothingLeft() = shot("ich-filter-leer", own(filtered(true, true, "NITA")), "Keiner deiner Favoriten", tab = Tab.Me)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun favoritesSheet() = shot("favoriten", own(filtered(false, true, "EDGAR", "COLT")), "Meine Top 4", Panel.Favorites, tab = Tab.Me)
-    @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun liveFavorite() = shot("live-favorit", own(filtered(false, true, "EDGAR", "COLT", "BROCK")), "DEIN FAVORIT")
+    @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun liveFavorite() = shot("live-favorit", own(filtered(false, true, "EDGAR", "COLT", "BROCK")), "Dein Favorit")
     @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun liveNobodyFits() = shot("live-keiner", own(filtered(false, true, "MANDY")), "Kein Favorit passt hier")
 
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun historyEmpty() = shot("verlauf-leer", OverlayHudState(), "Beispiel testen", tab = Tab.History)
@@ -309,13 +355,13 @@ class MainScreenShotTest {
         rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
         File(out, "overlay-gross.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
-    private fun overlay(s: OverlayStyle) = shot("overlay-${s.id}", OverlayHudState(settings = SlengineSettings(overlayStyle = s, tapThrough = s == OverlayStyle.INSEL)), "Dein Overlay", tab = Tab.Overlay)
+    private fun overlay(s: OverlayStyle) = shot("overlay-${s.id}", OverlayHudState(settings = SlengineSettings(overlayStyle = s, tapThrough = s == OverlayStyle.INSEL)), "Verhalten", tab = Tab.Overlay)
     /** The notice before the first use: in every language both buttons are on the screen, on a small phone too. */
     @Test @Config(qualifiers = "w320dp-h480dp-xhdpi") fun ownRiskNotice() {
         SlesLang.load(File("src/main/assets/sprachen.json").readText())
         var lang by mutableStateOf("en"); var accepted = 0; var left = 0
         rule.setContent { SlengineTheme(lang != "de", lang) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { androidx.compose.runtime.key(lang) { OwnRiskCard({ accepted++ }, { left++ }) } } } }
-        for (l in listOf("en", "de", "fr", "uk", "ja", "ar")) {
+        for (l in listOf("en", "de", "fr", "uk", "ja", "ar", "ru")) {
             SlesLang.set(l); lang = l; rule.waitForIdle()
             rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Weiter", "Continue")).onLast().performClick()
             assertEquals("nothing without the tick", accepted, left)
@@ -331,7 +377,7 @@ class MainScreenShotTest {
             }
         }
         SlesLang.set("de")
-        assertEquals(6 to 6, accepted to left)
+        assertEquals(7 to 7, accepted to left)
     }
     @Test @Config(qualifiers = "w400dp-h640dp-xhdpi") fun termsOfUse() {
         SlesLang.load(File("src/main/assets/sprachen.json").readText()); SlesLang.set("en")

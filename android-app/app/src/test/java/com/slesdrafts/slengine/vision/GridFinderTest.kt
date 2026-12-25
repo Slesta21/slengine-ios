@@ -1,0 +1,81 @@
+package com.slesdrafts.slengine.vision
+
+import com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer
+import com.slesdrafts.slengine.vision.core.RgbaFrame
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.json.JSONObject
+
+/** Real screenshots: every brawler that is reported must really be in the cell. */
+class GridFinderTest {
+    private val json = File("src/main/assets/grid-ref.json").readText()
+    private val all = JSONObject(json).getJSONArray("p").let { p -> (0 until p.length()).map { p.getJSONObject(it).getString("k") }.toSet() }
+
+    @Before fun load() = TestAssets.loadReferences()
+
+    private fun areas(f: ArgbFrameBuffer) = DraftFrameAnalyzer().analyze(RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) }).areas!!
+
+    /** Checked by eye against the portraits. In the pick phase only those that are not darkened. */
+    private val visible = mapOf(
+        "ipad-pick-brawlball-centerstage-shellyban" to "8BIT ASH BARLEY BEA BELLE BIBI BO BONNIE BROCK BULL CARL COLETTE COLT DARRYL DYNAMIKE EDGAR ELPRIMO EMZ FRANK GALE GRIFF GROM GUS HANK JACKY JESSIE LARRYLAWRIE LOLA MAISIE MANDY MEEPLE NANI NITA PAM PEARL PENNY PIPER POCO RICO ROSA SAM SHADE STU TICK",
+        "phone-wide-pick-brawlball-centerstage" to "BONNIE BUZZ EDGAR ELPRIMO EMZ FRANK GUS JANET LOU LUMI MAX MELODIE MICO MINA MORTIS SHADE SPIKE STARRNOVA",
+        "tablet-pick-gemgrab-undermine" to "BIBI DRACO ELPRIMO",
+        "phone-portrait-ban-bounty-hideout" to "8BIT AMBER ASH BARLEY BEA BELLE BIBI BO BONNIE BROCK BULL BUZZ CARL COLETTE COLT DARRYL DYNAMIKE EDGAR ELPRIMO FRANK GALE GRIFF GROM GUS JACKY JANET JESSIE LILY LOLA LOU LUMI MANDY MAX MELODIE MICO MINA MORTIS NANI NITA PAM PENNY PIPER POCO RICO ROSA SAM SHADE SHELLY SPIKE STARRNOVA STU TICK",
+        "tablet-ban-class-brawlball-pinballdreams" to "8BIT AMBER BERRY BO BYRON CARL CHARLIE CHUCK COLETTE COLT COSMO DOUG EMZ FINX GALE GENE GLOWY GRAY GRIFF GUS JAEYONG JESSIE KIT LOU MAX MEEPLE MRP NITA OTIS PAM PENNY POCO RICO RUFFS SANDY SHELLY SIRIUS SQUEAK WENDY WILLOW ZIGGY",
+        // Without the darkened ones: SQUEAK FINX ZIGGY TARA RT MINA NAJIA.
+        "tablet-pick-class-brawlball-pinballdreams" to "8BIT AMBER BO CARL CHARLIE CHESTER CLANCY COLETTE COLT COSMO EVE GALE GENE GRIFF JESSIE LOLA LOU LUMI MEEPLE MOE MRP NITA OTIS PEARL PENNY SANDY SHELLY SIRIUS SURGE VINCE WILLOW",
+    )
+
+    @Test fun findsTheGridWithoutMistakes() {
+        for ((name, names) in visible) {
+            val there = names.split(" ").toSet()
+            val f = TestAssets.liveFrame("$name.jpg")
+            val a = areas(f)
+            val finder = GridFinder(json)
+            var out = emptyList<GridFinder.Found>()
+            repeat(4) { out = finder.find(f, a, all, emptyList()) }
+            assertEquals(name, emptySet<String>(), out.map { it.key }.toSet() - there)
+            assertTrue("$name: only ${out.size} of ${there.size}", out.size >= there.size * 0.9)
+        }
+    }
+
+    @Test fun findsNothingOnTheOpenMap() {
+        val f = TestAssets.liveFrame("tablet-map-open-brawlball-pinballdreams.jpg")
+        val a = DraftFrameAnalyzer().analyze(RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) }).areas ?: return
+        val finder = GridFinder(json)
+        repeat(4) { assertTrue(finder.find(f, a, all, emptyList()).isEmpty()) }
+    }
+
+    @Test fun framesTheCell() {
+        val f = TestAssets.liveFrame("ipad-ban-empty-gemgrab-hardrockmine.jpg")
+        val finder = GridFinder(json)
+        val a = areas(f)
+        var out = emptyList<GridFinder.Found>()
+        repeat(4) { out = finder.find(f, a, listOf("BROCK", "GALE", "BERRY"), emptyList()) }
+        for ((k, col, row) in listOf(Triple("BROCK", 0, 4), Triple("GALE", 3, 2), Triple("BERRY", 5, 4))) {
+            val c = out.first { it.key == k }.cell
+            assertEquals(k, 885 + 195.5 * col, c.x * 2000, 7.0)
+            assertEquals(k, 152 + 136.8 * row, c.y * 1335, 7.0)
+            assertEquals(k, 183.0, c.width * 2000, 7.0)
+        }
+        val gale = out.first { it.key == "GALE" }.cell
+        assertTrue("under our window", finder.find(f, a, listOf("GALE"), listOf(gale)).isEmpty())
+    }
+
+    @Test fun marksFollowTheGrid() {
+        val m = com.slesdrafts.slengine.service.FollowedMarks()
+        val r = com.slesdrafts.slengine.vision.core.NormRect(0.5, 0.5, 0.1, 0.1)
+        val area = com.slesdrafts.slengine.vision.core.NormRect(0.4, 0.2, 0.6, 0.8)
+        m.found(mapOf("GALE" to r), setOf("GALE"), 100, false)
+        assertEquals(0.4, m.at(0, 0.0, 1000, area, emptyList()).getValue("GALE").y, 1e-9)
+        assertTrue("above the grid", m.at(-250, 0.0, 1000, area, emptyList()).isEmpty())
+        assertTrue("under our window", m.at(100, 0.0, 1000, area, listOf(r)).isEmpty())
+        m.found(emptyMap(), setOf("GALE"), 100, true)
+        assertTrue(!m.isEmpty)
+        m.found(emptyMap(), setOf("GALE"), 100, false)
+        assertTrue(m.isEmpty)
+    }
+}

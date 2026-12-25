@@ -1,5 +1,8 @@
 package com.slesdrafts.slengine.ui
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,10 +37,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.slesdrafts.slengine.engine.AccountEloService
@@ -60,13 +67,13 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun Page(content: LazyListScope.() -> Unit) =
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 18.dp, 12.dp, 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+internal fun Page(gap: Dp = 26.dp, content: LazyListScope.() -> Unit) =
+    LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(12.dp, 22.dp, 12.dp, barSpace()), verticalArrangement = Arrangement.spacedBy(gap), content = content)
 
 @Composable
 internal fun PageTitle(text: String, sub: String? = null) {
     Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(text, fontSize = 32.sp, lineHeight = 36.sp, letterSpacing = (-1.2).sp, fontWeight = FontWeight.Bold)
+        Text(text, fontSize = 42.sp, lineHeight = 44.sp, letterSpacing = (-2).sp, fontWeight = FontWeight.Bold)
         if (sub != null) Text(sub, color = SlesColors.TextSecondary, fontSize = 15.sp, lineHeight = 21.sp)
     }
 }
@@ -80,14 +87,15 @@ fun HistoryPage(drafts: List<SavedDraft>, onExample: () -> Unit, onOpen: (SavedD
         if (drafts.isEmpty()) item("empty") { ActionButton(t("Beispiel testen", "Try example"), Modifier.fillMaxWidth(), Glyph.Play, onClick = onExample) }
         else item("sum") {
             val acc = drafts.mapNotNull { teamAccuracy(it.history, TeamColor.BLUE) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Stat("Drafts", drafts.size.toString(), Modifier.weight(1f))
                 Stat(t("Genauigkeit", "accuracy").replaceFirstChar { it.uppercase() }, if (acc.isEmpty()) "–" else "${Math.round(acc.average())} %", Modifier.weight(1f))
                 Stat(t("Vorn", "Ahead"), "${drafts.count { it.bluePercent > 50 }}/${drafts.size}", Modifier.weight(1f))
             }
         }
         items(drafts, key = { it.timeMs }) { d ->
-            Card(Modifier.clickable { onOpen(d) }, padding = 14.dp) {
+            Section(Modifier.clickable { onOpen(d) }) {
+                Hairline(Modifier.padding(bottom = 10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MapThumb(MapCatalog.mapForKey(d.mapKey), 34.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -99,13 +107,16 @@ fun HistoryPage(drafts: List<SavedDraft>, onExample: () -> Unit, onOpen: (SavedD
                             color = SlesColors.TextSecondary, fontSize = 12.5.sp, lineHeight = 17.sp
                         )
                     }
-                    Text("${d.bluePercent}%", color = if (d.bluePercent >= 50) SlesColors.Blue else SlesColors.Red, fontSize = 24.sp, letterSpacing = (-0.8).sp, fontWeight = FontWeight.Bold)
-                    SquareButton(Glyph.Trash, t("Löschen", "Delete"), tint = SlesColors.TextSecondary) { onDelete(d.timeMs) }
+                    Text("${d.bluePercent}%", color = if (d.bluePercent >= 50) SlesColors.Blue else SlesColors.Red, fontSize = 32.sp, letterSpacing = (-1.4).sp, fontWeight = FontWeight.Bold)
+                    val delete = t("Löschen", "Delete")
+                    Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = delete, role = Role.Button) { onDelete(d.timeMs) }.semantics { contentDescription = delete }, contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Trash, 17.dp, SlesColors.TextMuted) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    d.blue.forEach { BrawlerPortrait(it, Modifier.weight(1f), corner = 11.dp, borderColor = SlesColors.Blue) }
-                    Text("vs", color = SlesColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 2.dp))
-                    d.red.forEach { BrawlerPortrait(it, Modifier.weight(1f), corner = 11.dp, borderColor = SlesColors.Red) }
+                    val roomy = LocalConfiguration.current.screenWidthDp >= 600
+                    val cell = if (roomy) Modifier.size(64.dp) else Modifier.weight(1f)
+                    d.blue.forEach { BrawlerPortrait(it, cell, corner = 11.dp, borderColor = SlesColors.Blue) }
+                    Spacer(if (roomy) Modifier.weight(1f) else Modifier.width(8.dp))
+                    d.red.forEach { BrawlerPortrait(it, cell, corner = 11.dp, borderColor = SlesColors.Red) }
                 }
             }
         }
@@ -126,22 +137,22 @@ fun MePage(
         } else {
             item("title") { ProfileHead(account, onRefresh) }
             item("stats") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Stat("Elo", account.rankedElo?.let(::grouped) ?: "–", Modifier.weight(1f))
-                    Stat("Power 11", account.ownedP11Keys.size.toString(), Modifier.weight(1f))
+                    Stat(t("Power 11", "Power 11"), account.ownedP11Keys.size.toString(), Modifier.weight(1f))
                     Stat(t("Trophäen", "Trophies"), grouped(account.trophies), Modifier.weight(1f))
                 }
             }
         }
         item("filters") { PoolCard(state, onUpdate, onFavorites) }
         item("brawlers") {
-            Card(padding = 0.dp, gap = 0.dp) {
+            Section(gap = 0.dp) {
                 BrawlerRow(t("Favoriten", "Favorites"), t("Für „Nur Favoriten“", "For “Only favorites”"), settings.favoriteBrawlerKeys, onFavorites)
                 Hairline()
                 BrawlerRow(t("Komfort-Brawler", "Comfort brawlers"), t("Zählen bei der Pick-Note milder", "Graded more gently"), state.comfortKeys.toList(), onComfort)
             }
         }
-        if (account != null) item("off") { ActionButton(t("Profil trennen", "Disconnect profile"), Modifier.fillMaxWidth(), onClick = onDisconnect) }
+        if (account != null) item("off") { Text(t("Profil trennen", "Disconnect profile"), color = SlesColors.Red, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clickable(onClick = onDisconnect).padding(horizontal = 4.dp, vertical = 14.dp)) }
     }
 }
 
@@ -184,8 +195,8 @@ private fun PoolCard(state: OverlayHudState, onUpdate: ((SlengineSettings) -> Sl
     val p11 = state.account?.readyKeys(s.minBuffies).orEmpty()
     val favs = s.favoriteBrawlerKeys.toSet()
     val pool = PickPool.of(s, p11, favs)
-    Card(padding = 14.dp, gap = 4.dp) {
-        Text(t("Vorschläge für deinen Pick", "Suggestions for your pick"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+    Section(gap = 4.dp) {
+        SectionTitle(t("Vorschläge für deinen Pick", "Suggestions for your pick"), Modifier.padding(bottom = 4.dp))
         if (p11.isNotEmpty()) ToggleRow(t("Nur Power 11", "Only Power 11"), s.onlyPower11) { v -> onUpdate { it.copy(onlyPower11 = v) } }
         if (s.onlyPower11 && state.account?.brawlerBuffies?.isNotEmpty() == true) {
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -208,7 +219,7 @@ private fun PoolCard(state: OverlayHudState, onUpdate: ((SlengineSettings) -> Sl
             }
             Text(text, color = if (pool?.keys?.isEmpty() == true) SlesColors.Red else SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f))
             val first = pool?.keys.orEmpty().sortedByDescending { state.account?.brawlerTrophies?.get(it) ?: 0 }.take(5)
-            if (first.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) { first.forEach { BrawlerPortrait(it, size = 32.dp, corner = 10.dp, borderColor = SlesColors.Surface, borderWidth = 2.dp) } }
+            if (first.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) { first.forEach { BrawlerPortrait(it, size = 32.dp, corner = 10.dp, borderColor = SlesColors.Background, borderWidth = 2.dp) } }
         }
     }
 }
@@ -217,12 +228,12 @@ private fun grouped(v: Int): String = NumberFormat.getIntegerInstance(Locale.for
 
 @Composable
 private fun BrawlerRow(title: String, sub: String, keys: List<String>, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             Text(sub, color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 17.sp)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) { keys.take(3).forEach { BrawlerPortrait(it, size = 32.dp, corner = 10.dp, borderColor = SlesColors.Surface, borderWidth = 2.dp) } }
+        Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) { keys.take(3).forEach { BrawlerPortrait(it, size = 32.dp, corner = 10.dp, borderColor = SlesColors.Background, borderWidth = 2.dp) } }
         if (keys.size > 3) Text("+${keys.size - 3}", color = SlesColors.TextSecondary, fontSize = 13.sp)
         GlyphIcon(Glyph.Down, 16.dp, SlesColors.TextSecondary, Modifier.rotate(-90f))
     }
@@ -247,7 +258,7 @@ private fun ConnectForm(onConnect: suspend (String) -> Result<ConnectedAccount>)
             loading = false
         }
     }
-    Card(padding = 16.dp, gap = 14.dp) {
+    Section(gap = 14.dp) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SearchField(tag, "#2PP8Y9QR", Modifier.weight(1f), leading = Glyph.Person, code = true, onDone = { if (ready) go(tag) }) { tag = it.take(80); error = null }
             // A pasted tag is complete, so it connects at once.
@@ -273,42 +284,59 @@ private fun Gain(icon: Glyph, text: String) = Row(verticalAlignment = Alignment.
 
 @Composable
 private fun Stat(label: String, value: String, modifier: Modifier) {
-    Column(modifier.clip(RoundedCornerShape(13.dp)).background(SlesColors.Surface).border(1.dp, SlesColors.Hairline, RoundedCornerShape(13.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(label, color = SlesColors.TextSecondary, fontSize = 12.5.sp)
-        Text(value, fontSize = 20.sp, letterSpacing = (-0.5).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(value, fontSize = if (LocalConfiguration.current.screenWidthDp < 360) 24.sp else 30.sp, letterSpacing = (-1.3).sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
 @Composable
 fun SettingsPage(
     state: OverlayHudState, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onOpenUrl: (String) -> Unit,
+    reminderAllowed: Boolean, onReminder: (Boolean) -> Unit,
     onProfile: () -> Unit, onOverlay: () -> Unit, onLanguage: () -> Unit
 ) {
     val settings = state.settings
     val en = settings.english
     var more by rememberSaveable { mutableStateOf(false) }
-    Page {
-        item("title") { PageTitle(t("Einstellungen", "Settings")) }
+    Page(gap = 0.dp) {
+        item("title") { Box(Modifier.padding(bottom = 14.dp)) { PageTitle(t("Einstellungen", "Settings")) } }
         item("you") {
-            Card(padding = 0.dp, gap = 0.dp) {
-                LinkRow(Glyph.Person, t("Profil und Favoriten", "Profile and favorites"), state.account?.name ?: t("Noch nicht verbunden", "Not connected yet"), onProfile)
+            Section(gap = 0.dp) {
+                LinkRow(t("Profil und Favoriten", "Profile and favorites"), state.account?.name, onProfile)
                 Hairline()
-                LinkRow(Glyph.Layers, t("Overlay", "Overlay"), t(settings.overlayStyle.labelDe, settings.overlayStyle.labelEn), onOverlay)
+                LinkRow(t("Overlay", "Overlay"), t(settings.overlayStyle.labelDe, settings.overlayStyle.labelEn), onOverlay)
                 Hairline()
-                LinkRow(Glyph.Globe, t("Sprache", "Language"), SlesLang.all.firstOrNull { it.first == settings.language }?.second ?: "English", onLanguage)
+                LinkRow(t("Sprache", "Language"), SlesLang.all.firstOrNull { it.first == settings.language }?.second ?: "English", onLanguage)
+                Hairline()
+            }
+        }
+        item("reminder") {
+            val on = settings.liveReminder && reminderAllowed
+            Section(gap = 0.dp) {
+                Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onReminder).padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        GroupTitle(t("An Live erinnern", "Remind me about Live"))
+                        Text(
+                            if (settings.liveReminder && !reminderAllowed) t("Erlaube dafür in Android „Über anderen Apps einblenden“ und „Nutzungsdatenzugriff“.", "For this, allow “Display over other apps” and “Usage access” in Android.")
+                            else t("Hinweis über Brawl Stars, wenn Live aus ist. Slengine fragt nur Android, welche App offen ist.", "A notice over Brawl Stars when Live is off. Slengine only asks Android which app is open."),
+                            color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp
+                        )
+                    }
+                    Toggle(on)
+                }
+                Hairline()
             }
         }
         item("more") {
-            Card(padding = 14.dp) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable { more = !more }, verticalAlignment = Alignment.CenterVertically) {
-                    GlyphIcon(Glyph.Sliders, 20.dp, modifier = Modifier.padding(end = 12.dp))
+            Section(gap = 0.dp) {
+                Row(Modifier.fillMaxWidth().clickable { more = !more }.padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         GroupTitle(t("Genauer einstellen", "Fine-tune"))
-                        Text(t("Spieldaten, was zählt, Ränge", "Game data, what counts, ranks"), color = SlesColors.TextSecondary, fontSize = 13.sp)
                     }
                     GlyphIcon(Glyph.Down, 18.dp, SlesColors.TextSecondary, Modifier.rotate(if (more) 180f else 0f))
                 }
-                if (more) {
+                if (more) Column(Modifier.padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(t("Spieldaten", "Game data"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Segmented(listOf("Ranked + Pro", "Pro"), if (settings.model == "pro") 1 else 0, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(model = if (i == 1) "pro" else "kombi") } }
                     val names = if (en) listOf("Map strength", "Counters", "Synergies", "Pick order", "Bans", "Last-pick risk").map { L(it) }
@@ -318,6 +346,7 @@ fun SettingsPage(
                     RankRow(t("Unser Rang", "Our rank"), SlesColors.Blue, settings.rankBlue) { v -> onUpdate { it.copy(rankBlue = v) } }
                     RankRow(t("Rang der Gegner", "Enemy rank"), SlesColors.Red, settings.rankRed) { v -> onUpdate { it.copy(rankRed = v) } }
                 }
+                Hairline()
             }
         }
         item("relay") { RelayCard() }
@@ -325,12 +354,10 @@ fun SettingsPage(
             var open by rememberSaveable { mutableStateOf(false) }
             val context = androidx.compose.ui.platform.LocalContext.current
             val phone = remember { PhoneFamily.of(android.os.Build.MANUFACTURER, android.os.Build.BRAND) }
-            Card(padding = 14.dp) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 32.dp).clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
-                    GlyphIcon(Glyph.Help, 20.dp, modifier = Modifier.padding(end = 12.dp))
+            Section(gap = 0.dp) {
+                Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         GroupTitle(t("Klappt nicht?", "Not working?"))
-                        Text(t("Fenster fehlt oder verschwindet", "Window is missing or disappears"), color = SlesColors.TextSecondary, fontSize = 13.sp)
                     }
                     GlyphIcon(Glyph.Down, 18.dp, SlesColors.TextSecondary, Modifier.rotate(if (open) 180f else 0f))
                 }
@@ -350,14 +377,15 @@ fun SettingsPage(
                         runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
                     }.padding(vertical = 12.dp))
                 }
+                Hairline()
             }
         }
         item("about") {
-            Card(padding = 0.dp, gap = 0.dp) {
-                LinkRow(Glyph.Link, "slesdrafts.com", t("Meta, Pläne und deine Ranked-Auswertung", "Meta, plans and your ranked stats")) { onOpenUrl("https://slesdrafts.com") }
+            Section(gap = 0.dp) {
+                LinkRow("slesdrafts.com", null) { onOpenUrl("https://slesdrafts.com") }
                 Hairline()
                 val url = state.updateUrl
-                LinkRow(Glyph.Download, "Version ${SlesdraftsApp.versionName}", if (url != null) t("Neue Version da", "New version available") else t("Neue Versionen gibt es auf GitHub", "New versions are on GitHub")) { onOpenUrl(url ?: Updates.PAGE) }
+                LinkRow("Version ${SlesdraftsApp.versionName}", if (url != null) t("Neue Version da", "New version available") else "GitHub") { onOpenUrl(url ?: Updates.PAGE) }
             }
         }
         item("legal") {
@@ -365,7 +393,7 @@ fun SettingsPage(
                 t(
                     "Inoffizielles Fan-Projekt, nicht von Supercell unterstützt oder freigegeben. Die App kommt nicht aus dem Play Store: Du installierst und nutzt sie auf eigene Gefahr. Bildschirmbilder werden nur auf deinem Handy gelesen und nicht hochgeladen.",
                     "Unofficial fan content, not endorsed or approved by Supercell. This app does not come from the Play Store: you install and use it at your own risk. Screen images are read on your phone only and never uploaded."
-                ), color = SlesColors.TextSecondary, fontSize = 12.5.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 4.dp)
+                ), color = SlesColors.TextSecondary, fontSize = 12.5.sp, lineHeight = 18.sp, modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 22.dp)
             )
             Column(Modifier.padding(start = 4.dp, top = 16.dp, end = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 GroupTitle(t("Nutzungsbedingungen", "Terms of use"))
@@ -376,7 +404,7 @@ fun SettingsPage(
 }
 
 @Composable
-private fun GroupTitle(text: String) = Text(text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+private fun GroupTitle(text: String) = Text(text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
 
 @Composable
 private fun HelpItem(title: String, text: String) = Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -385,14 +413,11 @@ private fun HelpItem(title: String, text: String) = Column(Modifier.fillMaxWidth
 }
 
 @Composable
-private fun LinkRow(icon: Glyph, title: String, sub: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        GlyphIcon(icon, 20.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            GroupTitle(title)
-            Text(sub, color = SlesColors.TextSecondary, fontSize = 13.sp)
-        }
-        GlyphIcon(Glyph.Down, 16.dp, SlesColors.TextSecondary, Modifier.rotate(-90f))
+private fun LinkRow(title: String, value: String?, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.weight(1f)) { GroupTitle(title) }
+        if (value != null) Text(value, color = SlesColors.TextSecondary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
+        GlyphIcon(Glyph.Down, 14.dp, SlesColors.TextMuted, Modifier.rotate(-90f))
     }
 }
 

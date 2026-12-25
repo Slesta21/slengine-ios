@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import coil.Coil
 import coil.ImageLoader
 import coil.map.Mapper
+import com.slesdrafts.slengine.service.GridMark
 import com.slesdrafts.slengine.service.Pictures
 import com.slesdrafts.slengine.engine.PickPool
 import com.slesdrafts.slengine.engine.SlengineApiClient
@@ -146,7 +147,7 @@ class HudStylesTest {
         val pic = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         BitmapFactory.decodeFile(System.getenv("SLES_BACKDROP") ?: File(TestAssets.screensDir, screen).path)?.let { Canvas(pic).drawBitmap(it, null, Rect(0, 0, w, h), null) }
         val (x, y) = when (v.state.settings.overlayStyle) {
-            OverlayStyle.INSEL, OverlayStyle.KLASSISCH -> w - bmp.width - 24 to 24
+            OverlayStyle.INSEL, OverlayStyle.KLASSISCH, OverlayStyle.STRATEGE -> w - bmp.width - 24 to 24
             OverlayStyle.FUGE -> 608 to ((h - bmp.height) * .9f).toInt()
             OverlayStyle.KARTEN -> w - bmp.width - 24 to h - bmp.height - 24
             OverlayStyle.SOCKEL -> w - bmp.width - 24 to h - bmp.height
@@ -261,6 +262,11 @@ class HudStylesTest {
     @Test fun chaosRail() = chaos(OverlayStyle.FUGE, 6)
     @Test fun chaosInGame() = chaos(OverlayStyle.SPIEL, 7)
 
+    @Test fun chaosStrategist() = chaos(OverlayStyle.STRATEGE, 8)
+    @Test fun strategist() = all(OverlayStyle.STRATEGE)
+    @Test fun glass() {
+        for (style in OverlayStyle.entries) for (i in listOf(0, 3)) shot("${style.id}-glas-${states[i].first}", view(style, states[i].second.copy(settings = states[i].second.settings.copy(glass = SlengineSettings.MAX_GLASS))))
+    }
     @Test fun broadcast() = all(OverlayStyle.UEBERTRAGUNG)
     @Test fun dock() = all(OverlayStyle.SOCKEL)
     @Test fun island() = all(OverlayStyle.INSEL)
@@ -295,7 +301,7 @@ class HudStylesTest {
     @Test fun languages() {
         SlesLang.load(File("src/main/assets/sprachen.json").readText())
         try {
-            for (code in listOf("tr", "ja")) {
+            for (code in listOf("tr", "ja", "ru")) {
                 SlesLang.set(code)
                 for (style in OverlayStyle.entries.drop(1)) shot("${style.id}-$code", view(style, base(draft(2, 2), "pick", true).let { it.copy(settings = it.settings.withLanguage(code)) }))
             }
@@ -524,4 +530,43 @@ class HudStylesTest {
         v.updateState(states[0].second.let { it.copy(settings = it.settings.copy(overlayStyle = OverlayStyle.SOCKEL)) })
         assertEquals(1f, v.scale)
     }
+
+    /** The marks in the game's grid, placed by the recognition itself. */
+    @Test fun gridMarks() {
+        com.slesdrafts.slengine.vision.TestAssets.loadReferences()
+        val json = File("src/main/assets/grid-ref.json").readText()
+        for ((name, tips) in listOf(
+            "ipad-ban-empty-gemgrab-hardrockmine" to mapOf("GRIFF" to GridMark.BAN, "GALE" to GridMark.BAN, "PAM" to GridMark.BAN),
+            "phone-wide-pick-brawlball-centerstage" to mapOf("MAX" to GridMark.BEST, "LOU" to GridMark.OTHER, "EDGAR" to GridMark.OTHER, "GUS" to GridMark.OTHER)
+        )) {
+            val f = TestAssets.liveFrame("$name.jpg")
+            val a = com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer().analyze(com.slesdrafts.slengine.vision.core.RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) }).areas!!
+            val finder = com.slesdrafts.slengine.vision.GridFinder(json)
+            fun find(frame: com.slesdrafts.slengine.vision.ArgbFrameBuffer) = finder.find(frame, a, tips.keys, emptyList())
+            repeat(3) { find(f) }
+            val found = find(f)
+            assertEquals(name, tips.keys, found.map { it.key }.toSet())
+            fun paint(on: Bitmap) = Canvas(on).let { c ->
+                for (x in found) {
+                    val pad = Math.round(x.cell.width * on.width * 0.07).toInt()
+                    c.save()
+                    c.translate((x.cell.x * on.width).toFloat() - pad, (x.cell.y * on.height).toFloat() - pad)
+                    com.slesdrafts.slengine.service.GridMarks.MarkView(ctxForMarks(), com.slesdrafts.slengine.service.GridTip(tips.getValue(x.key))).drawMark(c, com.slesdrafts.slengine.service.GridTip(tips.getValue(x.key), if (tips.keys.indexOf(x.key) == 0) 1f else 1f - tips.keys.indexOf(x.key) * .4f), (x.cell.width * on.width).toFloat() + pad * 2, (x.cell.height * on.height).toFloat() + pad * 2)
+                    c.restore()
+                }
+            }
+            // The recording shows our marks too: they must not hide the brawler from the next picture.
+            val small = Bitmap.createBitmap(f.pixels, f.width, f.height, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
+            paint(small)
+            val again = com.slesdrafts.slengine.vision.ArgbFrameBuffer().also { it.width = f.width; it.height = f.height; it.pixels = IntArray(f.width * f.height).also { p -> small.getPixels(p, 0, f.width, 0, 0, f.width, f.height) } }
+            assertEquals("$name with marks", tips.keys, com.slesdrafts.slengine.vision.GridFinder(json).let { g -> repeat(3) { g.find(again, a, tips.keys, emptyList()) }; g.find(again, a, tips.keys, emptyList()) }.map { it.key }.toSet())
+            System.getenv("SLES_SHOTS")?.let { d ->
+                val big = BitmapFactory.decodeFile(File(TestAssets.screensDir, "$name.jpg").path).copy(Bitmap.Config.ARGB_8888, true)
+                paint(big)
+                File(d, "marks-$name.png").outputStream().use { big.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+        }
+    }
+
+    private fun ctxForMarks() = ApplicationProvider.getApplicationContext<Application>()
 }

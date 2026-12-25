@@ -44,6 +44,9 @@ import com.slesdrafts.slengine.model.DraftPhase
 import com.slesdrafts.slengine.model.MapCatalog
 import com.slesdrafts.slengine.relay.MirrorRelay
 import com.slesdrafts.slengine.vision.ArgbFrameBuffer
+import com.slesdrafts.slengine.vision.GridFinder
+import com.slesdrafts.slengine.vision.GridScroll
+import com.slesdrafts.slengine.vision.FrameAnalysisResult
 import com.slesdrafts.slengine.vision.DraftFrameAnalyzer
 import com.slesdrafts.slengine.vision.DraftStateTracker
 import com.slesdrafts.slengine.vision.LiveCaptureSize
@@ -81,8 +84,14 @@ class LiveOverlayService : Service() {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
 
+        private const val UNNAMED_MS = 2_500L
+        /** One picture of the screen, until a moved mark is visible. */
+        private const val DRAW_MS = 17.0
+        /** In cells of the grid. */
+        private const val MAX_AHEAD = .6
         private const val CHANNEL_ID = "slengine_live_channel"
         private const val NOTIF_ID = 47821
+        private const val ENDED_NOTIF_ID = 47824
         private const val HUD_MARGIN_DP = 12
         /** A name that could not be read this often will not be read in this draft (chosen by hand instead). */
         private const val PLAYER_TRIES = 10
@@ -147,6 +156,8 @@ class LiveOverlayService : Service() {
     private var namePhase: DraftPhase? = null
     private var lastPlayerOcrMs = 0L
     private var nonDraftStreak = 0
+    /** Since when a draft without a map is on the screen without a break; 0 = not. */
+    private var unnamedSinceMs = 0L
     /** What the last picture gave, for the state line in the log. */
     @Volatile private var lastReading = ""
     private var detectedMyBlueSlot: Int? = null
@@ -256,12 +267,15 @@ class LiveOverlayService : Service() {
             override fun onStop() {
                 mainHandler.post {
                     if (mediaProjection !== mp) return@post
+                    android.util.Log.i("SlengineLive", "Android ended the recording")
+                    tellEnded()
                     stopEverything()
                     stopSelf()
                 }
             }
         }, mainHandler)
         mediaProjection = mp
+        getSystemService(NotificationManager::class.java)?.cancel(ENDED_NOTIF_ID)
         // Without the setting only the whole screen can be recorded: our window is always in the picture.
         inPicture = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && SlengineSessionStore.state.value.settings.seeThrough) WindowInPicture() else null
         seesThrough = false
@@ -312,7 +326,10 @@ class LiveOverlayService : Service() {
                 lastRelayMs = now
                 relayFrame(img)
             }
-            val interval = pace.pictureMs(nonDraftStreak, tracker.isFinished, banScreen, tracker.currentMapInfo != null, now)
+            followGrid(img, now)
+            // While the grid scrolls, brawlers come into view: look more often, but not on a hot phone.
+            val interval = if (gridArea != null && !pace.hot && now - lastScrollMs < 500L) 90L
+                else pace.pictureMs(nonDraftStreak, tracker.isFinished, banScreen, tracker.currentMapInfo != null, now)
             if (isProcessingFrame || now - lastFrameMs < interval) {
                 img.close()
                 // This may have been the last picture for a while (Android sends none of a still screen): ask for one more.
@@ -359,8 +376,12 @@ class LiveOverlayService : Service() {
             }
 
             val width = captureW
+            val scrolled = scroll.total
+            val epoch = scroll.epoch
             visionHandler?.post {
                 try {
+                    frameScroll = scrolled
+                    frameEpoch = epoch
                     processCapturedBitmap(bitmap, width, now)
                 } catch (e: RuntimeException) {
                     // One picture that cannot be read must not end Live in the middle of a draft; the next one comes at once.
@@ -602,13 +623,16 @@ class LiveOverlayService : Service() {
             return
         }
 
-        if (matchHiding.picture(analysis.isDraftScreen && tracker.currentMapInfo != null, tracker.isFinished, nowMs, SlengineSessionStore.state.value.settings.hideInMatch)) {
+        if (matchHiding.picture(analysis.isDraftScreen && tracker.currentMapInfo != null, tracker.isFinished, nowMs, SlengineSessionStore.state.value.settings.hideInMatch, tracker.mapNamed)) {
             android.util.Log.i("SlengineLive", if (matchHiding.hidden) "window: hidden for the match" else "window: back")
             mainHandler.post { showWindows() }
         }
 
+        markGrid(analysis, nowMs)
+
         if (!analysis.isDraftScreen) {
             nonDraftStreak++
+            unnamedSinceMs = 0L
             if (nonDraftStreak == 4) pace.draftGone()
             if (nonDraftStreak == 4) android.util.Log.i("SlengineLive", "draft: lost")
             if (nonDraftStreak == 4 || nonDraftStreak == 16) keepTestFrame(nowMs)
@@ -626,8 +650,9 @@ class LiveOverlayService : Service() {
 
         // 1) Map recognition: name in the game font (website Build 867), then ML Kit OCR, then 480-dim vectors
         var mapResult: MapRecognitionResult? = null
+        val needsName = matchHiding.hidden && !tracker.mapNamed
         val ocrInterval = when {
-            tracker.currentMapInfo == null || tracker.hasPendingMapSwitch || tracker.isMapOutdated -> 550L
+            tracker.currentMapInfo == null || tracker.hasPendingMapSwitch || tracker.isMapOutdated || needsName -> 550L
             analysis.isBanPhase -> 1400L
             else -> 3200L
         }
@@ -636,7 +661,7 @@ class LiveOverlayService : Service() {
             val byName = runCatching { mapNameMatcher.match(analysis.mapNameText, analysis.modeColorHint) }.getOrNull()
             if (byName?.sure == true) mapResult = MapRecognitionResult(byName.map, byName.score, byName.map.name)
             // Reading the text is the most expensive step of all: with a known map only a check now and then.
-            val searching = tracker.currentMapInfo == null || tracker.hasPendingMapSwitch || tracker.isMapOutdated
+            val searching = tracker.currentMapInfo == null || tracker.hasPendingMapSwitch || tracker.isMapOutdated || needsName
             val ocrPause = pace.mapTextMs(searching)
             if (mapResult == null && nowMs - lastTextMs >= ocrPause) analysis.mapHeaderNormalizedRect?.let { rect ->
                 lastTextMs = nowMs
@@ -672,8 +697,11 @@ class LiveOverlayService : Service() {
         if (mapResult != null) pace.mapTried(true)
         publishAreas(analysis.areas)
         "${update?.mapKey} at ${captureW}x$captureH".let { if (it != lastRead) { lastRead = it; android.util.Log.i("SlengineLive", "reads $it, screen ${recordedScreen.first}x${recordedScreen.second}") } }
+        if (update != null) unnamedSinceMs = 0L
         val snap = update ?: run {
-            whileLive {
+            // The player search looks like a draft in single pictures: the window jumped between "waiting" and "draft detected".
+            if (unnamedSinceMs == 0L) unnamedSinceMs = nowMs
+            if (nowMs - unnamedSinceMs >= UNNAMED_MS) whileLive {
                 SlengineSessionStore.updateLiveStatus(tx("Draft erkannt · Lese Map …", "Draft detected · Reading map …"), analysis.diagnosticSummary, readingMap = true, mapUnreadable = pace.mapUnreadable)
             }
             return
@@ -714,6 +742,114 @@ class LiveOverlayService : Service() {
 
         whileLive {
             SlengineSessionStore.onLiveSnapshot(finalSnap, analysis.diagnosticSummary)
+        }
+    }
+
+    // ── Marks in the grid of the game ──
+
+    private var gridFinder: GridFinder? = null
+    private var gridMarks: GridMarks? = null
+    /** Where the grid is while a draft runs, null = nothing to follow. */
+    @Volatile private var gridArea: NormRect? = null
+
+    // Vision thread
+    private var frameScroll = 0
+    private var frameEpoch = 0
+    private var foundScroll = 0
+    private var gridTries = 0
+    private var gridAsked = emptySet<String>()
+    private var lastAnalysis: FrameAnalysisResult? = null
+
+    // Main thread
+    private val scroll = GridScroll()
+    private val followed = FollowedMarks()
+    private var gridTipsNow = emptyMap<String, GridTip>()
+    private var lastStepMs = 0L
+    private var lastScrollMs = 0L
+    /** Pixels per ms. */
+    private var scrollSpeed = 0.0
+    /** From the picture on the screen until our mark is there. */
+    private var delayMs = 0.0
+    private val settle = Runnable { scrollSpeed = 0.0; placeMarks() }
+
+    /** Main thread, every picture: moves the marks along with the grid, long before the brawlers are found again. */
+    private fun followGrid(img: android.media.Image, now: Long) {
+        val area = gridArea ?: return
+        val plane = img.planes[0]
+        val b = plane.buffer
+        val row = plane.rowStride
+        val px = plane.pixelStride
+        val epoch = scroll.epoch
+        val by = scroll.next(captureW, captureH, area, if (seesThrough) emptyList() else hudNormRects) { x, y ->
+            val o = y * row + x * px
+            ((b.get(o).toInt() and 255) * 2 + (b.get(o + 1).toInt() and 255) * 5 + (b.get(o + 2).toInt() and 255)) shr 3
+        }
+        if (scroll.epoch != epoch) followed.clear()
+        scrollSpeed = if (by == 0) 0.0 else by.toDouble() / (now - lastStepMs).coerceAtLeast(8)
+        lastStepMs = now
+        delayMs = ((System.nanoTime() - img.timestamp) / 1e6).coerceIn(0.0, 500.0) + DRAW_MS
+        if (by != 0) lastScrollMs = now
+        if (by == 0 && scroll.epoch == epoch) return
+        placeMarks()
+        // The last step brings no further picture: then the mark goes from the expected place to the measured one.
+        mainHandler.removeCallbacks(settle)
+        mainHandler.postDelayed(settle, 50L)
+    }
+
+    private fun placeMarks() {
+        val base = hudParams
+        val wm = windowManager
+        val area = gridArea
+        if (followed.isEmpty || area == null || base == null || wm == null || ownAppInFront || hudView?.visibility != View.VISIBLE) { gridMarks?.clear(); return }
+        // The picture is already a little old when it arrives.
+        val ahead = scrollSpeed * delayMs
+        val at = followed.at(scroll.total, ahead, captureH, area, hudNormRects)
+        // Too far ahead to be sure of the right brawler.
+        val cell = at.values.firstOrNull()?.let { it.height * captureH } ?: 0.0
+        if (kotlin.math.abs(ahead) > cell * MAX_AHEAD) { gridMarks?.hide(); return }
+        val s = screenSize()
+        (gridMarks ?: GridMarks(this, wm, minOf(throughAlpha, 0.8f)).also { gridMarks = it })
+            .show(at.mapNotNull { (k, r) -> gridTipsNow[k]?.let { k to (it to r) } }.toMap(), base, s.x, s.y)
+    }
+
+    /** New suggestions on a still screen: no new picture comes, the last one is still true. */
+    private fun remark(s: com.slesdrafts.slengine.model.OverlayHudState) {
+        if (gridArea == null || !s.settings.markGrid || gridTips(s) == gridTipsNow) return
+        visionHandler?.post { lastAnalysis?.let { markGrid(it, SystemClock.elapsedRealtime()) } }
+    }
+
+    /** Vision thread. */
+    private fun markGrid(analysis: FrameAnalysisResult, nowMs: Long) {
+        lastAnalysis = analysis
+        val state = SlengineSessionStore.state.value
+        val areas = analysis.areas
+        val on = state.settings.markGrid && analysis.isDraftScreen && areas != null && !ownAppInFront && !tracker.isFinished
+        if (!on || areas == null) {
+            if (gridArea != null) {
+                gridArea = null
+                mainHandler.post { followed.clear(); scroll.reset(); placeMarks() }
+            }
+            return
+        }
+        val finder = gridFinder ?: GridFinder(assets.open("grid-ref.json").bufferedReader().use { it.readText() }).also { gridFinder = it }
+        gridArea = finder.grid(areas, frameBuffer.width, frameBuffer.height)
+        val tips = gridTips(state)
+        val by = frameScroll - foundScroll
+        foundScroll = frameScroll
+        val found = if (tips.isEmpty()) emptyMap() else
+            finder.find(frameBuffer, areas, tips.keys, if (seesThrough) emptyList() else recentWindows.with(hudNormRects, nowMs), by).associate { it.key to it.cell }
+        if (by != 0 || tips.keys != gridAsked) { gridTries = 0; gridAsked = tips.keys.toSet() }
+        // Android sends no picture of a still screen: ask for a few more while the size of the grid is unknown.
+        val again = found.isEmpty() && tips.isNotEmpty() && ++gridTries < 8
+        val at = frameScroll
+        val epoch = frameEpoch
+        mainHandler.post {
+            if (gridArea == null) return@post
+            gridTipsNow = tips
+            if (scroll.epoch == epoch) followed.found(found, tips.keys, at, SystemClock.elapsedRealtime() - lastScrollMs < 300L)
+            else hudView?.invalidate()
+            if (again) hudView?.invalidate()
+            placeMarks()
         }
     }
 
@@ -957,7 +1093,7 @@ class LiveOverlayService : Service() {
         if (!hudPrefs.contains(posKey("x"))) {
             val m = dp(HUD_MARGIN_DP)
             return when (SlengineSessionStore.state.value.settings.overlayStyle) {
-                OverlayStyle.KLASSISCH, OverlayStyle.INSEL -> max(0, freeX - m) to min(freeY, m)
+                OverlayStyle.KLASSISCH, OverlayStyle.INSEL, OverlayStyle.STRATEGE -> max(0, freeX - m) to min(freeY, m)
                 OverlayStyle.UEBERTRAGUNG -> freeX to freeY
                 // The gap between the picks and the list of brawlers
                 OverlayStyle.FUGE -> min(freeX, (s.y * 0.762f).roundToInt()) to (freeY * 0.9f).roundToInt()
@@ -1056,12 +1192,13 @@ class LiveOverlayService : Service() {
             }
             SlengineSessionStore.state.collect { s ->
                 hudView?.updateState(s)
+                remark(s)
                 updateRecommendationNotification(s)
             }
         }
     }
 
-    private var ownAppInFront = false
+    @Volatile private var ownAppInFront = false
     private val matchHiding = MatchHiding()
 
     /** Puts all windows on or off the screen: off in our own app and while the match plays. */
@@ -1069,6 +1206,7 @@ class LiveOverlayService : Service() {
         val v = hudView ?: return
         val views = listOfNotNull(v, lock) + v.others.orEmpty()
         val show = !ownAppInFront && !matchHiding.hidden
+        if (!show) gridMarks?.clear()
         views.forEach { it.animate().cancel() }
         if (show || ownAppInFront || SlengineSessionStore.state.value.settings.reduceMotion) {
             if (show && v.visibility == View.GONE) v.motion.enter()
@@ -1114,6 +1252,7 @@ class LiveOverlayService : Service() {
         p.width = w
         p.height = h
         moveAnimator?.cancel()
+        gridMarks?.clear()
         draftAreas = null
         val (startX, startY) = startPosition(w, h)
         p.x = if (v.isMinimized) max(0, dm.x - w) else startX
@@ -1235,6 +1374,9 @@ class LiveOverlayService : Service() {
         mainHandler.removeCallbacks(askForPicture)
         mainHandler.removeCallbacks(logState)
         draftAreas = null
+        gridArea = null
+        mainHandler.removeCallbacks(settle)
+        followed.clear()
         hudView?.let { v ->
             v.others?.forEach { part -> runCatching { windowManager?.removeView(part) } }
             v.others = null
@@ -1244,6 +1386,8 @@ class LiveOverlayService : Service() {
             }
         }
         placeLock(false)
+        gridMarks?.clear()
+        gridMarks = null
         hudView = null
         hudNormRects = emptyList()
         partParams.clear()
@@ -1265,6 +1409,21 @@ class LiveOverlayService : Service() {
         matchHiding.show()
         analyzer.resetCache()
         SlengineSessionStore.setLiveActive(false, "")
+    }
+
+    /** Android ends the recording by itself, for example when the only recorded app is closed; the window then just vanished. */
+    private fun tellEnded() {
+        val again = Intent(this, com.slesdrafts.slengine.MainActivity::class.java).setAction(LiveReminderService.ACTION_START_LIVE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val n = NotificationCompat.Builder(this, CHANNEL_ID).setSmallIcon(com.slesdrafts.slengine.R.drawable.ic_stat_slengine)
+            .setContentTitle(tx("Live wurde beendet", "Live has ended"))
+            .setContentText(tx("Android hat die Aufnahme beendet. Tippen, um Live neu zu starten.", "Android stopped the recording. Tap to start Live again."))
+            .setContentIntent(PendingIntent.getActivity(this, 4, again, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .setAutoCancel(true).build()
+        try {
+            getSystemService(NotificationManager::class.java)?.notify(ENDED_NOTIF_ID, n)
+        } catch (_: SecurityException) {
+        }
     }
 
     private fun createNotificationChannel() {

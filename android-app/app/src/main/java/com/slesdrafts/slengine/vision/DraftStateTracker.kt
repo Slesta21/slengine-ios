@@ -95,13 +95,16 @@ class DraftStateTracker {
     /** How long the draft was off the screen before this ban phase (someone left, lobby, a fight). */
     private var awayFrames = 0
     private var banHeaderStreak = 0
+    /** A map name was read since the draft came back to the screen: the player search looks like a ban phase, but names no map. */
+    var mapNamed = false
+        private set
 
     /**
      * With picks on the board: is this ban phase a new draft? The yellow "BAN A BRAWLER" is proof. Without it, it may be
      * the "Final preparation" after the last pick, which looks the same but for the headline.
      */
     private fun isNewDraft(): Boolean = when {
-        phase == DraftPhase.FINISHED -> banHeaderStreak >= 3 || awayFrames >= 30 && banPhaseStreak >= 18
+        phase == DraftPhase.FINISHED -> banHeaderStreak >= 3 || mapNamed && awayFrames >= 30 && banPhaseStreak >= 18
         awayFrames >= 6 -> banHeaderStreak >= 3 || banPhaseStreak >= 18
         // In a running draft one picture may flicker.
         else -> banPhaseStreak >= 18
@@ -184,6 +187,7 @@ class DraftStateTracker {
 
         if (!analysis.isDraftScreen) {
             nonDraftStreak++
+            if (nonDraftStreak >= 4) { mapNamed = false; banPhaseStreak = 0 }
             // Without a map there was no draft: the red "Exit" of the player search was once read as three bans of
             // the enemy, which then stood in the real draft.
             if (nonDraftStreak >= 3 && currentMap == null) { reset(); return null }
@@ -202,7 +206,7 @@ class DraftStateTracker {
         banHeaderStreak = if (analysis.isBanPhase && analysis.hasBanHeader) banHeaderStreak + 1 else 0
         nonDraftStreak = 0
         frameMapRecognized = mapResult != null
-        if (mapResult != null) isMapOutdated = false
+        if (mapResult != null) { isMapOutdated = false; mapNamed = true }
 
         // 1) Map (instant initial lock; 2–3 frame confirmation when switching to a new map)
         if (mapResult != null) {

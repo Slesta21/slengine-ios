@@ -147,6 +147,7 @@ object SlengineApiClient {
             val pp = item.roh * 100.0
             val ratePct = Math.round(item.pg * 100.0).toInt()
             val reason = if (english) {
+                // The server only knows German and English, the app translates the rest.
                 L(String.format(Locale.US, "+%.1f pts · Enemy bans %d%%", pp, ratePct))
             } else {
                 String.format(Locale.GERMANY, "+%.1f Pkt · Gegner bannt %d%%", pp, ratePct)
@@ -493,7 +494,7 @@ object SlengineApiClient {
                     partnerKey = partner,
                     partnerName = partner?.let { BrawlerCatalog.displayName(it) },
                     instantDelta = (jetzt - sieg) * 100.0,
-                    reasons = item.optJSONArray("gr").objects().filter { it.optInt("p") == 1 }.map { it.optString("x") },
+                    reasons = item.optJSONArray("gr").objects().filter { it.optInt("p") == 1 }.map { L(it.optString("x")) },
                     counterPlaces = item.optInt("kt", 0),
                     lastPickDanger = item.optJSONObject("gefahr")?.let { g ->
                         val k = BrawlerCatalog.canonicalKey(g.optString("k"))

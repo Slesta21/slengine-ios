@@ -52,6 +52,30 @@ public class ScreenActivity extends Activity {
         show(intent);
     }
 
+    /** Moves the grid up and down like a finger does: 1.5 s of scrolling, 1.5 s of rest. */
+    private void scroll(android.graphics.Bitmap b, boolean on) {
+        if (!on) return;
+        int x = (int) (b.getWidth() * .44f), y = (int) (b.getHeight() * .115f), w = b.getWidth() - x, h = b.getHeight() - y;
+        android.graphics.Bitmap grid = android.graphics.Bitmap.createBitmap(b, x, y, w, h);
+        long start = android.os.SystemClock.uptimeMillis();
+        view.setImageDrawable(new android.graphics.drawable.BitmapDrawable(getResources(), b) {
+            @Override public void draw(android.graphics.Canvas c) {
+                super.draw(c);
+                float k = getBounds().width() / (float) b.getWidth();
+                long t = (android.os.SystemClock.uptimeMillis() - start) % 6000;
+                double part = t < 1500 ? 0 : t < 3000 ? (1 - Math.cos((t - 1500) / 1500.0 * Math.PI)) / 2 : t < 4500 ? 1 : (1 + Math.cos((t - 4500) / 1500.0 * Math.PI)) / 2;
+                c.save();
+                c.scale(k, k);
+                c.clipRect(x, y, x + w, y + h);
+                float off = (float) (part * h * -.3);
+                c.drawBitmap(grid, x, y + off, null);
+                c.drawBitmap(grid, x, y + off + h, null);
+                c.restore();
+                invalidateSelf();
+            }
+        });
+    }
+
     private void show(Intent intent) {
         String name = intent.getStringExtra("image");
         if (name == null) return;
@@ -66,7 +90,9 @@ public class ScreenActivity extends Activity {
             return;
         }
         try (InputStream in = getAssets().open(name)) {
-            view.setImageBitmap(BitmapFactory.decodeStream(in));
+            android.graphics.Bitmap b = BitmapFactory.decodeStream(in);
+            view.setImageBitmap(b);
+            scroll(b, intent.getBooleanExtra("scroll", false));
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

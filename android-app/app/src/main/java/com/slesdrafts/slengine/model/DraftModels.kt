@@ -311,7 +311,8 @@ enum class OverlayStyle(val id: String, val labelDe: String, val labelEn: String
     INSEL("insel", "Insel", "Island"),
     SOCKEL("sockel", "Sockel", "Dock"),
     FUGE("fuge", "Seitenleiste", "Side rail"),
-    SPIEL("spiel", "Im Spiel", "In game");
+    SPIEL("spiel", "Im Spiel", "In game"),
+    STRATEGE("stratege", "Stratege", "Strategist");
 
     val next get() = entries[(ordinal + 1) % entries.size]
 
@@ -381,8 +382,14 @@ data class SlengineSettings(
     val hideInMatch: Boolean = true,
     /** How much of the game shines through the window while taps go through it, in per cent. */
     val tapFade: Int = MIN_FADE,
+    /** How much of the game shines through the dark areas of the window, in per cent. Texts and pictures stay. */
+    val glass: Int = 0,
     /** Android 14+: Live may record a single app; then our window is not in the picture and hides nothing. */
     val seeThrough: Boolean = false,
+    /** Marks around the suggested brawlers in the grid of the game (`service/GridMarks`). */
+    val markGrid: Boolean = false,
+    /** A notice over Brawl Stars when Live is off (`service/LiveReminderService`). */
+    val liveReminder: Boolean = false,
     /** For slow phones: the floating window and its pictures in the app change at once, without transitions. */
     val reduceMotion: Boolean = false,
     val overlayStyle: OverlayStyle = OverlayStyle.KLASSISCH
@@ -393,6 +400,7 @@ data class SlengineSettings(
         /** Android 12+ lets a tap through a window only if at least this much shines through. */
         const val MIN_FADE = 20
         const val MAX_FADE = 70
+        const val MAX_GLASS = 40
     }
 
     fun withLanguage(code: String) = copy(english = code != "de", lang = code)
