@@ -13,15 +13,15 @@ android {
         minSdk = 26
         targetSdk = 35
         // Every CI run gets a higher version code, so a new APK installs cleanly over the old one.
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionCode = (System.getenv("SLES_VERSION") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         // 32-bit Intel phones do not exist any more; x86_64 stays for Chromebooks and the emulator test.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         versionName = "1.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
 
     signingConfigs {
-        // Fixed hobby key (not for the Play Store): keeps the signature identical across builds,
-        // so updates install directly without uninstalling first.
+        // Old hobby key, public in this repository. It stays only because installed versions know it: signing/sign.sh
+        // adds the secret key (GitHub secret ANDROID_KEY) on top. Never publish an APK with this key alone.
         create("hobby") {
             storeFile = file("slengine-hobby.jks")
             storePassword = "slengine-hobby"

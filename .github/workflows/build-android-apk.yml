@@ -83,9 +83,22 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-      - name: Rename APK
+      - name: Sign with the secret key
+        env:
+          ANDROID_KEY: ${{ secrets.ANDROID_KEY }}
         run: |
-          cp android-app/app/build/outputs/apk/release/app-release.apk Slengine.apk
+          if [ -n "$ANDROID_KEY" ]; then
+            android-app/signing/sign.sh android-app/app/build/outputs/apk/release/app-release.apk Slengine.apk
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "::error::The secret ANDROID_KEY is missing. Without it the app would go out with the public key only (see android-app/signing/README.md)."
+            exit 1
+          else
+            echo "::notice::No ANDROID_KEY: signed with the public test key only."
+            cp android-app/app/build/outputs/apk/release/app-release.apk Slengine.apk
+          fi
+
+      - name: Describe APK
+        run: |
           # The app compares this file with its own version and offers the update.
           echo "{\"code\":${{ github.run_number }},\"name\":\"1.1.${{ github.run_number }}\"}" > android.json
           ls -lh Slengine.apk
