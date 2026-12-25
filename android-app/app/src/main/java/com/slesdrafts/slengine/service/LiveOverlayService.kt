@@ -463,6 +463,7 @@ class LiveOverlayService : Service() {
         val s = screenSize()
         LiveReport.live = "screen ${s.x}x${s.y}, recording ${captureW}x$captureH, pictures ${watch.pictures}, with draft ${watch.drafts}, " +
             "last picture ${SystemClock.elapsedRealtime() - lastImageMs} ms ago, problem ${watch.problem(SystemClock.elapsedRealtime())}, map ${tracker.currentMapInfo?.key}, " +
+            "window ${if (matchHiding.hidden) "hidden for the match" else if (ownAppInFront) "behind our app" else "shown"}, draft finished ${tracker.isFinished}, " +
             "error ${watch.lastError.ifEmpty { "-" }},$windowRefused reading: $lastReading"
     }
 
