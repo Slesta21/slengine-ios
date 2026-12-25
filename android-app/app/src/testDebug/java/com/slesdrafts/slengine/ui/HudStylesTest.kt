@@ -264,6 +264,9 @@ class HudStylesTest {
 
     @Test fun chaosStrategist() = chaos(OverlayStyle.STRATEGE, 8)
     @Test fun strategist() = all(OverlayStyle.STRATEGE)
+    @Test fun glass() {
+        for (style in OverlayStyle.entries) for (i in listOf(0, 3)) shot("${style.id}-glas-${states[i].first}", view(style, states[i].second.copy(settings = states[i].second.settings.copy(glass = SlengineSettings.MAX_GLASS))))
+    }
     @Test fun broadcast() = all(OverlayStyle.UEBERTRAGUNG)
     @Test fun dock() = all(OverlayStyle.SOCKEL)
     @Test fun island() = all(OverlayStyle.INSEL)
@@ -548,7 +551,7 @@ class HudStylesTest {
                     val pad = Math.round(x.cell.width * on.width * 0.07).toInt()
                     c.save()
                     c.translate((x.cell.x * on.width).toFloat() - pad, (x.cell.y * on.height).toFloat() - pad)
-                    com.slesdrafts.slengine.service.GridMarks.MarkView(ctxForMarks(), tips.getValue(x.key)).drawMark(c, tips.getValue(x.key), (x.cell.width * on.width).toFloat() + pad * 2, (x.cell.height * on.height).toFloat() + pad * 2)
+                    com.slesdrafts.slengine.service.GridMarks.MarkView(ctxForMarks(), com.slesdrafts.slengine.service.GridTip(tips.getValue(x.key))).drawMark(c, com.slesdrafts.slengine.service.GridTip(tips.getValue(x.key), if (tips.keys.indexOf(x.key) == 0) 1f else 1f - tips.keys.indexOf(x.key) * .4f), (x.cell.width * on.width).toFloat() + pad * 2, (x.cell.height * on.height).toFloat() + pad * 2)
                     c.restore()
                 }
             }

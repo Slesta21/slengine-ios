@@ -133,12 +133,15 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                     Hairline()
                     SwitchRow(t("Im Match ausblenden", "Hide during the match"), t("Nach dem Draft verschwindet das Overlay und kommt beim nächsten zurück.", "After the draft the overlay disappears and comes back with the next one."), settings.hideInMatch, Tag.Recommended) { v -> onUpdate { it.copy(hideInMatch = v) } }
                     Hairline()
+                    Text(t("Durchsichtiger Hintergrund", "See-through background"), fontSize = 15.sp, color = SlesColors.TextPrimary, modifier = Modifier.padding(top = 14.dp))
+                    FadeRow(settings.glass, t("Hintergrund", "Background"), 0..SlengineSettings.MAX_GLASS) { v -> onUpdate { it.copy(glass = v) }; demo = null }
+                    Hairline()
                     SwitchRow(t("Durchtippen", "Tap through"), t("Tipper gehen durch das Fenster ins Spiel. Zum Bedienen auf das Schloss am Fenster tippen.", "Taps go through the window into the game. To use the window, tap its lock."), settings.tapThrough, Tag.Recommended) { v ->
                         onUpdate { it.copy(tapThrough = v) }; play(v, PreviewScene.Tap)
                     }
-                    if (settings.tapThrough) FadeRow(settings.tapFade) { v -> onUpdate { it.copy(tapFade = v) }; play(true, PreviewScene.Tap) }
+                    if (settings.tapThrough) FadeRow(settings.tapFade, t("Transparenz", "Transparency"), SlengineSettings.MIN_FADE..SlengineSettings.MAX_FADE) { v -> onUpdate { it.copy(tapFade = v) }; play(true, PreviewScene.Tap) }
                     Hairline()
-                    SwitchRow(t("Im Spiel markieren", "Mark in the game"), t("Rahmen um die Vorschläge in der Auswahl. Weiß: bester Pick, türkise Ecken: Alternativen, orange mit X: Ban.", "Frames around the suggestions in the selection. White: best pick, turquoise corners: alternatives, orange with an X: ban."), settings.markGrid, Tag.Trial) { v -> onUpdate { it.copy(markGrid = v) } }
+                    SwitchRow(t("Im Spiel markieren", "Mark in the game"), t("Rahmen um die Vorschläge in der Auswahl. Weiß: bester Pick, türkise Ecken: Alternativen, orange mit X: Ban. Je kräftiger, desto besser.", "Frames around the suggestions in the selection. White: best pick, turquoise corners: alternatives, orange with an X: ban. The stronger, the better."), settings.markGrid, Tag.Trial) { v -> onUpdate { it.copy(markGrid = v) } }
                     if (Build.VERSION.SDK_INT >= 34) {
                         Hairline()
                         SwitchRow(
@@ -191,15 +194,14 @@ private fun SizeCard(style: OverlayStyle, scale: Float, covered: Int, onMove: (F
         color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
 }
 
-/** How much of the game shines through the window while taps go through it. */
+/** How much of the game shines through the window. */
 @Composable
-private fun FadeRow(fade: Int, onSet: (Int) -> Unit) = Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-    val label = t("Transparenz", "Transparency")
+private fun FadeRow(fade: Int, label: String, range: IntRange, onSet: (Int) -> Unit) = Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
     var at by remember(fade) { mutableIntStateOf(fade) }
     Text(label, fontSize = 13.5.sp, color = SlesColors.TextSecondary, maxLines = 1)
     Slider(
         at.toFloat(), { v -> val n = Math.round(v / 5) * 5; if (n != at) { at = n; onSet(n) } }, Modifier.weight(1f).semantics { contentDescription = label },
-        valueRange = SlengineSettings.MIN_FADE.toFloat()..SlengineSettings.MAX_FADE.toFloat(),
+        valueRange = range.first.toFloat()..range.last.toFloat(),
         colors = SliderDefaults.colors(thumbColor = SlesColors.TextPrimary, activeTrackColor = SlesColors.TextPrimary, inactiveTrackColor = SlesColors.Hairline),
     )
     Text("$at %", fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.width(46.dp))

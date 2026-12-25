@@ -42,7 +42,17 @@ class GridFinder(json: String) {
         }
     }
 
-    fun find(f: ArgbFrameBuffer, areas: DraftAreas, keys: Collection<String>, covered: List<NormRect>): List<Found> {
+    /** The part of the picture in which the grid scrolls, below the name of the mode. */
+    fun grid(areas: DraftAreas, w: Int, h: Int): NormRect? {
+        val p0 = areas.picks.firstOrNull()?.firstOrNull() ?: return null
+        val k = p0.width * w / 208.0
+        val x = (p0.x + (LEFT - 16) * k / w).coerceIn(0.0, 1.0)
+        val y = (p0.y + (HEAD - 156) * k / h).coerceIn(0.0, 1.0)
+        return NormRect(x, y, 1 - x, 1 - y)
+    }
+
+    /** [by]: how far the grid was scrolled since the last call, in pixels. */
+    fun find(f: ArgbFrameBuffer, areas: DraftAreas, keys: Collection<String>, covered: List<NormRect>, by: Int = 0): List<Found> {
         val wanted = refs.filter { it.key in keys }
         val p0 = areas.picks.firstOrNull()?.firstOrNull() ?: return emptyList()
         if (wanted.isEmpty() || f.width < 64 || f.height < 64) return emptyList()
@@ -56,11 +66,12 @@ class GridFinder(json: String) {
         val sizes = if (unit > 0) listOf(unit) else listOf(SIZES[turn % SIZES.size], SIZES[(turn + 1) % SIZES.size]).also { turn += 2 }
         val best = HashMap<String, Pair<Ref, Spot>>()
         // On a still grid a look at the old places is enough; the whole grid is searched for the rest, every second time.
-        if (unit > 0) for (ref in wanted) at[ref]?.let { old ->
+        if (unit > 0) for (ref in wanted) at[ref]?.let { Spot(it.x, it.y + by, it.size, it.score) }?.let { old ->
             if (old.x < area.w && old.y < area.h) area.sample(old.x, old.y, old.size)?.let { v -> dot(ref.full, v).let { if (it > SURE + 0.02f) best[ref.key] = ref to Spot(old.x, old.y, old.size, it) } }
         }
         val rest = wanted.filter { it.key !in best }
-        val moved = rest.any { it in at }
+        val moved = by != 0 || rest.any { it in at } || rest.any { it.key !in asked }
+        asked = keys.toSet()
         if (rest.isNotEmpty() && (moved || unit == 0.0 || skipped)) for (s in sizes) for ((ref, spot) in area.search(rest, s * k)) {
             val fine = area.refine(ref, spot)
             if (fine.score > (best[ref.key]?.second?.score ?: 0f)) best[ref.key] = ref to fine
@@ -84,6 +95,7 @@ class GridFinder(json: String) {
 
     private var missed = 0
     private var skipped = true
+    private var asked = emptySet<String>()
     private val at = HashMap<Ref, Spot>()
 
     /** The right part of the picture with running sums, so that the average of any box costs the same. */
@@ -116,24 +128,24 @@ class GridFinder(json: String) {
             return (s[y1 * n + x1] - s[y0 * n + x1] - s[y1 * n + x0] + s[y0 * n + x0]).toFloat() / ((x1 - x0) * (y1 - y0))
         }
 
-        /** The two best places of every brawler, on every second pixel and with rough pictures. */
+        /** The two best places of every brawler, on every fourth pixel and with rough pictures. */
         fun search(wanted: List<Ref>, size: Double): List<Pair<Ref, Spot>> {
             val bw = max(2, (size * FACE_W / RW).roundToInt())
             val bh = max(2, (size * FACE_H / RH).roundToInt())
-            val gw = (w - bw) / 2
-            val gh = (h - bh) / 2
-            val ox = IntArray(RW) { (it * size * FACE_W / RW / 2).roundToInt() }
-            val oy = IntArray(RH) { (it * size * FACE_H / RH / 2).roundToInt() }
+            val gw = (w - bw) / GAP
+            val gh = (h - bh) / GAP
+            val ox = IntArray(RW) { (it * size * FACE_W / RW / GAP).roundToInt() }
+            val oy = IntArray(RH) { (it * size * FACE_H / RH / GAP).roundToInt() }
             val nx = gw - ox.last()
             val ny = gh - oy.last()
             if (nx <= 0 || ny <= 0) return emptyList()
             val g = FloatArray(gw * gh * 3)
-            for (y in 0 until gh) for (x in 0 until gw) for (c in 0..2) g[(y * gw + x) * 3 + c] = box(c, x * 2, y * 2, x * 2 + bw, y * 2 + bh)
+            for (y in 0 until gh) for (x in 0 until gw) for (c in 0..2) g[(y * gw + x) * 3 + c] = box(c, x * GAP, y * GAP, x * GAP + bw, y * GAP + bh)
             val at = IntArray(RW * RH) { (oy[it / RW] * gw + ox[it % RW]) * 3 }
             val v = FloatArray(at.size * 3)
             val first = arrayOfNulls<Spot>(wanted.size)
             val second = arrayOfNulls<Spot>(wanted.size)
-            for (y in 0 until ny) for (x in 0 until nx) {
+            for (y in 0 until ny step STEP) for (x in 0 until nx step STEP) {
                 val base = (y * gw + x) * 3
                 for (i in at.indices) { val j = base + at[i]; v[i * 3] = g[j]; v[i * 3 + 1] = g[j + 1]; v[i * 3 + 2] = g[j + 2] }
                 if (normalize(v) == 0f) continue
@@ -141,8 +153,8 @@ class GridFinder(json: String) {
                     val s = dot(wanted[i].rough, v)
                     val a = first[i]
                     if (s < ROUGH || (second[i] != null && s <= second[i]!!.score)) continue
-                    val px = x * 2 - size * FACE_X
-                    val py = y * 2 - size * FACE_Y
+                    val px = x * GAP - size * FACE_X
+                    val py = y * GAP - size * FACE_Y
                     val spot = Spot(px, py, size, s)
                     val near = a != null && abs(a.x - px) + abs(a.y - py) < size * 0.3
                     if (a == null || s > a.score) { if (!near) second[i] = a; first[i] = spot } else if (!near) second[i] = spot
@@ -200,8 +212,12 @@ class GridFinder(json: String) {
         const val CELL_H = 0.947
         const val LEFT = 760
         const val TOP = 90
+        const val HEAD = 125
+        /** Raster of the averages, and how many of its steps lie between two places of the first look; [Area.refine] finds the exact one. */
+        const val GAP = 2
+        const val STEP = 2
         val SIZES = listOf(132.0, 124.0, 116.0, 140.0, 108.0, 148.0)
-        const val ROUGH = 0.6f
+        const val ROUGH = 0.5f
         const val SURE = 0.8f
         const val MARGIN = 0.08f
         // Ban phase about 0.77, darkened about 0.37.

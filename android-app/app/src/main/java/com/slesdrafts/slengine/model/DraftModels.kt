@@ -382,6 +382,8 @@ data class SlengineSettings(
     val hideInMatch: Boolean = true,
     /** How much of the game shines through the window while taps go through it, in per cent. */
     val tapFade: Int = MIN_FADE,
+    /** How much of the game shines through the dark areas of the window, in per cent. Texts and pictures stay. */
+    val glass: Int = 0,
     /** Android 14+: Live may record a single app; then our window is not in the picture and hides nothing. */
     val seeThrough: Boolean = false,
     /** Marks around the suggested brawlers in the grid of the game (`service/GridMarks`). */
@@ -398,6 +400,7 @@ data class SlengineSettings(
         /** Android 12+ lets a tap through a window only if at least this much shines through. */
         const val MIN_FADE = 20
         const val MAX_FADE = 70
+        const val MAX_GLASS = 40
     }
 
     fun withLanguage(code: String) = copy(english = code != "de", lang = code)

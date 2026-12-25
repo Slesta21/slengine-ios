@@ -137,9 +137,11 @@ class FloatingHudView(
         val k = unit()
         canvas.save()
         canvas.translate(-part.left.toFloat(), -part.top.toFloat())
-        motion.play(canvas, w, h, k) {
-            it.scale(k, k)
-            styles.draw(it, w / k, h / k)
+        glass(canvas) {
+            motion.play(canvas, w, h, k) {
+                it.scale(k, k)
+                styles.draw(it, w / k, h / k)
+            }
         }
         canvas.restore()
         // In the largest of the windows; the look "In game" has no size of its own.
@@ -785,6 +787,25 @@ class FloatingHudView(
         drawMoveButton(canvas, cx + bw / 2f, top + dp(94f), dp(30f))
     }
 
+    private var glassOf = 0
+    private val glassPaint = Paint()
+
+    /** Makes only what is dark translucent, whatever the look draws: texts and pictures stay solid. */
+    private fun glass(canvas: Canvas, draw: () -> Unit) {
+        val g = state.settings.glass
+        if (g <= 0) return draw()
+        if (g != glassOf) {
+            glassOf = g
+            glassPaint.colorFilter = android.graphics.ColorMatrixColorFilter(floatArrayOf(
+                1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f,
+                1.2f, 2.4f, .8f, 1f - g / 100f, -45f,
+            ))
+        }
+        val n = canvas.saveLayer(null, glassPaint)
+        draw()
+        canvas.restoreToCount(n)
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
@@ -800,7 +821,7 @@ class FloatingHudView(
             drawPart(canvas, 0)
             return
         }
-        motion.play(canvas, width, height, dp(1f)) { drawClassic(it, w, h) }
+        glass(canvas) { motion.play(canvas, width, height, dp(1f)) { drawClassic(it, w, h) } }
         drawSize(canvas, w, h)
     }
 

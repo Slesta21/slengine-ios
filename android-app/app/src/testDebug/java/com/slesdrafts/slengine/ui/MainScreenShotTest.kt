@@ -160,6 +160,7 @@ class MainScreenShotTest {
 
     @Test fun polish() = live("pl", "%")
     @Test fun japanese() = live("ja", "%")
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun japaneseOverlay() = language("ja") { shot("overlay-ja", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("ja")), "オーバーレイ", tab = Tab.Overlay) }
     @Test fun arabic() = live("ar", "%")
     @Test fun russian() = live("ru", "%")
     @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun russianSettings() = language("ru") { shot("einst-ru", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("ru")), "Русский", tab = Tab.Settings) }

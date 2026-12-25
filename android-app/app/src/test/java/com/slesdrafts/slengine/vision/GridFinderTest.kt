@@ -65,11 +65,17 @@ class GridFinderTest {
         assertTrue("under our window", finder.find(f, a, listOf("GALE"), listOf(gale)).isEmpty())
     }
 
-    @Test fun marksNeedTwoPicturesAtOnePlace() {
-        val m = com.slesdrafts.slengine.service.SteadyMarks()
+    @Test fun marksFollowTheGrid() {
+        val m = com.slesdrafts.slengine.service.FollowedMarks()
         val r = com.slesdrafts.slengine.vision.core.NormRect(0.5, 0.5, 0.1, 0.1)
-        assertTrue(m.next(mapOf("GALE" to r)).isEmpty())
-        assertEquals(1, m.next(mapOf("GALE" to r)).size)
-        assertTrue("scrolled", m.next(mapOf("GALE" to r.copy(y = 0.55))).isEmpty())
+        val area = com.slesdrafts.slengine.vision.core.NormRect(0.4, 0.2, 0.6, 0.8)
+        m.found(mapOf("GALE" to r), setOf("GALE"), 100, false)
+        assertEquals(0.4, m.at(0, 0.0, 1000, area, emptyList()).getValue("GALE").y, 1e-9)
+        assertTrue("above the grid", m.at(-250, 0.0, 1000, area, emptyList()).isEmpty())
+        assertTrue("under our window", m.at(100, 0.0, 1000, area, listOf(r)).isEmpty())
+        m.found(emptyMap(), setOf("GALE"), 100, true)
+        assertTrue(!m.isEmpty)
+        m.found(emptyMap(), setOf("GALE"), 100, false)
+        assertTrue(m.isEmpty)
     }
 }
