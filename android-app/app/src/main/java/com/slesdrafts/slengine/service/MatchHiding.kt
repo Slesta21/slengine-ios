@@ -11,6 +11,7 @@ class MatchHiding {
     private var seen = false
     private var goneSince = -1L
     private var back = 0
+    private var backSince = 0L
 
     /** For every picture that was read; [draft]: a draft on a known map, [complete]: all picks known, [named]: the map
      * name was read since the draft came back. A fight can look like a draft, but names no map. True when [hidden] changed. */
@@ -20,7 +21,9 @@ class MatchHiding {
             seen = true
             goneSince = -1L
             // One odd picture in the middle of a fight must not bring it back.
-            if (++back >= 2 && named) hidden = false
+            if (++back == 1) backSince = nowMs
+            // No fight looks like a draft for this long: a name that cannot be read must not hide the whole draft.
+            if (back >= 2 && (named || nowMs - backSince >= UNNAMED_MS)) hidden = false
             return hidden != before
         }
         back = 0
@@ -44,5 +47,6 @@ class MatchHiding {
     companion object {
         /** Long enough to read the result, and to look at a profile in the middle of a draft. */
         const val HIDE_MS = 6_000L
+        const val UNNAMED_MS = 12_000L
     }
 }

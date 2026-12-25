@@ -141,7 +141,7 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                     }
                     if (settings.tapThrough) FadeRow(settings.tapFade, t("Transparenz", "Transparency"), SlengineSettings.MIN_FADE..SlengineSettings.MAX_FADE) { v -> onUpdate { it.copy(tapFade = v) }; play(true, PreviewScene.Tap) }
                     Hairline()
-                    SwitchRow(t("Im Spiel markieren", "Mark in the game"), t("Rahmen um die Vorschläge in der Auswahl. Weiß: bester Pick, türkise Ecken: Alternativen, orange mit X: Ban. Je kräftiger, desto besser.", "Frames around the suggestions in the selection. White: best pick, turquoise corners: alternatives, orange with an X: ban. The stronger, the better."), settings.markGrid, Tag.Trial) { v -> onUpdate { it.copy(markGrid = v) } }
+                    SwitchRow(t("Im Spiel markieren", "Mark in the game"), t("Rahmen um die Vorschläge in der Auswahl. Weiß: bester Pick, türkise Ecken: Alternativen, orange: Ban. 1 ist der beste; je dicker, desto besser.", "Frames around the suggestions in the selection. White: best pick, turquoise corners: alternatives, orange: ban. 1 is the best one; the thicker, the better."), settings.markGrid, Tag.Trial) { v -> onUpdate { it.copy(markGrid = v) } }
                     if (Build.VERSION.SDK_INT >= 34) {
                         Hairline()
                         SwitchRow(

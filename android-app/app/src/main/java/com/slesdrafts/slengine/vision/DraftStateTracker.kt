@@ -53,6 +53,8 @@ class DraftStateTracker {
     private var nonDraftStreak = 0
     private var banPhaseStreak = 0
     private var emptyBoardStreak = 0
+    /** Pictures in a row with an open pick although the draft was finished. */
+    private var openBoardStreak = 0
     /** Frames in a row a pick was locked in the game but no brawler could be read. */
     private val unreadStreak = IntArray(6)
     /** The own place in the blue team (0..2), once it is known. */
@@ -104,7 +106,7 @@ class DraftStateTracker {
      * the "Final preparation" after the last pick, which looks the same but for the headline.
      */
     private fun isNewDraft(): Boolean = when {
-        phase == DraftPhase.FINISHED -> banHeaderStreak >= 3 || mapNamed && awayFrames >= 30 && banPhaseStreak >= 18
+        phase == DraftPhase.FINISHED -> banHeaderStreak >= 3 || mapNamed && awayFrames >= MATCH_FRAMES && banPhaseStreak >= 18
         awayFrames >= 6 -> banHeaderStreak >= 3 || banPhaseStreak >= 18
         // In a running draft one picture may flicker.
         else -> banPhaseStreak >= 18
@@ -158,6 +160,7 @@ class DraftStateTracker {
         nonDraftStreak = 0
         banPhaseStreak = 0
         emptyBoardStreak = 0
+        openBoardStreak = 0
     }
 
     private fun clearSlots() {
@@ -187,6 +190,7 @@ class DraftStateTracker {
 
         if (!analysis.isDraftScreen) {
             nonDraftStreak++
+            openBoardStreak = 0
             if (nonDraftStreak >= 4) { mapNamed = false; banPhaseStreak = 0 }
             // Without a map there was no draft: the red "Exit" of the player search was once read as three bans of
             // the enemy, which then stood in the real draft.
@@ -291,12 +295,18 @@ class DraftStateTracker {
             }
         } else if (analysis.isPickPhase) {
             banPhaseStreak = 0
-            awayFrames = 0
-            // A finished draft is frozen (prep / loadout frames drop the checkmarks).
+            // A finished draft is frozen (prep / loadout frames drop the checkmarks), until a match was played and the
+            // picks are open again: whoever missed the bans of the next draft would keep the old result for good.
             if (phase == DraftPhase.FINISHED && !immediate) {
-                enforceUniqueness()
-                return buildSnapshotIfMapReady()
+                val open = analysis.picks.size == 6 && analysis.picks.count { it.isEmpty && !it.isHidden } >= 1
+                openBoardStreak = if (open) openBoardStreak + 1 else 0
+                if (!mapNamed || awayFrames < MATCH_FRAMES || openBoardStreak < 4) {
+                    enforceUniqueness()
+                    return buildSnapshotIfMapReady()
+                }
+                resetForNewDraft(currentMap)
             }
+            awayFrames = 0
             // 20 sustained empty-board frames before resetting incomplete locked picks.
             if (!immediate && hasLockedPicks() && analysis.picks.size == 6 && analysis.picks.all { it.isEmpty }) {
                 emptyBoardStreak++
@@ -390,8 +400,14 @@ class DraftStateTracker {
         banHeaderStreak = 0
         banPhaseStreak = 0
         emptyBoardStreak = 0
+        openBoardStreak = 0
         nonDraftStreak = 0
         phase = DraftPhase.BAN
+    }
+
+    private companion object {
+        /** The draft was away at least this long: a match was played, not only the preparation before it. */
+        const val MATCH_FRAMES = 30
     }
 
     private fun pushVote(map: HashMap<String, MutableList<Vote>>, id: String, key: String, score: Float): List<Vote> {

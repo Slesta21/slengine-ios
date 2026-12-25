@@ -19,12 +19,15 @@ import kotlin.math.roundToInt
 
 /**
  * Marks around the suggested brawlers in the game's own grid. The shape says what is meant, not only the colour:
- * full frame = best pick, corners = other picks, frame with a cross = ban. No colour of a rarity.
+ * full frame = best pick, corners = other picks, frame with a number = ban. No colour of a rarity.
  */
 enum class GridMark { BEST, OTHER, BAN }
 
-/** [strength]: 0..1, how good the suggestion is next to the best one; a better one gets a stronger mark. */
-data class GridTip(val mark: GridMark, val strength: Float = 1f)
+/** [strength]: 0..1, how good the suggestion is next to the best one; a better one gets a stronger mark. [rank]: 1 = first. */
+data class GridTip(val mark: GridMark, val strength: Float = 1f, val rank: Int = 1)
+
+/** Never as strong as the one before it: with close scores the order has to stay visible too. */
+private fun capped(strength: Double, rank: Int, step: Float) = strength.toFloat().coerceIn(0f, 1f - (rank - 1) * step)
 
 /** What to mark now. Only the player's own team: nobody should take a tip for the enemy as their own. */
 fun gridTips(s: OverlayHudState): Map<String, GridTip> {
@@ -34,14 +37,14 @@ fun gridTips(s: OverlayHudState): Map<String, GridTip> {
     if (snap.phase == DraftPhase.BAN) {
         val top = e.bans.firstOrNull()?.score ?: 0.0
         e.bans.take(3).forEachIndexed { i, b ->
-            out[BrawlerCatalog.canonicalKey(b.key)] = GridTip(GridMark.BAN, if (top > 0) (b.score / top).toFloat().coerceIn(0f, 1f) else 1f - i * .3f)
+            out[BrawlerCatalog.canonicalKey(b.key)] = GridTip(GridMark.BAN, capped(if (top > 0) b.score / top else 1.0, i + 1, .4f), i + 1)
         }
     } else if (snap.phase == DraftPhase.PICK && snap.currentTurnTeam == TeamColor.BLUE && e.activeTeam == TeamColor.BLUE) {
         val best = e.picks.firstOrNull() ?: return out
         listOfNotNull(best.key, best.partnerKey).forEach { out[BrawlerCatalog.canonicalKey(it)] = GridTip(GridMark.BEST) }
         // The points shown in the window: what the alternative costs.
-        e.picks.drop(1).take(3).forEach { p ->
-            val tip = GridTip(GridMark.OTHER, (1 - (best.winChance - p.winChance) / WEAK).toFloat().coerceIn(0f, 1f))
+        e.picks.drop(1).take(3).forEachIndexed { i, p ->
+            val tip = GridTip(GridMark.OTHER, capped(1 - (best.winChance - p.winChance) / WEAK, i + 2, .28f), i + 2)
             listOfNotNull(p.key, p.partnerKey).forEach { out.putIfAbsent(BrawlerCatalog.canonicalKey(it), tip) }
         }
     }
@@ -121,7 +124,7 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
         shown.clear()
     }
 
-    private companion object { const val PAD = 0.07f }
+    private companion object { const val PAD = 0.13f }
 
     @SuppressLint("ViewConstructor")
     class MarkView(context: Context, tip: GridTip) : View(context) {
@@ -140,47 +143,53 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
             // Everything in shares of the cell, so it looks the same on every screen.
             val cell = w / (1f + 2 * PAD)
             val u = cell / 183f
-            // Width and colour both follow the strength; the dark outline keeps a faint mark visible.
-            val t = .55f + .55f * tip.strength
-            val shade = ((.5f + .5f * tip.strength) * 255).toInt() shl 24 or 0xFFFFFF
+            // The colour always stays bright: a faint one turns brown or grey on the portraits. Width and glow show the strength.
+            val line = 5f + 9f * tip.strength
             val m = cell * PAD
-            fun frame(out: Float, line: Float, color: Int) {
-                val i = m - (out - line / 2) * u
-                p.style = Paint.Style.STROKE; p.strokeWidth = line * u; p.color = color; p.strokeCap = Paint.Cap.BUTT; p.strokeJoin = Paint.Join.MITER
-                c.drawRoundRect(RectF(i, i, w - i, h - i), 10 * u, 10 * u, p)
+            p.strokeJoin = Paint.Join.ROUND
+            fun stroke(width: Float, color: Int, cap: Paint.Cap, draw: () -> Unit) {
+                p.style = Paint.Style.STROKE; p.strokeWidth = width * u; p.color = color; p.strokeCap = cap
+                draw()
             }
-            fun corners(out: Float, line: Float, len: Float, color: Int) {
-                val i = m - (out - line / 2) * u
-                val l = len * u
-                p.style = Paint.Style.STROKE; p.strokeWidth = line * u; p.color = color; p.strokeCap = Paint.Cap.SQUARE; p.strokeJoin = Paint.Join.MITER
+            val i = m - (8f - line / 2) * u
+            fun frame() = c.drawRoundRect(RectF(i, i, w - i, h - i), 10 * u, 10 * u, p)
+            fun corners() {
+                val l = (24f + 20f * tip.strength) * u
                 path.reset()
                 for ((x, sx) in listOf(i to 1f, w - i to -1f)) for ((y, sy) in listOf(i to 1f, h - i to -1f)) {
                     path.moveTo(x + sx * l, y); path.lineTo(x, y); path.lineTo(x, y + sy * l)
                 }
                 c.drawPath(path, p)
             }
-            when (tip.mark) {
-                GridMark.BEST -> { frame(10f, 16f, INK); frame(8f, 10f, WHITE) }
-                GridMark.OTHER -> { corners(7f + 2 * t, 5f + 8 * t, 38f, INK); corners(7f, 8f * t, 38f, TURQUOISE and shade) }
-                GridMark.BAN -> {
-                    frame(7f + 2 * t, 5f + 8 * t, INK); frame(7f, 8f * t, ORANGE and shade)
-                    // At the bottom right: the face to the left of it has to stay readable for the next picture.
-                    val x = w - m - 24 * u
-                    val y = h - m - 22 * u
-                    p.style = Paint.Style.FILL; p.color = INK; c.drawCircle(x, y, 23 * u, p)
-                    p.color = ORANGE and shade; c.drawCircle(x, y, 19 * u, p)
-                    p.style = Paint.Style.STROKE; p.color = INK; p.strokeWidth = 5.5f * u; p.strokeCap = Paint.Cap.ROUND
-                    val q = 8 * u
-                    c.drawLine(x - q, y - q, x + q, y + q, p); c.drawLine(x - q, y + q, x + q, y - q, p)
-                }
+            val color = when (tip.mark) { GridMark.BEST -> WHITE; GridMark.OTHER -> TURQUOISE; GridMark.BAN -> ORANGE }
+            val cap = if (tip.mark == GridMark.OTHER) Paint.Cap.SQUARE else Paint.Cap.BUTT
+            val shape = if (tip.mark == GridMark.OTHER) ::corners else ::frame
+            val glow = ((tip.strength - .3f) / .7f).coerceIn(0f, 1f)
+            // Outwards only: a tint on the face would hide the brawler from the next picture.
+            if (glow > 0f) {
+                c.save()
+                c.clipOutRect(i, i, w - i, h - i)
+                for (k in 3 downTo 1) stroke(line + 6 + 7 * k, ((70 * glow).toInt() shl 24) or (color and 0xFFFFFF), cap) { shape() }
+                c.restore()
             }
+            stroke(line + 5, INK, cap) { shape() }
+            stroke(line, color, cap) { shape() }
+            if (tip.mark == GridMark.BEST) return
+            // At the bottom right: the face to the left of it has to stay readable for the next picture.
+            val r = (18f + 5f * tip.strength) * u
+            val x = w - m - r + 1 * u
+            val y = h - m - r + 1 * u
+            p.style = Paint.Style.FILL; p.color = INK; c.drawCircle(x, y, r + 4 * u, p)
+            p.color = color; c.drawCircle(x, y, r, p)
+            p.color = INK; p.textSize = r * 1.5f; p.textAlign = Paint.Align.CENTER; p.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            c.drawText(tip.rank.toString(), x, y - (p.ascent() + p.descent()) / 2, p)
         }
 
         private companion object {
             const val INK = 0xFF0C0C0E.toInt()
             const val WHITE = 0xFFFFFFFF.toInt()
-            const val TURQUOISE = 0xFF00F0D7.toInt()
-            const val ORANGE = 0xFFFF7A00.toInt()
+            const val TURQUOISE = 0xFF00FFE0.toInt()
+            const val ORANGE = 0xFFFF6A00.toInt()
         }
     }
 }

@@ -548,10 +548,12 @@ class HudStylesTest {
             assertEquals(name, tips.keys, found.map { it.key }.toSet())
             fun paint(on: Bitmap) = Canvas(on).let { c ->
                 for (x in found) {
-                    val pad = Math.round(x.cell.width * on.width * 0.07).toInt()
+                    val pad = Math.round(x.cell.width * on.width * 0.13).toInt()
                     c.save()
                     c.translate((x.cell.x * on.width).toFloat() - pad, (x.cell.y * on.height).toFloat() - pad)
-                    com.slesdrafts.slengine.service.GridMarks.MarkView(ctxForMarks(), com.slesdrafts.slengine.service.GridTip(tips.getValue(x.key))).drawMark(c, com.slesdrafts.slengine.service.GridTip(tips.getValue(x.key), if (tips.keys.indexOf(x.key) == 0) 1f else 1f - tips.keys.indexOf(x.key) * .4f), (x.cell.width * on.width).toFloat() + pad * 2, (x.cell.height * on.height).toFloat() + pad * 2)
+                    val i = tips.keys.indexOf(x.key)
+                    val tip = com.slesdrafts.slengine.service.GridTip(tips.getValue(x.key), 1f - i * (if (tips.getValue(x.key) == GridMark.BAN) .4f else .28f), i + 1)
+                    com.slesdrafts.slengine.service.GridMarks.MarkView(ctxForMarks(), tip).drawMark(c, tip, (x.cell.width * on.width).toFloat() + pad * 2, (x.cell.height * on.height).toFloat() + pad * 2)
                     c.restore()
                 }
             }
