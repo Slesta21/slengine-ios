@@ -11,12 +11,13 @@ class GridScrollTest {
     private val area = NormRect(0.44, 0.13, 0.56, 0.87)
 
     /** The mark of an old place and our window lie over the grid like on the phone. */
-    private fun luma(f: ArgbFrameBuffer, by: Int, mark: Int) = GridScroll.Luma { x, y ->
+    private fun luma(f: ArgbFrameBuffer, by: Int, mark: Int, dx: Int = 0) = GridScroll.Luma { x, y ->
         val top = (area.y * f.height).toInt()
+        val left = (area.x * f.width).toInt()
         val n = f.height - top
         val p = if (y - top in mark..mark + 60 && x in 600..700 && (x < 604 || x > 696 || y - top < mark + 4 || y - top > mark + 56)) -1
             else if (y > f.height * .7 && x > f.width * .7) 0x202020
-            else f.pixels[(top + Math.floorMod(y - top - by, n)) * f.width + x]
+            else f.pixels[(top + Math.floorMod(y - top - by, n)) * f.width + left + Math.floorMod(x - left - dx, f.width - left)]
         ((p shr 16 and 255) * 2 + (p shr 8 and 255) * 5 + (p and 255)) shr 3
     }
 
@@ -34,7 +35,23 @@ class GridScrollTest {
                 assertEquals("$name $step", step, s.next(f.width, f.height, area, window, luma(f, at, 100 + old % 90)))
             }
             assertEquals(at, s.total)
+            assertEquals(0, s.totalX)
             assertEquals(0, s.epoch)
+        }
+    }
+
+    @Test fun followsHorizontalSwipesWithAFixedWindow() {
+        for (name in listOf("tablet-pick-class-brawlball-pinballdreams", "phone-wide-pick-brawlball-centerstage")) {
+            val f = TestAssets.liveFrame("$name.jpg")
+            val s = GridScroll()
+            val window = listOf(NormRect(.7, .7, .3, .3))
+            var x = 0
+            for (step in listOf(0, -2, -8, -35, -110, -62, 0, 1, 20, 89, 0, 0)) {
+                x += step
+                assertEquals(0, s.next(f.width, f.height, area, window, luma(f, 0, 100, x)))
+                assertEquals("$name $step", x, s.totalX)
+                assertEquals(0, s.epoch)
+            }
         }
     }
 

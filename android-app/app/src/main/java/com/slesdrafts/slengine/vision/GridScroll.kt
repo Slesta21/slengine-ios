@@ -5,7 +5,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * How far the grid was scrolled since the last picture, from a few columns of brightness. Far cheaper than finding the
+ * How far the grid was scrolled since the last picture, from a few rows and columns of brightness. Far cheaper than finding the
  * brawlers again, so it runs on every picture and the marks can follow the grid. One thread only.
  */
 class GridScroll {
@@ -15,60 +15,102 @@ class GridScroll {
     /** Sum of all steps, in pixels; positive = the grid moved down. */
     var total = 0
         private set
+    var totalX = 0
+        private set
     /** Changes whenever the grid was lost: places from before are worth nothing then. */
     var epoch = 0
         private set
-    private var last = ShortArray(0)
-    private var now = ShortArray(0)
-    private var lastRough = ShortArray(0)
-    private var rough = ShortArray(0)
-    private var rows = 0
+    private val vertical = Axis(false)
+    private val horizontal = Axis(true)
     private var had = false
 
     fun reset() { had = false; epoch++ }
 
-    /** [area]: the grid, [covered]: our own windows, which do not scroll. All as shares of the picture. */
+    /** Returns the vertical step. Only one axis of the grid can scroll at a time. */
     fun next(w: Int, h: Int, area: NormRect, covered: List<NormRect>, luma: Luma): Int {
         val x0 = (area.x * w).roundToInt()
         val y0 = (area.y * h).roundToInt()
-        val n = ((area.y + area.height).coerceAtMost(1.0) * h).toInt() - y0
-        val step = ((area.x + area.width).coerceAtMost(1.0) * w - x0) / COLS
-        if (n < 80 || step < 1) { reset(); return 0 }
-        if (n != rows) { rows = n; last = ShortArray(n * COLS); now = ShortArray(n * COLS); lastRough = ShortArray(n / R * COLS); rough = ShortArray(n / R * COLS); had = false }
-        for (c in 0 until COLS) {
-            val x = (x0 + (c + .5) * step).toInt()
-            for (y in 0 until n) now[y * COLS + c] = luma.at(x, y + y0).toShort()
-            for (r in covered) if (x >= r.x * w - 2 && x <= (r.x + r.width) * w + 2) {
-                for (y in ((r.y * h).toInt() - 2 - y0).coerceAtLeast(0)..(((r.y + r.height) * h).toInt() + 2 - y0).coerceAtMost(n - 1)) now[y * COLS + c] = -1
-            }
-            for (y in 0 until n / R) {
-                var s = 0
-                for (i in 0 until R) { val v = now[(y * R + i) * COLS + c]; if (v < 0) { s = -1; break }; s += v }
-                rough[y * COLS + c] = if (s < 0) -1 else (s / R).toShort()
-            }
-        }
-        var by = 0
-        if (had) {
-            val still = cost(last, now, n, 0, 1)
-            if (still > STILL) {
-                val m = n / R
-                var best = 0
-                var low = Float.MAX_VALUE
-                for (d in -(m * 2 / 5)..(m * 2 / 5)) cost(lastRough, rough, m, d, 1).let { if (it < low) { low = it; best = d } }
-                var fine = Float.MAX_VALUE
-                for (d in best * R - R..best * R + R) cost(last, now, n, d, 2).let { if (it < fine) { fine = it; by = d } }
-                if (fine > still * CLEARLY) { by = 0; fine = still }
-                if (fine > LOST) { by = 0; epoch++ }
-            }
-        }
-        total += by
+        val nx = ((area.x + area.width).coerceAtMost(1.0) * w).toInt() - x0
+        val ny = ((area.y + area.height).coerceAtMost(1.0) * h).toInt() - y0
+        if (nx < 80 || ny < 80) { reset(); return 0 }
+        if (had && (nx != horizontal.size || ny != vertical.size)) reset()
+        vertical.read(x0, y0, nx, ny, w, h, covered, luma)
+        horizontal.read(y0, x0, ny, nx, h, w, covered, luma)
+        val first = !had
         had = true
-        last = now.also { now = last }
-        lastRough = rough.also { rough = lastRough }
-        return by
+        if (first) return 0
+        val dy = vertical.measure()
+        val dx = horizontal.measure()
+        if (minOf(vertical.error, horizontal.error) > LOST) {
+            epoch++
+            return 0
+        }
+        if (dx != 0 && (dy == 0 || horizontal.error < vertical.error) && horizontal.error <= LOST) {
+            totalX += dx
+            return 0
+        }
+        if (vertical.error > LOST) return 0
+        total += dy
+        return dy
     }
 
-    /** Mean difference if [b] is [a] moved down by [d]. Cut off, so that the marks and other things that stand still weigh little. */
+    private inner class Axis(private val across: Boolean) {
+        var size = 0
+        var error = 0f
+        private var last = ShortArray(0)
+        private var now = ShortArray(0)
+        private var lastRough = ShortArray(0)
+        private var rough = ShortArray(0)
+
+        fun read(x0: Int, y0: Int, span: Int, n: Int, w: Int, h: Int, covered: List<NormRect>, luma: Luma) {
+            if (size != n) {
+                size = n
+                last = ShortArray(n * COLS); now = ShortArray(n * COLS)
+                lastRough = ShortArray(n / R * COLS); rough = ShortArray(n / R * COLS)
+            }
+            last = now.also { now = last }
+            lastRough = rough.also { rough = lastRough }
+            for (c in 0 until COLS) {
+                val x = x0 + (2 * c + 1) * span / (2 * COLS)
+                for (y in 0 until n) now[y * COLS + c] = (if (across) luma.at(y + y0, x) else luma.at(x, y + y0)).toShort()
+                for (r in covered) {
+                    val start = if (across) r.y else r.x
+                    val end = start + if (across) r.height else r.width
+                    if (x < start * w - 2 || x > end * w + 2) continue
+                    val low = if (across) r.x else r.y
+                    val high = low + if (across) r.width else r.height
+                    for (y in maxOf(0, (low * h).toInt() - 2 - y0)..minOf(n - 1, (high * h).toInt() + 2 - y0)) now[y * COLS + c] = -1
+                }
+                for (y in 0 until n / R) {
+                    var s = 0
+                    for (i in 0 until R) { val v = now[(y * R + i) * COLS + c]; if (v < 0) { s = -1; break }; s += v }
+                    rough[y * COLS + c] = if (s < 0) -1 else (s / R).toShort()
+                }
+            }
+        }
+
+        fun measure(): Int {
+            val still = cost(last, now, size, 0, 1)
+            error = still
+            if (still <= STILL || still == Float.MAX_VALUE) return 0
+            val m = size / R
+            var best = 0
+            var low = Float.MAX_VALUE
+            for (d in -(m * 2 / 5)..(m * 2 / 5)) {
+                val v = cost(lastRough, rough, m, d, 3)
+                if (v < low) { low = v; best = d }
+            }
+            var by = 0
+            for (d in best * R - R..best * R + R) {
+                val v = cost(last, now, size, d, 2)
+                if (v < error) { error = v; by = d }
+            }
+            if (error > still * CLEARLY) { error = still; return 0 }
+            return by
+        }
+    }
+
+    /** Mean difference along the sampled axis, capped so that fixed elements weigh little. */
     private fun cost(a: ShortArray, b: ShortArray, n: Int, d: Int, every: Int): Float {
         var sum = 0
         var count = 0
@@ -88,7 +130,7 @@ class GridScroll {
     }
 
     private companion object {
-        const val COLS = 40
+        const val COLS = 12
         const val R = 4
         const val STILL = 1.2f
         const val CLEARLY = .8f

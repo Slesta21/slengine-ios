@@ -183,9 +183,10 @@ fun teamAccuracy(history: List<PickHistoryEntry>, team: TeamColor): Int? {
 }
 
 /** `lvPkt`: "+4,2", "\u22122,1", "\u00b10,0". [value] is a win chance difference (0.042). */
-fun formatPoints(value: Double, english: Boolean): String {
+fun formatPoints(value: Double, english: Boolean, compact: Boolean = false): String {
     val r = Math.round(value * 1000.0) / 10.0
     val sign = if (r > 0) "+" else if (r < 0) "\u2212" else "\u00b1"
+    if (compact && kotlin.math.abs(r) >= 10) return sign + Math.round(kotlin.math.abs(r))
     val s = String.format(java.util.Locale.US, "%.1f", kotlin.math.abs(r))
     return sign + if (english) s else s.replace('.', ',')
 }

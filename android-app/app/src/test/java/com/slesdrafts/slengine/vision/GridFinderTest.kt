@@ -78,4 +78,29 @@ class GridFinderTest {
         m.found(emptyMap(), setOf("GALE"), 100, false)
         assertTrue(m.isEmpty)
     }
+
+    @Test fun horizontalMotionUsesTheCaptureWidth() {
+        val m = com.slesdrafts.slengine.service.FollowedMarks()
+        val cell = com.slesdrafts.slengine.vision.core.NormRect(.6, .5, .1, .1)
+        val area = com.slesdrafts.slengine.vision.core.NormRect(.4, .2, .6, .8)
+        m.found(mapOf("GALE" to cell), setOf("GALE"), 0, true, 100)
+        val moved = m.at(0, .0, 670, area, emptyList(), 20, -20.0, 1000).getValue("GALE")
+        assertEquals(.5, moved.x, 1e-9)
+        assertEquals(cell.y, moved.y, 1e-9)
+        assertTrue(m.at(0, .0, 670, area, emptyList(), -200, .0, 1000).isEmpty())
+    }
+
+    @Test fun reusedCaptureDoesNotKeepMarksAfterPixelsOrRecommendationsChange() {
+        val f = TestAssets.liveFrame("ipad-ban-empty-gemgrab-hardrockmine.jpg")
+        val finder = GridFinder(json)
+        val a = areas(f)
+        fun visible(key: String) = finder.find(f, a, listOf(key), emptyList()).single().key
+        repeat(3) { assertEquals("GALE", visible("GALE")) }
+        assertEquals("GRIFF", visible("GRIFF"))
+        val original = f.pixels.clone()
+        f.pixels.fill(0)
+        repeat(18) { assertTrue(finder.find(f, a, listOf("GRIFF"), emptyList()).isEmpty()) }
+        original.copyInto(f.pixels)
+        assertEquals("GRIFF", visible("GRIFF"))
+    }
 }

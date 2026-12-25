@@ -1153,15 +1153,8 @@ class FloatingHudView(
     private val cElevated = Color.parseColor("#FF181818")
 
     /** iOS `SlengineAnalytics.formatPoints`: "+2,3" / "−1,0" / "±0,0" (points = chance × 100). */
-    internal fun formatPoints(value: Double): String {
-        val rounded = Math.round(value * 1000.0) / 10.0
-        val sign = if (rounded > 0.05) "+" else if (rounded < -0.05) "\u2212" else "\u00B1"
-        val absV = kotlin.math.abs(rounded)
-        // iOS `shortPoints`: two or more integer digits without decimals ("+14").
-        if (absV >= 9.95) return sign + Math.round(absV)
-        val txt = String.format(java.util.Locale.US, "%.1f", absV)
-        return sign + if (state.settings.english) txt else txt.replace('.', ',')
-    }
+    internal fun formatPoints(value: Double): String =
+        com.slesdrafts.slengine.model.formatPoints(value, state.settings.english, compact = true)
 
     private fun card(canvas: Canvas, r: RectF, radius: Float, fill: Int, stroke: Int) {
         fillPaint.color = fill
