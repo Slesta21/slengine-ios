@@ -436,7 +436,7 @@ private fun TurnLine(state: OverlayHudState, snap: DraftSnapshot, eval: Slengine
     Row(Modifier.padding(horizontal = 4.dp).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                if (banTurn) "Ban ${minOf(6, snap.bans.size + 1)}/6" else "Pick ${snap.totalPicks + 1}/6",
+                if (banTurn) "Ban ${minOf(6, snap.bans.size + 1)}/6".let { t(it, it) } else "Pick ${snap.totalPicks + 1}/6".let { t(it, it) },
                 color = if (banTurn) SlesColors.TextPrimary else if (turn == TeamColor.RED) SlesColors.Red else SlesColors.Blue, fontSize = 22.sp, letterSpacing = (-0.6).sp, fontWeight = FontWeight.Bold, maxLines = 1
             )
             Text(
@@ -543,7 +543,7 @@ private fun Suggestions(state: OverlayHudState, snap: DraftSnapshot, eval: Sleng
     Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
         val hasFilters = state.account?.ownedP11Keys?.isNotEmpty() == true || state.settings.favoriteBrawlerKeys.isNotEmpty()
         if (hasFilters && snap.phase != DraftPhase.BAN) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (state.account?.ownedP11Keys?.isNotEmpty() == true) Pill("Power 11", state.settings.onlyPower11) { SlengineSessionStore.updateSettings { it.copy(onlyPower11 = !it.onlyPower11) } }
+            if (state.account?.ownedP11Keys?.isNotEmpty() == true) Pill(t("Power 11", "Power 11"), state.settings.onlyPower11) { SlengineSessionStore.updateSettings { it.copy(onlyPower11 = !it.onlyPower11) } }
             if (state.settings.favoriteBrawlerKeys.isNotEmpty()) Pill(t("Favoriten", "Favorites"), state.settings.onlyFavorites) { SlengineSessionStore.updateSettings { it.copy(onlyFavorites = !it.onlyFavorites) } }
         }
         if (best == null) {
@@ -698,7 +698,7 @@ private fun Matchups(eval: SlengineEvaluation, snap: DraftSnapshot) {
     val narrow = LocalConfiguration.current.screenWidthDp < 360
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionTitle("Matchups")
+            SectionTitle(t("Matchups", "Matchups"))
             Text(t("Punkte je Duell", "Points per duel"), color = SlesColors.TextMuted, fontSize = 12.5.sp)
         }
         for (own in snap.bluePicks.map(BrawlerCatalog::canonicalKey)) {

@@ -144,12 +144,18 @@ class MainScreenShotTest {
     @Test fun polish() = live("pl", "%")
     @Test fun japanese() = live("ja", "%")
     @Test fun arabic() = live("ar", "%")
+    @Test fun russian() = live("ru", "%")
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun russianSettings() = language("ru") { shot("einst-ru", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("ru")), "Русский", tab = Tab.Settings) }
     @Test fun spanishStart() = language("es") { shot("start-es", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("es")), "Manual") }
     @Test fun ukrainianSettings() = language("uk") { shot("einst-uk", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("uk")), "Українська", tab = Tab.Settings) }
 
     @Test fun hudTurkish() = language("tr") {
         val d = draft(2, 2)
         hud("hud-tr", OverlayHudState(isLiveActive = true, snapshot = d, evaluation = eval("pick", d, true), pickHistory = history.take(4), settings = SlengineSettings().withLanguage("tr")))
+    }
+    @Test fun hudRussian() = language("ru") {
+        val d = draft(2, 2)
+        hud("hud-ru", OverlayHudState(isLiveActive = true, snapshot = d, evaluation = eval("pick", d, true), pickHistory = history.take(4), settings = SlengineSettings().withLanguage("ru")))
     }
 
     @Test fun ban() {
@@ -180,7 +186,7 @@ class MainScreenShotTest {
     /** The notice over the game: both buttons work, and it fits a small phone held upright in the longest language. */
     @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun liveOffNotice() {
         SlesLang.load(File("src/main/assets/sprachen.json").readText())
-        for (l in listOf("de", "en", "it", "uk", "fr")) for (width in listOf(420, 296)) {
+        for (l in listOf("de", "en", "it", "uk", "fr", "ru")) for (width in listOf(420, 296)) {
             SlesLang.set(l)
             var started = 0; var closed = 0
             rule.runOnUiThread {
@@ -336,7 +342,7 @@ class MainScreenShotTest {
         SlesLang.load(File("src/main/assets/sprachen.json").readText())
         var lang by mutableStateOf("en"); var accepted = 0; var left = 0
         rule.setContent { SlengineTheme(lang != "de", lang) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { androidx.compose.runtime.key(lang) { OwnRiskCard({ accepted++ }, { left++ }) } } } }
-        for (l in listOf("en", "de", "fr", "uk", "ja", "ar")) {
+        for (l in listOf("en", "de", "fr", "uk", "ja", "ar", "ru")) {
             SlesLang.set(l); lang = l; rule.waitForIdle()
             rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Weiter", "Continue")).onLast().performClick()
             assertEquals("nothing without the tick", accepted, left)
@@ -352,7 +358,7 @@ class MainScreenShotTest {
             }
         }
         SlesLang.set("de")
-        assertEquals(6 to 6, accepted to left)
+        assertEquals(7 to 7, accepted to left)
     }
     @Test @Config(qualifiers = "w400dp-h640dp-xhdpi") fun termsOfUse() {
         SlesLang.load(File("src/main/assets/sprachen.json").readText()); SlesLang.set("en")

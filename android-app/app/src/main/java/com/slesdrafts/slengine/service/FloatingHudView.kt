@@ -993,7 +993,7 @@ class FloatingHudView(
                 append(when (snap.phase) {
                     DraftPhase.BAN -> ""
                     DraftPhase.FINISHED -> if (eng) L("Draft done") else "Draft fertig"
-                    else -> "Pick ${minOf(6, snap.totalPicks + 1)}/6"
+                    else -> L("Pick ${minOf(6, snap.totalPicks + 1)}/6")
                 })
                 if (com.slesdrafts.slengine.engine.SlesdraftsApp.isPaused) append(" · PAUSE")
                 append(" · ")

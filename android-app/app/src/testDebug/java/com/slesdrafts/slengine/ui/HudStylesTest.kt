@@ -295,7 +295,7 @@ class HudStylesTest {
     @Test fun languages() {
         SlesLang.load(File("src/main/assets/sprachen.json").readText())
         try {
-            for (code in listOf("tr", "ja")) {
+            for (code in listOf("tr", "ja", "ru")) {
                 SlesLang.set(code)
                 for (style in OverlayStyle.entries.drop(1)) shot("${style.id}-$code", view(style, base(draft(2, 2), "pick", true).let { it.copy(settings = it.settings.withLanguage(code)) }))
             }

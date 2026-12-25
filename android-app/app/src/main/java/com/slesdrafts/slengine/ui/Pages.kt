@@ -133,7 +133,7 @@ fun MePage(
             item("stats") {
                 Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Stat("Elo", account.rankedElo?.let(::grouped) ?: "–", Modifier.weight(1f))
-                    Stat("Power 11", account.ownedP11Keys.size.toString(), Modifier.weight(1f))
+                    Stat(t("Power 11", "Power 11"), account.ownedP11Keys.size.toString(), Modifier.weight(1f))
                     Stat(t("Trophäen", "Trophies"), grouped(account.trophies), Modifier.weight(1f))
                 }
             }

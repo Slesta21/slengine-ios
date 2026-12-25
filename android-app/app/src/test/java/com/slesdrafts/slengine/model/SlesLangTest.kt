@@ -32,6 +32,17 @@ class SlesLangTest {
         assertEquals("5分後に再試行。", L("Retrying in 5 min."))
     }
 
+    /** The server answers in German or English only, the app translates its reasons. */
+    @Test fun reasonsFromTheServer() {
+        SlesLang.set("ru")
+        assertEquals("против Max · типичный ответ", L("vs Max · typical answer"))
+        assertEquals("с El Primo", L("with El Primo"))
+        assertEquals("часто берут", L("picked a lot"))
+        SlesLang.set("it")
+        assertEquals("contro Berry", L("vs Berry"))
+        assertEquals("+2.1 pt · Il nemico banna 40%", L("+2.1 pts · Enemy bans 40%"))
+    }
+
     @Test fun germanAndEnglishStayAsWritten() {
         SlesLang.set("en"); assertEquals("Best", L("Best"))
         SlesLang.set("es"); SlesLang.set("en"); assertEquals("Best", L("Best"))

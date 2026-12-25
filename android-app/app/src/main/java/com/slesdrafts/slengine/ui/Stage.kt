@@ -107,7 +107,7 @@ fun DraftStage(
                     badge, color = SlesColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).border(1.dp, SlesColors.HairlineStrong, CircleShape).padding(horizontal = 11.dp, vertical = 6.dp)
                 )
-                if (onFirstPick != null) Segmented(listOf("First", "Last"), if (snap.firstPick == TeamColor.BLUE) 0 else 1, Modifier.width(118.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(13.dp)), 40.dp) {
+                if (onFirstPick != null) Segmented(listOf(t("First", "First"), t("Last", "Last")), if (snap.firstPick == TeamColor.BLUE) 0 else 1, Modifier.width(118.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(13.dp)), 40.dp) {
                     onFirstPick(if (it == 0) TeamColor.BLUE else TeamColor.RED)
                 }
             }
