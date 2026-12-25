@@ -149,13 +149,15 @@ object SlengineApiClient {
         p11Keys: Set<String> = emptySet(),
         favoriteKeys: Set<String> = emptySet()
     ): SlengineEvaluation = withContext(Dispatchers.IO) {
+        val activeTeam = draft.currentTurnTeam
+        // The lists themselves are part of the key: with their size alone, swapping one favourite kept the old answer.
+        val pool = PickPool.of(settings, p11Keys, favoriteKeys)?.takeIf { PickPool.appliesTo(draft, activeTeam) }
         val cacheKey = buildString {
-            append(draft.changeSignature)
+            append(draft.changeSignature).append(draft.myBlueSlot)
             append("|").append(settings.model).append(settings.factors).append(settings.language)
             append("|").append(settings.rankBlue).append(":").append(settings.rankRed)
             append("|").append(settings.language)
-            append("|").append(settings.onlyPower11).append(":").append(p11Keys.size)
-            append("|").append(settings.onlyFavorites).append(":").append(favoriteKeys.size)
+            append("|").append(pool)
         }
         val now = System.currentTimeMillis()
         evalCache[cacheKey]?.let { hit ->
@@ -166,9 +168,8 @@ object SlengineApiClient {
             loadBanPlansIfNeeded()
         }
 
-        val activeTeam = draft.currentTurnTeam
         val activeSide = if (activeTeam == TeamColor.RED) "b" else "a"
-        val root = fetchGet(getUrl(draft, activeSide, settings))
+        val root = fetchGet(getUrl(draft, activeSide, settings, pool?.askFor.orEmpty()))
         val result = parseGetResponse(root, draft, activeTeam, settings, p11Keys, favoriteKeys)
 
         if (evalCache.size > 32) evalCache.clear()
@@ -181,7 +182,7 @@ object SlengineApiClient {
      * (Build 816): `bs-slengine?map&erst&a&b&bans&seite&ra&rb&modell&stil&fak&n&voll=1`.
      * It answers with chance, vorschlaege (sieg, jetzt, linie), sicher and matchups.
      */
-    internal fun getUrl(draft: DraftSnapshot, side: String, settings: SlengineSettings): String {
+    internal fun getUrl(draft: DraftSnapshot, side: String, settings: SlengineSettings, alsoRate: List<String> = emptyList()): String {
         val url = StringBuilder(ENGINE_URL)
         fun q(name: String, value: String) {
             url.append(if (url.contains('?')) '&' else '?')
@@ -200,6 +201,7 @@ object SlengineApiClient {
         q("fak", settings.factors)
         q("n", "40")
         q("voll", "1")
+        if (alsoRate.isNotEmpty()) q("auch", alsoRate.joinToString(","))
         q("lang", if (settings.english) "en" else "de")
         return url.toString()
     }
@@ -245,49 +247,42 @@ object SlengineApiClient {
         var picks: List<PickRecommendation> = emptyList()
         var p11LostPoints: Double? = null
         var p11SkippedBest: String? = null
+        val pool = PickPool.of(settings, p11Keys, favoriteKeys)?.takeIf { PickPool.appliesTo(draft, activeTeam) }
+        var poolMissed = false
 
         if (draft.totalPicks < 6) {
             val fullMeta = extractRecommendations(
                 entry = JSONObject().put("v", root.optJSONArray("vorschlaege") ?: JSONArray()),
-                limit = 60,
+                limit = 100,
                 activeSide = activeSide,
                 isDoublePick = draft.isDoublePickTurn,
                 usedKeys = usedKeys
             )
             var working = fullMeta
 
-            // Turn-aware personal P11 / Favorites filter (ONLY on YOUR own pick turn when slot is known!)
-            val wantP11 = settings.onlyPower11 && p11Keys.isNotEmpty()
-            val wantFav = settings.onlyFavorites && favoriteKeys.isNotEmpty()
-            val isPersonalTurn = (activeTeam == TeamColor.BLUE) && (draft.myBlueSlot == null || draft.isMyOwnPickTurn)
-
-            if ((wantP11 || wantFav) && isPersonalTurn) {
-                val allowedPool = when {
-                    wantP11 && wantFav -> {
-                        val inter = p11Keys.intersect(favoriteKeys)
-                        if (inter.isEmpty()) favoriteKeys else inter
-                    }
-                    wantFav -> favoriteKeys
-                    else -> p11Keys
-                }
-                val bestOverall = fullMeta.firstOrNull()
-                val filteredOnly = fullMeta.filter { BrawlerCatalog.canonicalKey(it.key) in allowedPool }
-                if (bestOverall != null && filteredOnly.isNotEmpty() && bestOverall.key != filteredOnly.first().key) {
-                    val diff = ((bestOverall.winChance - filteredOnly.first().winChance) * 100.0).coerceAtLeast(0.0)
-                    if (diff >= 0.3) {
-                        p11LostPoints = diff
-                        p11SkippedBest = bestOverall.displayName
+            if (pool != null) {
+                val own = fullMeta.filter { it.key in pool.keys }
+                val best = fullMeta.firstOrNull()
+                if (own.isEmpty()) {
+                    // Nothing in the window would leave the player alone while the timer runs: best of all, clearly marked.
+                    poolMissed = fullMeta.isNotEmpty()
+                } else {
+                    working = own
+                    if (best != null && best.key != own.first().key) {
+                        val diff = ((best.winChance - own.first().winChance) * 100.0).coerceAtLeast(0.0)
+                        if (diff >= 0.3) {
+                            p11LostPoints = diff
+                            p11SkippedBest = best.displayName
+                        }
                     }
                 }
-                // iOS 33e9be4: strict, even when empty (no silent fallback to the full meta under a "P11" label).
-                working = filteredOnly
             }
 
             // Official `lvPaare` Duo-Pick pairing at Picks 2+3 and Picks 4+5
             if (draft.isDoublePickTurn && activeTeam != null) {
                 val teamPicks = if (activeTeam == TeamColor.BLUE) draft.bluePicks else draft.redPicks
                 val isFP = activeTeam == draft.firstPick
-                val partnerPool = if (isPersonalTurn && (wantP11 || wantFav) && draft.myBlueSlot != null) {
+                val partnerPool = if (pool != null && draft.myBlueSlot != null) {
                     fullMeta
                 } else {
                     working
@@ -312,7 +307,9 @@ object SlengineApiClient {
             matchups = extractMatchups(mu, activeSide),
             dangerWarning = extractThreat(mu, usedKeys),
             p11LostWinPoints = p11LostPoints,
-            p11SkippedBestName = p11SkippedBest
+            p11SkippedBestName = p11SkippedBest,
+            pool = pool,
+            poolMissed = poolMissed
         )
     }
 

@@ -99,13 +99,13 @@ struct HudModel: Equatable {
                 m.title = english ? L("\(map) · Calculating …") : "\(map) · Rechne …"
                 m.calculating = true
             } else {
-                m.title = p.onlyP11Active || p.onlyFavoritesActive == true ? tx("Kein P11/Favorit passt", "No P11/favourite fits") : map
+                m.title = map
                 m.sub = p.statusText
             }
             return m
         }
         let name = p.topPickName ?? BrawlerCatalog.displayName(for: key)
-        let reason = p.topPickReasons.first ?? ""
+        let reason = (p.filterMissed == true ? p.pool?.missedText(english: english) : nil) ?? p.topPickReasons.first ?? ""
         if ban {
             m.mode = .ban
             m.title = tx("Ban-Phase", "Ban Phase")
@@ -124,8 +124,8 @@ struct HudModel: Equatable {
         func points(_ v: Int) -> String { SlengineAnalytics.formatPoints(Double(v) / 100 - before, english: english) }
         m.mode = .pick
         m.enemy = enemy
-        m.title = enemy ? tx("Gegner am Zug", "Enemy turn") : mate ? tx("Mate am Zug", "Teammate's turn") : tx("Du bist dran", "Your turn")
-        m.tag = enemy ? tx("Gegner", "Enemy") : mate ? "Mate" : tx("Du", "YOU")
+        m.title = enemy ? tx("Gegner am Zug", "Enemy turn") : mate ? tx("Mate am Zug", "Teammate's turn") : p.filterMissed != true ? p.pool?.title(english: english) ?? tx("Du bist dran", "Your turn") : tx("Du bist dran", "Your turn")
+        m.tag = enemy ? tx("Gegner", "Enemy") : mate ? "Mate" : p.filterMissed == true ? tx("Alle", "All") : p.pool?.tag ?? tx("Du", "YOU")
         m.tagColor = enemy ? HudColor.red : mate ? HudColor.blue : HudColor.white
         m.counter = p.openCounterKey
         let win = p.topPickWinPercent ?? Int((before * 100).rounded())

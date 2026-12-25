@@ -96,12 +96,10 @@ class AccountEloService(private val context: Context) {
         recomputePreGameEstimate()
     }
 
-    suspend fun connect(rawTag: String): Result<ConnectedAccount> = withContext(Dispatchers.IO) {
-        val cleaned = rawTag.uppercase()
-            .replace('O', '0')
-            .filter { it in 'A'..'Z' || it in '0'..'9' }
-        val valid = "0289PYLQGRJCUV"
-        if (cleaned.length !in 3..14 || !cleaned.all { it in valid }) {
+    /** [refresh]: same tag again; dropped when the player disconnected or switched meanwhile. */
+    suspend fun connect(rawTag: String, refresh: Boolean = false): Result<ConnectedAccount> = withContext(Dispatchers.IO) {
+        val cleaned = cleanTag(rawTag)
+        if (!isTag(cleaned)) {
             return@withContext Result.failure(IllegalArgumentException(tx("Diesen Tag gibt es nicht. Ein Tag sieht so aus: #2PP8Y9QR", "This tag does not exist. A tag looks like this: #2PP8Y9QR")))
         }
 
@@ -111,49 +109,10 @@ class AccountEloService(private val context: Context) {
             try {
                 val req = Request.Builder().url(url).header("Cache-Control", "no-cache").build()
                 client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) throw IllegalStateException(tx("Profil konnte nicht geladen werden.", "The profile could not be loaded.") + " (${resp.code})")
-                    val text = resp.body?.string() ?: throw IllegalStateException(tx("Profil konnte nicht geladen werden.", "The profile could not be loaded."))
-                    val root = JSONObject(text)
-                    val player = root.optJSONObject("player") ?: root
-                    val name = player.optString("name").ifEmpty { "#$cleaned" }
-                    val trophies = player.optInt("trophies", 0)
-                    val rankedElo = when {
-                        root.has("rankedElo") && !root.isNull("rankedElo") -> root.optInt("rankedElo")
-                        player.has("rankedElo") && !player.isNull("rankedElo") -> player.optInt("rankedElo")
-                        else -> null
-                    }
-                    val rankedRank = when {
-                        root.has("rankedRank") && !root.isNull("rankedRank") -> root.optInt("rankedRank")
-                        player.has("rankedRank") && !player.isNull("rankedRank") -> player.optInt("rankedRank")
-                        else -> null
-                    }
-
-                    val powers = HashMap<String, Int>()
-                    val hcs = HashSet<String>()
-                    val brawlersArr = player.optJSONArray("brawlers") ?: root.optJSONArray("brawlers")
-                    if (brawlersArr != null) {
-                        for (i in 0 until brawlersArr.length()) {
-                            val b = brawlersArr.optJSONObject(i) ?: continue
-                            val bName = b.optString("name")
-                            if (bName.isEmpty()) continue
-                            val k = BrawlerCatalog.canonicalKey(bName)
-                            val p = b.optInt("power", 1)
-                            powers[k] = p
-                            if (b.optBoolean("hasHypercharge", false)) {
-                                hcs.add(k)
-                            }
-                        }
-                    }
-
-                    val account = ConnectedAccount(
-                        tag = cleaned,
-                        name = name,
-                        trophies = trophies,
-                        rankedElo = rankedElo,
-                        rankedRank = rankedRank,
-                        brawlerPowers = powers,
-                        brawlerHypercharges = hcs
-                    )
+                    val text = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) throw IllegalStateException(problem(resp.code, runCatching { JSONObject(text).optString("error") }.getOrDefault("")))
+                    val account = parseAccount(JSONObject(text), cleaned)
+                    if (refresh && (activeAccount?.tag != account.tag || account.brawlerPowers.isEmpty())) return@withContext Result.failure(lastErr)
                     if (activeAccount?.tag != account.tag) eloEstimate = null
                     activeAccount = account
                     persistAccount(account)
@@ -246,6 +205,8 @@ class AccountEloService(private val context: Context) {
             for ((k, v) in account.brawlerPowers) pObj.put(k, v)
             put("powers", pObj)
             put("hcs", JSONArray(account.brawlerHypercharges.toList()))
+            put("cups", JSONObject(account.brawlerTrophies))
+            put("loadedAt", account.loadedAtMs)
         }
         prefs.edit().putString("account_json", obj.toString()).apply()
     }
@@ -266,6 +227,8 @@ class AccountEloService(private val context: Context) {
             obj.optJSONArray("hcs")?.let { arr ->
                 for (i in 0 until arr.length()) hcs.add(arr.optString(i))
             }
+            val cups = HashMap<String, Int>()
+            obj.optJSONObject("cups")?.let { c -> c.keys().forEach { cups[it] = c.optInt(it, 0) } }
             activeAccount = ConnectedAccount(
                 tag = obj.optString("tag"),
                 name = obj.optString("name"),
@@ -273,13 +236,51 @@ class AccountEloService(private val context: Context) {
                 rankedElo = if (obj.has("rankedElo")) obj.optInt("rankedElo") else null,
                 rankedRank = if (obj.has("rankedRank")) obj.optInt("rankedRank") else null,
                 brawlerPowers = powers,
-                brawlerHypercharges = hcs
+                brawlerHypercharges = hcs,
+                brawlerTrophies = cups,
+                loadedAtMs = obj.optLong("loadedAt", 0L)
             )
         } catch (_: Exception) {
         }
     }
 
-    private companion object {
-        val POLL_DELAYS_SEC = longArrayOf(10, 15, 20, 20, 25, 25, 30, 30, 35, 35, 35, 35, 35, 35, 45, 45, 60, 60, 60, 60, 60, 60)
+    companion object {
+        /** "#2pp o8" as typed becomes 2PP08; out of a pasted sentence like "Tag: #2PP08" only the tag is taken. */
+        fun cleanTag(raw: String): String {
+            val s = raw.uppercase().replace('O', '0')
+            val all = s.filter { it.isLetterOrDigit() }
+            return if (isTag(all)) all else Regex("#\\s*([0-9A-Z]{3,14})").find(s)?.groupValues?.get(1) ?: all
+        }
+
+        /** Answer of `bs-player`: {name, trophies, ranked: {elo, rank}, brawlers: [{name, power, trophies, hyper}]}. */
+        internal fun parseAccount(root: JSONObject, tag: String, nowMs: Long = System.currentTimeMillis()): ConnectedAccount {
+            val ranked = root.optJSONObject("ranked")
+            fun number(key: String): Int? = ranked?.takeIf { it.has(key) && !it.isNull(key) }?.optInt(key)
+            val powers = HashMap<String, Int>()
+            val hcs = HashSet<String>()
+            val cups = HashMap<String, Int>()
+            val brawlers = root.optJSONArray("brawlers")
+            for (i in 0 until (brawlers?.length() ?: 0)) {
+                val b = brawlers?.optJSONObject(i) ?: continue
+                val name = b.optString("name")
+                if (name.isEmpty()) continue
+                val k = BrawlerCatalog.canonicalKey(name)
+                powers[k] = b.optInt("power", 1)
+                cups[k] = b.optInt("trophies", 0)
+                if (b.optInt("hyper", 0) > 0) hcs.add(k)
+            }
+            return ConnectedAccount(tag, root.optString("name").ifEmpty { "#$tag" }, root.optInt("trophies", 0), number("elo"), number("rank"), powers, hcs, cups, nowMs)
+        }
+
+        internal fun problem(status: Int, error: String): String = when {
+            error == "not-found" || error == "bad-tag" -> tx("Diesen Spieler gibt es nicht. Stimmt der Tag?", "This player does not exist. Is the tag right?")
+            error == "rate-limit" -> tx("Gerade zu viele Anfragen. Versuch es gleich nochmal.", "Too many requests right now. Try again in a moment.")
+            error == "maintenance" -> tx("Brawl Stars ist gerade in Wartung.", "Brawl Stars is under maintenance.")
+            else -> tx("Profil konnte nicht geladen werden.", "The profile could not be loaded.") + " ($status)"
+        }
+
+        fun isTag(cleaned: String) = cleaned.length in 3..14 && cleaned.all { it in "0289PYLQGRJCUV" }
+
+        private val POLL_DELAYS_SEC = longArrayOf(10, 15, 20, 20, 25, 25, 30, 30, 35, 35, 35, 35, 35, 35, 45, 45, 60, 60, 60, 60, 60, 60)
     }
 }

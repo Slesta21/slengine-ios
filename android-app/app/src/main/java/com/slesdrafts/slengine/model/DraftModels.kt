@@ -248,8 +248,13 @@ data class SlengineEvaluation(
     val bans: List<BanRecommendation>,
     val matchups: MatchupSummary? = null,
     val dangerWarning: DangerWarning? = null,
+    /** What the player's own filter costs: how much better the best brawler outside of it is, and its name. */
     val p11LostWinPoints: Double? = null,
-    val p11SkippedBestName: String? = null
+    val p11SkippedBestName: String? = null,
+    /** The filter these picks were made with, null on other turns. */
+    val pool: com.slesdrafts.slengine.engine.PickPool? = null,
+    /** Nobody from the pool is left: [picks] are the best of all, and the screen says so. */
+    val poolMissed: Boolean = false
 ) {
     /**
      * The strongest counter the other team can still take after [p]: against this very pick (last pick), else
@@ -398,8 +403,15 @@ data class ConnectedAccount(
     val rankedElo: Int?,
     val rankedRank: Int?,
     val brawlerPowers: Map<String, Int>,
-    val brawlerHypercharges: Set<String>
+    val brawlerHypercharges: Set<String>,
+    val brawlerTrophies: Map<String, Int> = emptyMap(),
+    /** When the profile was last loaded, 0 = unknown. */
+    val loadedAtMs: Long = 0L
 ) {
+    /** The brawlers with the most trophies, the quick way to a list of favourites. */
+    fun mostPlayed(n: Int): Set<String> = brawlerTrophies.entries.filter { it.value > 0 }
+        .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).take(n).map { it.key }.toSet()
+
     /** Own power ≥ 11 ∪ the season's boosted brawlers (iOS 50c9453), only when the account powers are known. */
     val ownedP11Keys: Set<String>
         get() {

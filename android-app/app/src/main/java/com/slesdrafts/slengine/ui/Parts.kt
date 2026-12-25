@@ -26,6 +26,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -285,10 +289,16 @@ fun Pill(text: String, selected: Boolean, modifier: Modifier = Modifier, icon: (
 }
 
 @Composable
-fun SearchField(value: String, hint: String, modifier: Modifier = Modifier, leading: Glyph? = Glyph.Search, onChange: (String) -> Unit) {
+fun SearchField(
+    value: String, hint: String, modifier: Modifier = Modifier, leading: Glyph? = Glyph.Search,
+    /** Capitals, no autocorrection: for a player tag. */
+    code: Boolean = false, onDone: (() -> Unit)? = null, onChange: (String) -> Unit
+) {
     val shape = RoundedCornerShape(13.dp)
     BasicTextField(
-        value, onChange, singleLine = true, cursorBrush = SolidColor(SlesColors.TextPrimary),
+        value, onChange, singleLine = true,
+        keyboardOptions = if (code) KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Go) else KeyboardOptions.Default,
+        keyboardActions = KeyboardActions(onGo = { onDone?.invoke() }), cursorBrush = SolidColor(SlesColors.TextPrimary),
         textStyle = LocalTextStyle.current.copy(color = SlesColors.TextPrimary, fontSize = 15.sp),
         modifier = modifier.height(46.dp).clip(shape).background(SlesColors.SurfaceElevated).border(1.dp, SlesColors.Hairline, shape),
         decorationBox = { inner ->

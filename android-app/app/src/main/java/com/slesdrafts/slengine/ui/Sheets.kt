@@ -148,11 +148,16 @@ fun BrawlerCell(b: BrawlerInfo, used: Boolean, comfort: Boolean, modifier: Modif
 
 /** Multi-select used for favourites and comfort brawlers. */
 @Composable
-fun ChooseBrawlersSheet(title: String, selected: Set<String>, p11: Set<String>, onToggle: (String) -> Unit, onAllP11: (() -> Unit)?, onClear: (() -> Unit)?, onDismiss: () -> Unit) {
+fun ChooseBrawlersSheet(
+    title: String, selected: Set<String>, p11: Set<String>, onToggle: (String) -> Unit, onAllP11: (() -> Unit)?, onClear: (() -> Unit)?, onDismiss: () -> Unit,
+    /** The brawlers with the most trophies on the account, empty without one. */
+    mostPlayed: Set<String> = emptySet(), onMostPlayed: () -> Unit = {}
+) {
     var query by remember { mutableStateOf("") }
     Sheet("$title · ${selected.size}", onDismiss) {
         SearchField(query, t("Brawler suchen", "Search brawler"), Modifier.fillMaxWidth()) { query = it }
-        if (onClear != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (onClear != null) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (mostPlayed.isNotEmpty()) Pill(t("Meine Top ${mostPlayed.size} nach Trophäen", "My top ${mostPlayed.size} by trophies"), selected == mostPlayed, onClick = onMostPlayed)
             if (p11.isNotEmpty() && onAllP11 != null) Pill(t("Alle Power 11 (${p11.size})", "All Power 11 (${p11.size})"), false, onClick = onAllP11)
             if (selected.isNotEmpty()) Pill(t("Leeren", "Clear"), false, onClick = onClear)
         }
@@ -163,7 +168,13 @@ fun ChooseBrawlersSheet(title: String, selected: Set<String>, p11: Set<String>, 
             items(filterBrawlers(query, null), key = { it.key }) { b ->
                 val on = b.key in selected
                 Column(Modifier.clickable { onToggle(b.key) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    BrawlerPortrait(b.key, corner = 14.dp, borderColor = if (on) SlesColors.TextPrimary else SlesColors.Hairline, borderWidth = if (on) 2.5.dp else 1.dp)
+                    Box {
+                        BrawlerPortrait(b.key, corner = 14.dp, borderColor = if (on) SlesColors.TextPrimary else SlesColors.Hairline, borderWidth = if (on) 2.5.dp else 1.dp)
+                        if (b.key in p11) Text(
+                            "P11", fontSize = 9.5.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.align(Alignment.BottomStart).padding(5.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xE6000000)).padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    }
                     Text(b.displayName, color = if (on) SlesColors.TextPrimary else SlesColors.TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }

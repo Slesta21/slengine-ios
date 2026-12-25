@@ -799,19 +799,16 @@ final class FloatingPiPController: NSObject, ObservableObject {
                     : (eng ? L("ENEMY TURN") : "GEGNER AM ZUG")
                 eyebrowColor = cRed
             } else {
-                var filterTags: [String] = []
-                let isMyPersonalTurn = (payload.isMyTurnNow == true) || (payload.myBlueSlot == nil)
-                if isMyPersonalTurn {
-                    if payload.onlyP11Active { filterTags.append("P11") }
-                    if payload.onlyFavoritesActive == true { filterTags.append("FAV") }
-                }
-                let filterSuffix = filterTags.isEmpty ? "" : " · \(filterTags.joined(separator: "+"))"
+                let filterSuffix = payload.pool.map { " · \($0.tag)" } ?? ""
 
                 if payload.myBlueSlot != nil && payload.isMyTurnNow == false {
                     eyebrowText = hasPartner
                         ? (eng ? L("MATE DOUBLE PICK") : "MATE DOPPEL-PICK")
                         : (eng ? L("MATE TURN · #1 PICK") : "MATE AM ZUG · #1 PICK")
                     eyebrowColor = cBlue
+                } else if payload.filterMissed == true, let pool = payload.pool {
+                    eyebrowText = pool.missedText(english: eng).uppercased()
+                    eyebrowColor = cYellow
                 } else {
                     eyebrowText = hasPartner
                         ? (eng ? L("YOUR DOUBLE PICK\(filterSuffix)") : "DEIN DOPPEL-PICK\(filterSuffix)")

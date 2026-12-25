@@ -165,7 +165,8 @@ final class SlengineAPIClient {
         p11Keys: Set<String> = [],
         favoriteKeys: Set<String> = []
     ) async throws -> SlengineEvaluation {
-        let cacheKey = evalCacheKey(draft: draft, settings: settings, p11Keys: p11Keys, favoriteKeys: favoriteKeys)
+        let pool = PickPool.applies(to: draft) ? PickPool.of(settings, p11Keys: p11Keys, favoriteKeys: favoriteKeys) : nil
+        let cacheKey = evalCacheKey(draft: draft, settings: settings, pool: pool)
         if let cached = lookupEvalCache(key: cacheKey) {
             return cached
         }
@@ -179,7 +180,7 @@ final class SlengineAPIClient {
         let activeTeam = draft.currentTurnTeam
         let activeSide: String = (activeTeam == .red) ? "b" : "a"
         // POST is reserved for slesdrafts.com (origin check since Build 745), so the apps use the open GET API.
-        let json = try await fetchEngine(draft: draft, settings: settings, side: activeSide, limit: 40, full: true)
+        let json = try await fetchEngine(draft: draft, settings: settings, side: activeSide, limit: 40, full: true, alsoRate: pool?.askFor ?? [])
         let evaluation = parse(
             json: json, draft: draft, settings: settings, p11Keys: p11Keys, favoriteKeys: favoriteKeys,
             latencyMs: Int((Date().timeIntervalSince(start) * 1000.0).rounded())
@@ -210,11 +211,13 @@ final class SlengineAPIClient {
             var picks: [PickRecommendation] = []
             var p11LostPoints: Double?
             var p11SkippedBest: String?
+            let pool = PickPool.applies(to: draft) ? PickPool.of(settings, p11Keys: p11Keys, favoriteKeys: favoriteKeys) : nil
+            var poolMissed = false
             if let zEntry = zuegeEntry {
                 let usedKeys = Set((draft.bluePicks + draft.redPicks + draft.bans).map { BrawlerCatalog.canonicalKey($0) })
                 let extracted = extractRecommendations(
                     from: zEntry,
-                    limit: 60,
+                    limit: 100,
                     activeSide: activeSide,
                     isDoublePick: draft.isDoublePickTurn,
                     usedKeys: usedKeys
@@ -222,37 +225,21 @@ final class SlengineAPIClient {
                 let fullMetaExtracted = extracted.recs
                 var allExtracted = fullMetaExtracted
 
-                // Turn-aware personal pool filtering (`Nur P11` and/or `Favoriten`):
-                // - When `myBlueSlot` is recognized via connected account name OCR (or set manually),
-                //   ONLY filter when it's ACTUALLY YOUR OWN pick turn (teammates & enemies stay full Meta!).
-                // - When `myBlueSlot == nil`, apply on Blue turns (backwards-compatible for manual drafting).
-                let wantP11 = settings.onlyPower11 && !p11Keys.isEmpty
-                let wantFav = settings.onlyFavorites && !favoriteKeys.isEmpty
-                let isPersonalTurn = (activeTeam == .blue) && (draft.myBlueSlot == nil || draft.isMyOwnPickTurn)
-
-                if (wantP11 || wantFav) && isPersonalTurn {
-                    let allowedPool: Set<String>
-                    if wantP11 && wantFav {
-                        let inter = p11Keys.intersection(favoriteKeys)
-                        allowedPool = inter.isEmpty ? favoriteKeys : inter
-                    } else if wantFav {
-                        allowedPool = favoriteKeys
-                    } else {
-                        allowedPool = p11Keys
-                    }
-
-                    let overallBest = fullMetaExtracted.first
-                    let filteredOnly = fullMetaExtracted.filter { allowedPool.contains(BrawlerCatalog.canonicalKey($0.key)) }
-                    if let bestAny = overallBest, let bestFiltered = filteredOnly.first, bestAny.key != bestFiltered.key {
-                        let diff = max(0.0, (bestAny.shownChance - bestFiltered.shownChance) * 100.0)
-                        if diff >= 0.3 {
-                            p11LostPoints = diff
-                            p11SkippedBest = bestAny.displayName
+                if let pool {
+                    let own = fullMetaExtracted.filter { pool.keys.contains(BrawlerCatalog.canonicalKey($0.key)) }
+                    if let first = own.first {
+                        allExtracted = own
+                        if let best = fullMetaExtracted.first, best.key != first.key {
+                            let diff = max(0.0, (best.shownChance - first.shownChance) * 100.0)
+                            if diff >= 0.3 {
+                                p11LostPoints = diff
+                                p11SkippedBest = best.displayName
+                            }
                         }
+                    } else {
+                        // Nothing in the window would leave the player alone while the timer runs: best of all, clearly marked.
+                        poolMissed = !fullMetaExtracted.isEmpty
                     }
-                    // Strictly suggest ONLY brawlers from the player's chosen P11 / Favorites pool for YOUR pick,
-                    // never silently fall back to the full meta (that showed non-P11 brawlers under "P11").
-                    allExtracted = filteredOnly
                 }
 
                 // Official `lvPaare` Duo-Pick deduplication & partner pairing for Picks 2+3 and Picks 4+5!
@@ -261,7 +248,7 @@ final class SlengineAPIClient {
                 if draft.isDoublePickTurn, let turnTeam = activeTeam {
                     let teamPicks = (turnTeam == .blue) ? draft.bluePicks : draft.redPicks
                     let isFPTeam = (turnTeam == draft.firstPick)
-                    let partnerPool = (isPersonalTurn && (wantP11 || wantFav) && draft.myBlueSlot != nil)
+                    let partnerPool = (pool != nil && draft.myBlueSlot != nil)
                         ? fullMetaExtracted
                         : allExtracted
                     allExtracted = Self.buildDuoPairs(
@@ -301,7 +288,9 @@ final class SlengineAPIClient {
                 matchups: matchups,
                 latencyMs: latencyMs,
                 p11LostWinPoints: p11LostPoints,
-                p11SkippedBestName: p11SkippedBest
+                p11SkippedBestName: p11SkippedBest,
+                pool: pool,
+                poolMissed: poolMissed
             )
         }
     }
@@ -309,13 +298,12 @@ final class SlengineAPIClient {
     private func evalCacheKey(
         draft: DraftSnapshot,
         settings: SlengineSettings,
-        p11Keys: Set<String>,
-        favoriteKeys: Set<String>
+        pool: PickPool?
     ) -> String {
         let fak = "\(settings.factors.map ? 1 : 0)\(settings.factors.con ? 1 : 0)\(settings.factors.syn ? 1 : 0)\(settings.factors.pick ? 1 : 0)\(settings.factors.ban ? 1 : 0)\(settings.factors.risk ? 1 : 0)"
-        let p11Sig = settings.onlyPower11 ? "\(p11Keys.count)" : "0"
-        let favSig = settings.onlyFavorites ? favoriteKeys.sorted().joined(separator: ",") : "0"
-        return "\(draft.changeSignature)|\(settings.model.rawValue)|\(settings.style.rawValue)|\(fak)|\(settings.rankBlue):\(settings.rankRed)|\(settings.language)|\(p11Sig)|\(favSig)"
+        // The list itself is part of the key: with its size alone, a newly upgraded brawler kept the old answer.
+        let poolSig = pool.map { "\($0.tag):\($0.keys.sorted().joined(separator: ","))" } ?? "-"
+        return "\(draft.changeSignature)|\(draft.myBlueSlot ?? -1)|\(settings.model.rawValue)|\(settings.style.rawValue)|\(fak)|\(settings.rankBlue):\(settings.rankRed)|\(settings.language)|\(poolSig)"
     }
 
     private func lookupEvalCache(key: String) -> SlengineEvaluation? {
@@ -421,7 +409,8 @@ final class SlengineAPIClient {
         settings: SlengineSettings,
         side: String,
         limit: Int,
-        full: Bool
+        full: Bool,
+        alsoRate: [String] = []
     ) async throws -> [String: Any] {
         guard var components = URLComponents(url: Self.engineEndpoint, resolvingAgainstBaseURL: false) else {
             throw SlengineAPIError.invalidURL
@@ -441,6 +430,7 @@ final class SlengineAPIClient {
         if settings.rankBlue > 0 { items.append(URLQueryItem(name: "ra", value: String(settings.rankBlue))) }
         if settings.rankRed > 0 { items.append(URLQueryItem(name: "rb", value: String(settings.rankRed))) }
         if full { items.append(URLQueryItem(name: "voll", value: "1")) }
+        if !alsoRate.isEmpty { items.append(URLQueryItem(name: "auch", value: alsoRate.joined(separator: ","))) }
         if !draft.bluePicks.isEmpty { items.append(URLQueryItem(name: "a", value: draft.bluePicks.joined(separator: ","))) }
         if !draft.redPicks.isEmpty { items.append(URLQueryItem(name: "b", value: draft.redPicks.joined(separator: ","))) }
         if !draft.bans.isEmpty { items.append(URLQueryItem(name: "bans", value: draft.bans.joined(separator: ","))) }

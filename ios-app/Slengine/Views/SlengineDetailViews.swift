@@ -44,6 +44,7 @@ struct FavoriteBrawlersSheet: View {
     let title: String
     @Binding var selectedKeys: [String]
     var ownedP11Keys: Set<String> = []
+    var mostPlayed: [String] = []
     var english: Bool = false
 
     @State private var query: String = ""
@@ -70,16 +71,22 @@ struct FavoriteBrawlersSheet: View {
         SlesSheet(title: title, done: english ? L("Done") : "Fertig") {
             VStack(spacing: 10) {
                 SlesSearchField(text: $query, prompt: english ? L("Search brawler") : "Brawler suchen")
-                HStack(spacing: 8) {
-                    if !ownedP11Keys.isEmpty {
-                        SlesPill(text: english ? L("All Power 11 (\(ownedP11Keys.count))") : "Alle Power 11 (\(ownedP11Keys.count))", selected: false) {
-                            selectedKeys = Array(ownedP11Keys).sorted()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if !mostPlayed.isEmpty {
+                            SlesPill(text: english ? L("My top \(mostPlayed.count) by trophies") : "Meine Top \(mostPlayed.count) nach Trophäen", selected: false) {
+                                selectedKeys = mostPlayed.sorted()
+                            }
+                        }
+                        if !ownedP11Keys.isEmpty {
+                            SlesPill(text: english ? L("All Power 11 (\(ownedP11Keys.count))") : "Alle Power 11 (\(ownedP11Keys.count))", selected: false) {
+                                selectedKeys = Array(ownedP11Keys).sorted()
+                            }
+                        }
+                        if !selectedKeys.isEmpty {
+                            SlesPill(text: english ? L("Remove all (\(selectedKeys.count))") : "Alle entfernen (\(selectedKeys.count))", selected: false) { selectedKeys = [] }
                         }
                     }
-                    if !selectedKeys.isEmpty {
-                        SlesPill(text: english ? L("Remove all (\(selectedKeys.count))") : "Alle entfernen (\(selectedKeys.count))", selected: false) { selectedKeys = [] }
-                    }
-                    Spacer(minLength: 0)
                 }
 
                 ScrollView {
@@ -94,6 +101,17 @@ struct FavoriteBrawlersSheet: View {
                                                 GlyphIcon(glyph: .check, size: 12, color: .black)
                                                     .frame(width: 20, height: 20)
                                                     .background(Circle().fill(SlesdraftsTheme.textPrimary))
+                                                    .padding(5)
+                                            }
+                                        }
+                                        .overlay(alignment: .bottomLeading) {
+                                            if ownedP11Keys.contains(info.key) {
+                                                Text("P11")
+                                                    .font(.sles(9.5, .bold))
+                                                    .foregroundStyle(SlesdraftsTheme.textPrimary)
+                                                    .padding(.horizontal, 4)
+                                                    .padding(.vertical, 2)
+                                                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.black.opacity(0.9)))
                                                     .padding(5)
                                             }
                                         }
@@ -139,6 +157,7 @@ struct MePage: View {
 
     @State private var tagInput: String = ""
     @State private var choosing: Choice?
+    @State private var refreshFailed = false
 
     private enum Choice: Int, Identifiable {
         case favorites, comfort
@@ -165,28 +184,22 @@ struct MePage: View {
             } else {
                 PageTitle(
                     text: english ? L("Your profile") : "Dein Profil",
-                    sub: english ? L("With your tag, Slengine knows your Power 11, your draft slot and your Elo.") : "Mit deinem Tag kennt die Slengine deine Power 11, deinen Platz im Draft und dein Elo."
+                    sub: english ? L("With your player tag, Slengine can suggest only what you really play.") : "Mit deinem Spieler-Tag schlägt die Slengine auf Wunsch nur vor, was du wirklich spielst."
                 )
-                connect
+                connect(first: true)
             }
+            poolCard
             VStack(spacing: 0) {
-                brawlerRow(english ? L("Favorites") : "Favoriten", english ? L("Suggest only these if you like") : "Nur sie vorschlagen, wenn du willst", viewModel.settings.favoriteBrawlerKeys) { choosing = .favorites }
+                brawlerRow(english ? L("Favorites") : "Favoriten", english ? L("For “Only favorites”") : "Für „Nur Favoriten“", viewModel.settings.favoriteBrawlerKeys) { choosing = .favorites }
                 Hairline()
                 brawlerRow(english ? L("Comfort brawlers") : "Komfort-Brawler", english ? L("Graded more gently") : "Zählen bei der Pick-Note milder", archiveStore.comfortBrawlerKeys.sorted()) { choosing = .comfort }
             }
             .slesCard(cornerRadius: 20, padding: 0)
-            VStack(spacing: 14) {
-                if accountService.activeAccount != nil {
-                    SwitchLine(title: english ? L("Only Power 11") : "Nur Power 11", isOn: Binding(get: { viewModel.settings.onlyPower11 }, set: { _ in viewModel.toggleOnlyPower11() }))
-                }
-                SwitchLine(title: english ? L("Only favorites on my pick") : "Nur Favoriten bei meinem Pick", isOn: Binding(get: { viewModel.settings.onlyFavorites }, set: { _ in viewModel.toggleOnlyFavorites() }))
-            }
-            .slesCard(cornerRadius: 20, padding: 14)
             if accountService.savedAccounts.count > 1 { saved }
             if accountService.activeAccount != nil {
                 VStack(alignment: .leading, spacing: 10) {
                     GroupTitle(text: english ? L("Another account") : "Weiterer Account")
-                    connect
+                    connect(first: false)
                 }
                 Button {
                     accountService.disconnectActiveAccount()
@@ -200,7 +213,7 @@ struct MePage: View {
                 FavoriteBrawlersSheet(
                     title: english ? L("Favorites") : "Favoriten",
                     selectedKeys: Binding(get: { viewModel.settings.favoriteBrawlerKeys }, set: { viewModel.settings.favoriteBrawlerKeys = $0; viewModel.applySettings() }),
-                    ownedP11Keys: viewModel.ownedP11Keys, english: english
+                    ownedP11Keys: viewModel.ownedP11Keys, mostPlayed: accountService.activeAccount?.mostPlayed(12) ?? [], english: english
                 )
             } else {
                 FavoriteBrawlersSheet(
@@ -224,9 +237,69 @@ struct MePage: View {
                 Text([RankedRank(elo: acc.rankedElo)?.name(english: english), acc.displayTag].compactMap { $0 }.joined(separator: " · "))
                     .font(.sles(15))
                     .foregroundStyle(SlesdraftsTheme.textSecondary)
+                Text(freshness(acc)).font(.sles(13)).foregroundStyle(refreshFailed ? SlesdraftsTheme.red : SlesdraftsTheme.textMuted)
             }
+            Spacer(minLength: 0)
+            Button {
+                guard !accountService.isConnecting else { return }
+                Task {
+                    refreshFailed = !(await accountService.refreshActiveAccount())
+                    onEloUpdated()
+                }
+            } label: { SquareLabel(glyph: .reload) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(english ? L("Refresh") : "Aktualisieren")
         }
         .padding(.horizontal, 4)
+    }
+
+    private func freshness(_ acc: ConnectedAccount) -> String {
+        if accountService.isConnecting { return english ? L("Loading …") : "Lädt …" }
+        if refreshFailed { return english ? L("Could not refresh") : "Aktualisieren hat nicht geklappt" }
+        let hours = max(0, Int((Date().timeIntervalSince1970 - acc.updatedAt) / 3600))
+        if hours < 1 { return english ? L("Just updated") : "Gerade aktualisiert" }
+        if hours < 48 { return english ? L("Updated \(hours) h ago") : "Vor \(hours) Std. aktualisiert" }
+        return english ? L("Updated \(hours / 24) days ago") : "Vor \(hours / 24) Tagen aktualisiert"
+    }
+
+    /// What Slengine may suggest for the player's own pick, with the brawlers that are left at once below it.
+    private var poolCard: some View {
+        let p11 = viewModel.ownedP11Keys
+        let favs = viewModel.favoriteBrawlerKeys
+        let pool = PickPool.of(viewModel.settings, p11Keys: p11, favoriteKeys: favs)
+        let cups = accountService.activeAccount?.brawlerTrophies ?? [:]
+        let first = (pool?.keys ?? []).sorted { (cups[$0] ?? 0) != (cups[$1] ?? 0) ? (cups[$0] ?? 0) > (cups[$1] ?? 0) : $0 < $1 }.prefix(5)
+        return VStack(alignment: .leading, spacing: 14) {
+            GroupTitle(text: english ? L("Suggestions for your pick") : "Vorschläge für deinen Pick")
+            if !p11.isEmpty {
+                SwitchLine(title: english ? L("Only Power 11") : "Nur Power 11", isOn: Binding(get: { viewModel.settings.onlyPower11 }, set: { _ in viewModel.toggleOnlyPower11() }))
+            }
+            SwitchLine(title: english ? L("Only favorites") : "Nur Favoriten", isOn: Binding(get: { viewModel.settings.onlyFavorites && !favs.isEmpty }, set: { on in
+                if viewModel.settings.onlyFavorites != on { viewModel.toggleOnlyFavorites() }
+                // Nothing chosen yet: a switch that does nothing would only confuse.
+                if on && favs.isEmpty { choosing = .favorites }
+            }))
+            Hairline()
+            HStack(spacing: 12) {
+                Text(poolText(pool))
+                    .font(.sles(13))
+                    .foregroundStyle(pool?.keys.isEmpty == true ? SlesdraftsTheme.red : SlesdraftsTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                HStack(spacing: -8) {
+                    ForEach(Array(first), id: \.self) { BrawlerPortraitView(brawlerKey: $0, size: 32, cornerRadius: 10, borderColor: SlesdraftsTheme.surface, borderWidth: 2) }
+                }
+            }
+            .frame(minHeight: 32)
+        }
+        .slesCard(cornerRadius: 20, padding: 14)
+    }
+
+    private func poolText(_ pool: PickPool?) -> String {
+        guard let pool else { return english ? L("All brawlers to choose from. Teammates and enemies always use all of them.") : "Alle Brawler zur Wahl. Bei Mates und Gegnern zählen immer alle." }
+        if pool.keys.isEmpty { return english ? L("None of your favorites is on Power 11.") : "Keiner deiner Favoriten ist auf Power 11." }
+        if pool.keys.count == 1 { return english ? L("One brawler to choose from") : "1 Brawler zur Wahl" }
+        return english ? L("\(pool.keys.count) brawlers to choose from") : "\(pool.keys.count) Brawler zur Wahl"
     }
 
     private func brawlerRow(_ title: String, _ sub: String, _ keys: [String], _ action: @escaping () -> Void) -> some View {
@@ -281,40 +354,65 @@ struct MePage: View {
         .slesCard(cornerRadius: 20, padding: 14)
     }
 
-    private var connect: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            TextField("#2PP8Y9QR", text: $tagInput)
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled(true)
-                .font(.sles(17, .bold))
-                .foregroundStyle(SlesdraftsTheme.textPrimary)
-                .padding(.horizontal, 14)
-                .frame(height: 50)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(SlesdraftsTheme.surfaceElevated))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(SlesdraftsTheme.hairlineStrong, lineWidth: 1))
-            Button {
-                let tag = tagInput
-                Task {
-                    await accountService.connect(rawTag: tag)
-                    onEloUpdated()
-                    if accountService.connectionError == nil { tagInput = "" }
-                }
-            } label: {
+    private func connectNow(_ tag: String) {
+        guard !accountService.isConnecting else { return }
+        Task {
+            await accountService.connect(rawTag: tag)
+            onEloUpdated()
+            if accountService.connectionError == nil {
+                tagInput = ""
+                refreshFailed = false
+            }
+        }
+    }
+
+    private func connect(first: Bool) -> some View {
+        let ready = PlayerTag.isValid(PlayerTag.clean(tagInput)) && !accountService.isConnecting
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                TextField("#2PP8Y9QR", text: $tagInput)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled(true)
+                    .submitLabel(.go)
+                    .onSubmit { if ready { connectNow(tagInput) } }
+                    .onChange(of: tagInput) { _, _ in accountService.connectionError = nil }
+                    .font(.sles(17, .bold))
+                    .foregroundStyle(SlesdraftsTheme.textPrimary)
+                    .padding(.horizontal, 14)
+                    .frame(height: 50)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(SlesdraftsTheme.surfaceElevated))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(SlesdraftsTheme.hairlineStrong, lineWidth: 1))
+                // A pasted tag is complete, so it connects at once.
+                Button {
+                    let tag = PlayerTag.clean(UIPasteboard.general.string ?? "")
+                    if PlayerTag.isValid(tag) { connectNow(tag) } else { accountService.connectionError = .emptyClipboard }
+                } label: { ActionLabel(text: english ? L("Paste") : "Einfügen").fixedSize() }
+                    .buttonStyle(.plain)
+            }
+            Text(accountService.connectionError?.text(english: english) ?? (english ? L("Your tag is on your Brawl Stars profile, below your name. Copy and paste it, or type it in.") : "Dein Tag steht in Brawl Stars im Profil unter deinem Namen. Kopieren und einfügen oder eintippen."))
+                .font(.sles(13))
+                .foregroundStyle(accountService.connectionError == nil ? SlesdraftsTheme.textSecondary : SlesdraftsTheme.red)
+                .fixedSize(horizontal: false, vertical: true)
+            Button { connectNow(tagInput) } label: {
                 ActionLabel(text: accountService.isConnecting ? (english ? L("Connecting …") : "Verbinde …") : (english ? L("Connect") : "Verbinden"), primary: true)
             }
             .buttonStyle(.plain)
-            .disabled(accountService.isConnecting)
-            if let err = accountService.connectionError {
-                HStack(spacing: 8) {
-                    GlyphIcon(glyph: .warn, size: 14, color: SlesdraftsTheme.yellow)
-                    Text(err).font(.sles(13)).foregroundStyle(SlesdraftsTheme.textSecondary)
-                }
+            .disabled(!ready)
+            .opacity(ready || accountService.isConnecting ? 1 : 0.45)
+            if first {
+                Hairline()
+                gain(.check, english ? L("Only Power 11 suggestions if you like") : "Nur Vorschläge mit Power 11, wenn du willst")
+                gain(.person, english ? L("Finds your slot in the draft") : "Erkennt deinen Platz im Draft")
+                gain(.swords, english ? L("Shows how much Elo is at stake") : "Zeigt, wie viel Elo auf dem Spiel steht")
             }
-            Text(english ? L("Your tag is on your Brawl Stars profile, below your name.") : "Dein Tag steht in Brawl Stars im Profil unter deinem Namen.")
-                .font(.sles(13))
-                .foregroundStyle(SlesdraftsTheme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 4)
+        }
+        .slesCard(cornerRadius: 20, padding: 16)
+    }
+
+    private func gain(_ glyph: Glyph, _ text: String) -> some View {
+        HStack(spacing: 12) {
+            GlyphIcon(glyph: glyph, size: 20, color: SlesdraftsTheme.textSecondary)
+            Text(text).font(.sles(14)).foregroundStyle(SlesdraftsTheme.textPrimary).fixedSize(horizontal: false, vertical: true)
         }
     }
 

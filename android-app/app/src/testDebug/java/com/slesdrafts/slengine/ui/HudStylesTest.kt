@@ -160,6 +160,17 @@ class HudStylesTest {
         shot("${style.id}-menue", view(style, states[0].second.copy(account = account, settings = SlengineSettings(favoriteBrawlerKeys = listOf("MAX"), onlyPower11 = true))) { styles.setMenu(true) })
     }
 
+    /** Own filter: the chip says which one; if nobody fits, the window shows the best of all and says so. */
+    @Test fun ownFilter() {
+        val d = draft(2, 2)
+        for ((name, favs) in listOf("filter" to listOf("EDGAR", "COLT", "BROCK"), "filter-leer" to listOf("MANDY"))) {
+            val s = SlengineSettings(onlyFavorites = true, favoriteBrawlerKeys = favs)
+            val e = SlengineApiClient.parseGetResponse(JSONObject(javaClass.getResource("/ui/pick.json")!!.readText()), d, d.currentTurnTeam, s, emptySet(), favs.toSet())
+            assertEquals(name == "filter-leer", e.poolMissed)
+            for (style in OverlayStyle.entries) shot("${style.id}-$name", view(style, base(d, "pick").copy(evaluation = e, settings = s)))
+        }
+    }
+
     /** Tapping quickly through the brawlers: at the end the window shows the last one, without a rest of the others. */
     @Test fun quickSelection() {
         val solo = base(draft(2, 2), "pick")

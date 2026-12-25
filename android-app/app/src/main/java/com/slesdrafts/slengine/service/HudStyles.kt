@@ -172,14 +172,14 @@ internal class HudStyles(private val hud: FloatingHudView) {
             HudMove(
                 it.key, it.displayName, if (duo) it.partnerKey?.takeIf(String::isNotEmpty) else null, if (duo && !it.partnerKey.isNullOrEmpty()) it.partnerName else null,
                 g, v * 100, if (alt) (if (v <= -0.03) red else white) else if (enemy) red else if (g.startsWith("+")) green else if (g.startsWith("\u2212")) red else white,
-                if (enemy) 100 - it.winPercent else it.winPercent, it.replies, it.reasons.firstOrNull() ?: "",
+                if (enemy) 100 - it.winPercent else it.winPercent, it.replies, if (eval.poolMissed && !alt) hud.poolMissedText(eval) else it.reasons.firstOrNull() ?: "",
             )
         }
         val mate = !enemy && snap.myBlueSlot != null && !snap.isMyOwnPickTurn
         return HudModel(
             HudModel.Mode.PICK,
-            if (enemy) tx("Gegner am Zug", "Enemy turn") else if (mate) tx("Mate am Zug", "Teammate's turn") else tx("Du bist dran", "Your turn"), "",
-            if (enemy) tx("Gegner", "Enemy") else if (mate) "Mate" else tx("Du", "YOU"), if (enemy) red else if (mate) blue else white,
+            if (enemy) tx("Gegner am Zug", "Enemy turn") else if (mate) tx("Mate am Zug", "Teammate's turn") else eval.pool?.takeIf { !eval.poolMissed }?.let { if (it.power11 && it.favorites) tx("Favorit mit P11", "Favorite with P11") else if (it.favorites) tx("Dein Favorit", "Your favorite") else tx("Dein Power 11", "Your Power 11") } ?: tx("Du bist dran", "Your turn"), "",
+            if (enemy) tx("Gegner", "Enemy") else if (mate) "Mate" else eval.pool?.let { if (eval.poolMissed) tx("Alle", "All") else hud.poolTag(it) } ?: tx("Du", "YOU"), if (enemy) red else if (mate) blue else white,
             enemy, blueNow, moves, eval.openCounter(eval.picks.first(), snap)?.counterKey,
         )
     }

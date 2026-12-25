@@ -126,7 +126,7 @@ fun MainContent(
                     Tab.Draft -> DraftPage(state, hasOverlayPermission, screenshotFeedback, actions, manual, { manual = it }, { panel = Panel.Map }, { tab = Tab.Overlay }) { slot = it }
                     Tab.Overlay -> OverlayPage(state.settings, store::updateSettings)
                     Tab.History -> HistoryPage(state.savedDrafts, { manual = true; store.applyManualDraft(EXAMPLE); tab = Tab.Draft }, { store.openSaved(it); tab = Tab.Draft }, store::deleteSaved)
-                    Tab.Me -> MePage(state, store::connectAccount, store::disconnectAccount, store::updateSettings, { panel = Panel.Favorites }) { panel = Panel.Comfort }
+                    Tab.Me -> MePage(state, store::connectAccount, { store.refreshAccount(onlyIfOld = false) }, store::disconnectAccount, store::updateSettings, { panel = Panel.Favorites }) { panel = Panel.Comfort }
                     Tab.Settings -> SettingsPage(state, store::updateSettings, actions.onOpenUrl, { tab = Tab.Me }, { tab = Tab.Overlay }) { panel = Panel.Language }
                 }
             }
@@ -142,8 +142,9 @@ fun MainContent(
             Panel.Favorites -> {
                 val favs = state.settings.favoriteBrawlerKeys.map(BrawlerCatalog::canonicalKey).toSet()
                 val p11 = state.account?.ownedP11Keys.orEmpty()
+                val top = remember(state.account) { state.account?.mostPlayed(12).orEmpty() }
                 fun save(k: Set<String>) = store.updateSettings { it.copy(favoriteBrawlerKeys = k.sorted()) }
-                ChooseBrawlersSheet(t("Favoriten", "Favorites"), favs, p11, { save(if (it in favs) favs - it else favs + it) }, { save(p11) }, { save(emptySet()) }, close)
+                ChooseBrawlersSheet(t("Favoriten", "Favorites"), favs, p11, { save(if (it in favs) favs - it else favs + it) }, { save(p11) }, { save(emptySet()) }, close, top, { save(top) })
             }
             Panel.Comfort -> ChooseBrawlersSheet(t("Komfort-Brawler", "Comfort brawlers"), state.comfortKeys, emptySet(), store::toggleComfort, null, null, close)
         }
@@ -534,15 +535,19 @@ private fun Suggestions(state: OverlayHudState, snap: DraftSnapshot, eval: Sleng
     // In a live draft the screen decides what is picked, not a tap here.
     fun tap(p: PickRecommendation): (() -> Unit)? = if (state.isLiveActive) null else { -> applyPick(snap, p) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val hasFilters = state.account != null || state.settings.favoriteBrawlerKeys.isNotEmpty()
+        val hasFilters = state.account?.ownedP11Keys?.isNotEmpty() == true || state.settings.favoriteBrawlerKeys.isNotEmpty()
         if (hasFilters && snap.phase != DraftPhase.BAN) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (state.account != null) Pill("Power 11", state.settings.onlyPower11) { SlengineSessionStore.updateSettings { it.copy(onlyPower11 = !it.onlyPower11) } }
+            if (state.account?.ownedP11Keys?.isNotEmpty() == true) Pill("Power 11", state.settings.onlyPower11) { SlengineSessionStore.updateSettings { it.copy(onlyPower11 = !it.onlyPower11) } }
             if (state.settings.favoriteBrawlerKeys.isNotEmpty()) Pill(t("Favoriten", "Favorites"), state.settings.onlyFavorites) { SlengineSessionStore.updateSettings { it.copy(onlyFavorites = !it.onlyFavorites) } }
         }
         if (best == null) {
             if (eval.bans.isNotEmpty()) BanTips(eval, !state.isLiveActive) else Text(t("Keine Vorschläge für diese Lage.", "No suggestions here."), color = SlesColors.TextSecondary)
             return@Column
         }
+        if (eval.poolMissed) Text(
+            if (eval.pool?.favorites == true) t("Kein Favorit passt hier. Das sind die besten von allen.", "No favorite fits here. These are the best of all.") else t("Kein Power 11 passt hier. Das sind die besten von allen.", "No Power 11 fits here. These are the best of all."),
+            color = SlesColors.Yellow, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 4.dp)
+        )
         val before = teamChance(eval)
         BestMove(best, before, eval, snap, tap(best))
         val more = eval.picks.drop(1).take(5)
@@ -595,7 +600,7 @@ private fun BestMove(p: PickRecommendation, before: Double, eval: SlengineEvalua
             Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     GlyphIcon(Glyph.Crown, 13.dp, SlesColors.Yellow)
-                    Caps(if (eval.activeTeam == TeamColor.RED) t("Gegner", "Enemy") else t("Bester Zug", "Best move"), SlesColors.TextSecondary)
+                    Caps(if (eval.activeTeam == TeamColor.RED) t("Gegner", "Enemy") else eval.pool?.takeIf { !eval.poolMissed }?.let { p -> if (p.power11 && p.favorites) t("Favorit mit P11", "Favorite with P11") else if (p.favorites) t("Dein Favorit", "Your favorite") else t("Dein Power 11", "Your Power 11") } ?: t("Bester Zug", "Best move"), SlesColors.TextSecondary)
                 }
                 Text(title(p), fontSize = if (double) 17.sp else 22.sp, lineHeight = if (double) 20.sp else 25.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 p.reasons.firstOrNull()?.let { Text(it, color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -606,7 +611,7 @@ private fun BestMove(p: PickRecommendation, before: Double, eval: SlengineEvalua
             }
         }
         val notes = buildList {
-            if (eval.p11LostWinPoints != null && eval.p11SkippedBestName != null) add((if (en) L("Without Power 11 filter: ") else "Ohne Power-11-Filter: ") + eval.p11SkippedBestName + " " + formatPoints(eval.p11LostWinPoints / 100, en))
+            if (eval.p11LostWinPoints != null && eval.p11SkippedBestName != null) add((if (en) L("Without filter: ") else "Ohne Filter: ") + eval.p11SkippedBestName + " " + formatPoints(eval.p11LostWinPoints / 100, en))
         }
         // What the other team most likely takes next, and the strongest counter that is still free.
         val counter = eval.openCounter(p, snap)

@@ -228,6 +228,10 @@ struct SlengineEvaluation: Equatable {
     let latencyMs: Int
     var p11LostWinPoints: Double? = nil
     var p11SkippedBestName: String? = nil
+    /// The player's own filter, only while it applies to this pick.
+    var pool: PickPool? = nil
+    /// Nobody from `pool` fits here, so the suggestions are the best of all.
+    var poolMissed: Bool = false
 
     var topPick: PickRecommendation? {
         recommendations.first

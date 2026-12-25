@@ -168,6 +168,7 @@ object SlengineSessionStore {
             launch { SlengineApiClient.refreshMapCatalog() }
             launch { Updates.check(SlesdraftsApp.versionCode)?.let { n -> _state.update { it.copy(updateName = n, updateUrl = Updates.APK) } } }
             launch { SlengineApiClient.loadBanPlansIfNeeded() }
+            launch { refreshAccount(onlyIfOld = true) }
             launch { MapCatalog.refreshMapImageUrls(appContext) }
             launch { ReferenceMatcher.refreshCommunityVectors() }
         }
@@ -415,6 +416,18 @@ object SlengineSessionStore {
         return res
     }
 
+    /** Upgrades since the last visit: without this, "Only Power 11" kept the list of the day the tag was entered. */
+    suspend fun refreshAccount(onlyIfOld: Boolean): Boolean {
+        val acc = accountService.activeAccount ?: return false
+        if (onlyIfOld && System.currentTimeMillis() - acc.loadedAtMs < REFRESH_ACCOUNT_MS) return false
+        val new = accountService.connect(acc.tag, refresh = true).getOrNull() ?: return false
+        _state.update { if (it.account?.tag == new.tag) it.copy(account = new, eloEstimate = accountService.lobbyEloEstimate) else it }
+        _state.value.snapshot?.let { triggerEvaluate(it, force = false) }
+        return true
+    }
+
+    private const val REFRESH_ACCOUNT_MS = 6 * 3_600_000L
+
     fun disconnectAccount() {
         accountService.disconnect()
         _state.update { it.copy(account = null, eloEstimate = accountService.lobbyEloEstimate) }
@@ -575,7 +588,7 @@ object SlengineSessionStore {
         val curSettings = _state.value.settings
         val p11Keys = _state.value.account?.ownedP11Keys ?: emptySet()
         val favKeys = curSettings.favoriteBrawlerKeys.map { BrawlerCatalog.canonicalKey(it) }.toSet()
-        val sig = "${snapshot.changeSignature}|${curSettings.onlyPower11}|${curSettings.onlyFavorites}|${favKeys.size}|${p11Keys.size}|${curSettings.rankBlue}|${curSettings.rankRed}|${curSettings.model}|${curSettings.factors}|${curSettings.english}"
+        val sig = "${snapshot.changeSignature}|${snapshot.myBlueSlot}|${PickPool.of(curSettings, p11Keys, favKeys)}|${curSettings.rankBlue}|${curSettings.rankRed}|${curSettings.model}|${curSettings.factors}|${curSettings.english}"
         // Same draft: skip, unless the last request failed more than 8 s ago (retry without hammering).
         val retryFailed = _state.value.evaluationError != null && System.currentTimeMillis() - lastEvalFailMs > 8_000L
         if (!force && sig == lastEvalSignature && !retryFailed) return

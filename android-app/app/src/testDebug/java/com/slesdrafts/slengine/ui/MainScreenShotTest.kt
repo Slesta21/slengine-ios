@@ -209,6 +209,20 @@ class MainScreenShotTest {
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun historyPage() = shot("verlauf", OverlayHudState(snapshot = draft(0, 0, 0), savedDrafts = saved()), "Letzte Drafts", tab = Tab.History)
     @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun settingsPage() = shot("einstellungen", OverlayHudState(snapshot = draft(0, 0, 0), account = account), "Einstellungen", tab = Tab.Settings)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun mePage() = shot("account", OverlayHudState(snapshot = draft(0, 0, 0), account = account), "Masters", tab = Tab.Me)
+    private val pro = account.copy(loadedAtMs = System.currentTimeMillis() - 3 * 3_600_000L, brawlerPowers = listOf("EDGAR", "BROCK", "COLT", "MAX", "MANDY", "POCO").associateWith { 11 }, brawlerTrophies = mapOf("EDGAR" to 900, "BROCK" to 1100, "COLT" to 700, "NITA" to 1300))
+    private fun filtered(p11: Boolean, fav: Boolean, vararg favs: String) = SlengineSettings(onlyPower11 = p11, onlyFavorites = fav, favoriteBrawlerKeys = favs.toList())
+    private fun own(s: SlengineSettings): OverlayHudState {
+        val d = draft(2, 2)
+        val e = SlengineApiClient.parseGetResponse(JSONObject(javaClass.getResource("/ui/pick.json")!!.readText()), d, d.currentTurnTeam, s, pro.ownedP11Keys, s.favoriteBrawlerKeys.toSet())
+        return OverlayHudState(isLiveActive = true, statusText = "Liest den Draft", snapshot = d, evaluation = e, pickHistory = history.take(4), account = pro, settings = s)
+    }
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun connectPhone() = shot("ich-verbinden", OverlayHudState(), "Einfügen", tab = Tab.Me)
+    @Test @Config(qualifiers = "w400dp-h1000dp-xhdpi") fun meFiltered() = shot("ich-filter", own(filtered(true, true, "EDGAR", "NITA", "COLT")), "2 Brawler zur Wahl", tab = Tab.Me)
+    @Test @Config(qualifiers = "w400dp-h1000dp-xhdpi") fun meNothingLeft() = shot("ich-filter-leer", own(filtered(true, true, "NITA")), "Keiner deiner Favoriten", tab = Tab.Me)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun favoritesSheet() = shot("favoriten", own(filtered(false, true, "EDGAR", "COLT")), "Meine Top 4", Panel.Favorites, tab = Tab.Me)
+    @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun liveFavorite() = shot("live-favorit", own(filtered(false, true, "EDGAR", "COLT", "BROCK")), "DEIN FAVORIT")
+    @Test @Config(qualifiers = "w400dp-h1300dp-xhdpi") fun liveNobodyFits() = shot("live-keiner", own(filtered(false, true, "MANDY")), "Kein Favorit passt hier")
+
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun historyEmpty() = shot("verlauf-leer", OverlayHudState(), "Beispiel testen", tab = Tab.History)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun languageSheet() = shot("sprache", OverlayHudState(), "Українська", Panel.Language, tab = Tab.Settings)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun manualPage() = draft(2, 2).let { shot("hand", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4)), "Von Hand", manual = true) }

@@ -473,6 +473,14 @@ struct SuggestionsCard: View {
                 banTips
             } else if let best = eval.topPick {
                 filters
+                if eval.poolMissed, let pool = eval.pool {
+                    Text(pool.favorites
+                         ? (en ? L("No favorite fits here. These are the best of all.") : "Kein Favorit passt hier. Das sind die besten von allen.")
+                         : (en ? L("No Power 11 fits here. These are the best of all.") : "Kein Power 11 passt hier. Das sind die besten von allen."))
+                        .font(.sles(13))
+                        .foregroundStyle(SlesdraftsTheme.yellow)
+                        .padding(.horizontal, 4)
+                }
                 BestMove(pick: best, before: before, eval: eval, counter: counter(best)) { apply(best) }
                 let rest = Array(eval.recommendations.dropFirst().prefix(5))
                 if !rest.isEmpty {
@@ -521,7 +529,7 @@ struct SuggestionsCard: View {
     }
 
     @ViewBuilder private var filters: some View {
-        let hasAccount = !(accountService.activeAccount?.brawlerPowers.isEmpty ?? true)
+        let hasAccount = !viewModel.ownedP11Keys.isEmpty
         let hasFavorites = !viewModel.favoriteBrawlerKeys.isEmpty
         if hasAccount || hasFavorites {
             HStack(spacing: 6) {
@@ -622,7 +630,7 @@ struct BestMove: View {
                     .frame(width: pair ? 154 : 126, height: 134)
                     .clipped()
                     VStack(alignment: .leading, spacing: 5) {
-                        let title = Caps(text: eval.activeTeam == .red ? (en ? L("Enemy") : "Gegner") : (en ? L("Best move") : "Bester Zug"), color: SlesdraftsTheme.textSecondary)
+                        let title = Caps(text: eval.activeTeam == .red ? (en ? L("Enemy") : "Gegner") : (eval.poolMissed ? nil : eval.pool?.title(english: en)) ?? (en ? L("Best move") : "Bester Zug"), color: SlesdraftsTheme.textSecondary)
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 6) {
                                 GlyphIcon(glyph: .crown, size: 13, color: SlesdraftsTheme.yellow)
@@ -658,7 +666,7 @@ struct BestMove: View {
                 footer
                 if let lost = eval.p11LostWinPoints, let skipped = eval.p11SkippedBestName {
                     Hairline()
-                    Text("\(en ? L("Without filter") : "Ohne Filter"): \(skipped) \(SlengineAnalytics.formatPoints(lost / 100, english: en))")
+                    Text("\(en ? L("Without filter:") : "Ohne Filter:") \(skipped) \(SlengineAnalytics.formatPoints(lost / 100, english: en))")
                         .font(.sles(13))
                         .foregroundStyle(SlesdraftsTheme.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)

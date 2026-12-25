@@ -112,6 +112,14 @@ struct LiveBridgePayload: Codable, Equatable {
     var openCounterKey: String? = nil
     var duels: [LiveDuel]? = nil
     var course: [LiveCourseStep]? = nil
+    /// The player's own filter applies to this pick (which one: `onlyP11Active`, `onlyFavoritesActive`).
+    var ownFilter: Bool? = nil
+    /// Nobody from the own filter fits, so the suggestions are the best of all.
+    var filterMissed: Bool? = nil
+
+    var pool: PickPool? {
+        ownFilter == true ? PickPool(keys: [], power11: onlyP11Active, favorites: onlyFavoritesActive == true) : nil
+    }
 
     /// The number at a rated pick: a clearly weaker one shows what the better pick was worth, never a plus.
     var shownDeltas: [String: Double] {
@@ -318,7 +326,9 @@ struct LiveBridgePayload: Codable, Equatable {
             topReply: nextReply.flatMap { usedKeys.contains(BrawlerCatalog.canonicalKey($0)) ? nil : $0 },
             openCounterKey: keepsTop ? previous?.openCounterKey.flatMap { usedKeys.contains(BrawlerCatalog.canonicalKey($0)) ? nil : $0 } : nil,
             duels: sameMap ? previous?.duels : nil,
-            course: sameMap ? previous?.course : nil
+            course: sameMap ? previous?.course : nil,
+            ownFilter: keepsTop ? previous?.ownFilter : nil,
+            filterMissed: keepsTop ? previous?.filterMissed : nil
         )
     }
 
@@ -586,7 +596,9 @@ struct LiveBridgePayload: Codable, Equatable {
             topReply: top?.reply(to: evaluation.activeTeam),
             openCounterKey: canCounter ? dangerKey : nil,
             duels: duels,
-            course: course
+            course: course,
+            ownFilter: evaluation.pool != nil,
+            filterMissed: evaluation.poolMissed
         )
     }
 
@@ -670,7 +682,9 @@ struct LiveBridgePayload: Codable, Equatable {
             },
             latencyMs: 0,
             p11LostWinPoints: p11LostWinPoints,
-            p11SkippedBestName: p11SkippedBestName
+            p11SkippedBestName: p11SkippedBestName,
+            pool: pool,
+            poolMissed: filterMissed == true
         )
     }
 

@@ -215,20 +215,23 @@ class FloatingHudView(
         return tx("Erwartet ", "Expected ").trim() + " " + (if (v > 0) "+$v" else if (v < 0) "\u2212${-v}" else "\u00B10")
     }
 
+    /** The chip on the suggestion while the player's own filter is on. */
+    internal fun poolTag(p: com.slesdrafts.slengine.engine.PickPool) = listOfNotNull("P11".takeIf { p.power11 }, "Fav".takeIf { p.favorites }).joinToString(" + ")
+
+    internal fun poolMissedText(eval: com.slesdrafts.slengine.model.SlengineEvaluation) =
+        if (eval.pool?.favorites == true) tx("Kein Favorit passt", "No favorite fits") else tx("Kein Power 11 passt", "No Power 11 fits")
+
     /** Title, second line and "is calculating" while there is no suggestion. */
     internal fun waiting(): Triple<String, String, Boolean> {
         val eng = state.settings.english
         val snap = state.snapshot
         val eval = state.evaluation
-        val sameTurn = eval != null && snap != null && eval.mapKey == snap.mapKey && (snap.phase == DraftPhase.BAN || eval.activeTeam == snap.currentTurnTeam)
         val mapName = snap?.let { MapCatalog.displayName(it.mapKey, it.mapName) }?.takeIf { it.isNotEmpty() }
-        val filteredEmpty = sameTurn && snap?.phase != DraftPhase.BAN && (state.settings.onlyPower11 || state.settings.onlyFavorites)
-        val calculating = snap != null && mapName != null && state.evaluationError == null && !filteredEmpty
+        val calculating = snap != null && mapName != null && state.evaluationError == null
         val paused = com.slesdrafts.slengine.engine.SlesdraftsApp.isPaused
         val title = when {
             paused -> if (eng) L("Slengine paused") else "Slengine pausiert"
             state.evaluationError != null && mapName != null -> mapName
-            filteredEmpty -> if (eng) L("No P11/favourite fits") else "Kein P11/Favorit passt"
             calculating -> if (eng) L("$mapName · Calculating …") else "$mapName · Rechne …"
             state.captureProblem == CaptureWatch.Problem.BLACK -> tx("Android zeigt nur Schwarz", "Android shows only black")
             state.captureProblem != CaptureWatch.Problem.NONE -> tx("Kein Bild vom Spiel", "No picture of the game")
@@ -1186,7 +1189,8 @@ class FloatingHudView(
             isBanPhase -> tx("Bester Ban", "Best ban") to cRed
             activeTeam == TeamColor.RED -> tx("Gegner am Zug", "Enemy turn") to cRed
             snap!!.myBlueSlot != null && !snap.isMyOwnPickTurn -> tx("Mate am Zug", "Teammate's turn") to cBlue
-            else -> (tx("Du bist dran", "Your turn") + (if (state.settings.onlyPower11) " · P11" else "") + (if (state.settings.onlyFavorites) " · Fav" else "")) to cGreen
+            eval.poolMissed -> poolMissedText(eval) to cYellow
+            else -> tx("Du bist dran", "Your turn") + (eval.pool?.let { " · " + poolTag(it) } ?: "") to cGreen
         }
         drawAlternatives(canvas, area, hero, snap, isBanPhase, bans, picks, teamBefore, activeTeam)
         drawMoving()

@@ -32,12 +32,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.slesdrafts.slengine.engine.AccountEloService
+import com.slesdrafts.slengine.engine.PickPool
 import com.slesdrafts.slengine.engine.SavedDraft
 import com.slesdrafts.slengine.engine.SlesdraftsApp
 import com.slesdrafts.slengine.engine.Updates
@@ -111,26 +114,17 @@ fun HistoryPage(drafts: List<SavedDraft>, onExample: () -> Unit, onOpen: (SavedD
 
 @Composable
 fun MePage(
-    state: OverlayHudState, onConnect: suspend (String) -> Result<ConnectedAccount>, onDisconnect: () -> Unit,
+    state: OverlayHudState, onConnect: suspend (String) -> Result<ConnectedAccount>, onRefresh: suspend () -> Boolean, onDisconnect: () -> Unit,
     onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onFavorites: () -> Unit, onComfort: () -> Unit
 ) {
     val account = state.account
     val settings = state.settings
     Page {
         if (account == null) {
-            item("title") { PageTitle(t("Dein Profil", "Your profile"), t("Mit deinem Tag kennt die Slengine deine Power 11, deinen Platz im Draft und dein Elo.", "With your tag, Slengine knows your Power 11, your draft slot and your Elo.")) }
+            item("title") { PageTitle(t("Dein Profil", "Your profile"), t("Mit deinem Spieler-Tag schlägt die Slengine auf Wunsch nur vor, was du wirklich spielst.", "With your player tag, Slengine can suggest only what you really play.")) }
             item("connect") { ConnectForm(onConnect) }
         } else {
-            item("title") {
-                val rank = RankedRank.of(account.rankedElo)
-                Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    if (rank != null) OfficialImage(rank.asset, 72.dp)
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(account.name, fontSize = 30.sp, lineHeight = 34.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(listOfNotNull(rank?.name(LocalEnglish.current), "#${account.tag}").joinToString(" · "), color = SlesColors.TextSecondary, fontSize = 15.sp)
-                    }
-                }
-            }
+            item("title") { ProfileHead(account, onRefresh) }
             item("stats") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Stat("Elo", account.rankedElo?.let(::grouped) ?: "–", Modifier.weight(1f))
@@ -139,20 +133,77 @@ fun MePage(
                 }
             }
         }
+        item("filters") { PoolCard(state, onUpdate, onFavorites) }
         item("brawlers") {
             Card(padding = 0.dp, gap = 0.dp) {
-                BrawlerRow(t("Favoriten", "Favorites"), t("Nur sie vorschlagen, wenn du willst", "Suggest only these if you like"), settings.favoriteBrawlerKeys, onFavorites)
+                BrawlerRow(t("Favoriten", "Favorites"), t("Für „Nur Favoriten“", "For “Only favorites”"), settings.favoriteBrawlerKeys, onFavorites)
                 Hairline()
                 BrawlerRow(t("Komfort-Brawler", "Comfort brawlers"), t("Zählen bei der Pick-Note milder", "Graded more gently"), state.comfortKeys.toList(), onComfort)
             }
         }
-        item("filters") {
-            Card(padding = 14.dp, gap = 4.dp) {
-                if (account != null) ToggleRow(t("Nur Power 11", "Only Power 11"), settings.onlyPower11) { v -> onUpdate { it.copy(onlyPower11 = v) } }
-                ToggleRow(t("Nur Favoriten bei meinem Pick", "Only favorites on my pick"), settings.onlyFavorites) { v -> onUpdate { it.copy(onlyFavorites = v) } }
+        if (account != null) item("off") { ActionButton(t("Profil trennen", "Disconnect profile"), Modifier.fillMaxWidth(), onClick = onDisconnect) }
+    }
+}
+
+@Composable
+private fun ProfileHead(account: ConnectedAccount, onRefresh: suspend () -> Boolean) {
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val rank = RankedRank.of(account.rankedElo)
+    val hours = ((System.currentTimeMillis() - account.loadedAtMs) / 3_600_000L).toInt()
+    val state = when {
+        loading -> t("Lädt …", "Loading …")
+        failed -> t("Aktualisieren hat nicht geklappt", "Could not refresh")
+        account.loadedAtMs == 0L -> null
+        hours < 1 -> t("Gerade aktualisiert", "Just updated")
+        hours < 48 -> t("Vor $hours Std. aktualisiert", "Updated $hours h ago")
+        else -> t("Vor ${hours / 24} Tagen aktualisiert", "Updated ${hours / 24} days ago")
+    }
+    Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (rank != null) OfficialImage(rank.asset, 72.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(account.name, fontSize = 30.sp, lineHeight = 34.sp, letterSpacing = (-1).sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(rank?.name(LocalEnglish.current), "#${account.tag}").joinToString(" · "), color = SlesColors.TextSecondary, fontSize = 15.sp)
+            if (state != null) Text(state, color = if (failed) SlesColors.Red else SlesColors.TextMuted, fontSize = 13.sp)
+        }
+        SquareButton(Glyph.Reload, t("Aktualisieren", "Refresh"), size = 44.dp) {
+            if (!loading) scope.launch {
+                loading = true
+                failed = !onRefresh()
+                loading = false
             }
         }
-        if (account != null) item("off") { ActionButton(t("Profil trennen", "Disconnect profile"), Modifier.fillMaxWidth(), onClick = onDisconnect) }
+    }
+}
+
+/** What Slengine may suggest for the player's own pick, with the brawlers that are left at once below it. */
+@Composable
+private fun PoolCard(state: OverlayHudState, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onFavorites: () -> Unit) {
+    val s = state.settings
+    val p11 = state.account?.ownedP11Keys.orEmpty()
+    val favs = s.favoriteBrawlerKeys.toSet()
+    val pool = PickPool.of(s, p11, favs)
+    Card(padding = 14.dp, gap = 4.dp) {
+        Text(t("Vorschläge für deinen Pick", "Suggestions for your pick"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        if (p11.isNotEmpty()) ToggleRow(t("Nur Power 11", "Only Power 11"), s.onlyPower11) { v -> onUpdate { it.copy(onlyPower11 = v) } }
+        ToggleRow(t("Nur Favoriten", "Only favorites"), s.onlyFavorites && favs.isNotEmpty()) { v ->
+            onUpdate { it.copy(onlyFavorites = v) }
+            // Nothing chosen yet: a switch that does nothing would only confuse.
+            if (v && favs.isEmpty()) onFavorites()
+        }
+        Hairline()
+        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val text = when {
+                pool == null -> t("Alle Brawler zur Wahl. Bei Mates und Gegnern zählen immer alle.", "All brawlers to choose from. Teammates and enemies always use all of them.")
+                pool.keys.isEmpty() -> t("Keiner deiner Favoriten ist auf Power 11.", "None of your favorites is on Power 11.")
+                pool.keys.size == 1 -> t("1 Brawler zur Wahl", "One brawler to choose from")
+                else -> t("${pool.keys.size} Brawler zur Wahl", "${pool.keys.size} brawlers to choose from")
+            }
+            Text(text, color = if (pool?.keys?.isEmpty() == true) SlesColors.Red else SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f))
+            val first = pool?.keys.orEmpty().sortedByDescending { state.account?.brawlerTrophies?.get(it) ?: 0 }.take(5)
+            if (first.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) { first.forEach { BrawlerPortrait(it, size = 32.dp, corner = 10.dp, borderColor = SlesColors.Surface, borderWidth = 2.dp) } }
+        }
     }
 }
 
@@ -173,23 +224,45 @@ private fun BrawlerRow(title: String, sub: String, keys: List<String>, onClick: 
 
 @Composable
 private fun ConnectForm(onConnect: suspend (String) -> Result<ConnectedAccount>) {
-    var tag by remember { mutableStateOf("") }
+    var tag by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
     val failed = t("Verbindung fehlgeschlagen.", "Connection failed.")
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SearchField(tag, "#2PP8Y9QR", Modifier.fillMaxWidth(), leading = Glyph.Person) { tag = it; error = null }
-        Text(t("Dein Tag steht in Brawl Stars im Profil unter deinem Namen.", "Your tag is on your Brawl Stars profile, below your name."), color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 4.dp))
-        error?.let { Text(it, color = SlesColors.Red, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp)) }
-        ActionButton(if (loading) t("Lädt …", "Loading …") else t("Verbinden", "Connect"), Modifier.fillMaxWidth(), primary = true, enabled = !loading && tag.trim().length >= 3) {
-            scope.launch {
-                loading = true
-                onConnect(tag).onFailure { error = it.message ?: failed }
-                loading = false
-            }
+    val noTag = t("In der Zwischenablage ist kein Tag.", "There is no tag in the clipboard.")
+    val ready = AccountEloService.isTag(AccountEloService.cleanTag(tag))
+    fun go(value: String) {
+        if (loading) return
+        scope.launch {
+            loading = true
+            error = null
+            onConnect(value).onFailure { error = it.message ?: failed }
+            loading = false
         }
     }
+    Card(padding = 16.dp, gap = 14.dp) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SearchField(tag, "#2PP8Y9QR", Modifier.weight(1f), leading = Glyph.Person, code = true, onDone = { if (ready) go(tag) }) { tag = it.take(80); error = null }
+            // A pasted tag is complete, so it connects at once.
+            ActionButton(t("Einfügen", "Paste"), height = 46.dp, enabled = !loading) {
+                val c = AccountEloService.cleanTag(clipboard.getText()?.text.orEmpty().take(200))
+                if (AccountEloService.isTag(c)) { tag = "#$c"; go(c) } else error = noTag
+            }
+        }
+        Text(error ?: t("Dein Tag steht in Brawl Stars im Profil unter deinem Namen. Kopieren und einfügen oder eintippen.", "Your tag is on your Brawl Stars profile, below your name. Copy and paste it, or type it in."), color = if (error != null) SlesColors.Red else SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+        ActionButton(if (loading) t("Lädt …", "Loading …") else t("Verbinden", "Connect"), Modifier.fillMaxWidth(), primary = true, enabled = !loading && ready) { go(tag) }
+        Hairline()
+        Gain(Glyph.Check, t("Nur Vorschläge mit Power 11, wenn du willst", "Only Power 11 suggestions if you like"))
+        Gain(Glyph.Person, t("Erkennt deinen Platz im Draft", "Finds your slot in the draft"))
+        Gain(Glyph.Swords, t("Zeigt, wie viel Elo auf dem Spiel steht", "Shows how much Elo is at stake"))
+    }
+}
+
+@Composable
+private fun Gain(icon: Glyph, text: String) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    GlyphIcon(icon, 20.dp, SlesColors.TextSecondary)
+    Text(text, fontSize = 14.sp, lineHeight = 18.sp)
 }
 
 @Composable
