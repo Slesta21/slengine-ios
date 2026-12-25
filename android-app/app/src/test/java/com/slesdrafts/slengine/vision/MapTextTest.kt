@@ -15,6 +15,18 @@ class MapTextTest {
         assertEquals("HIDEOUT", read("HIDE0UT", "BOUNTY"))
     }
 
+    @Test fun namesOfTheGameInOtherLanguages() {
+        for (m in MapCatalog.maps) for (name in MapCatalog.localNames[m.key].orEmpty()) for (mode in listOf(m.modeKey, null)) {
+            assertEquals(name, m.key, read(name, mode))
+            assertEquals(name, m.key, read(name.uppercase(), mode))
+            // One letter misread
+            assertEquals(name, m.key, read(name.replaceRange(2, 3, "x"), mode))
+        }
+        assertEquals("UNDERMINE", MapOcrRecognizer().matchMapFromLines(listOf("JUWELENJAGD", "Erzgrube"), "GEMGRAB")?.map?.key)
+        assertEquals("DOUBLESWOOSH", read("Cifte Tantana", "GEMGRAB"))
+        assertNull("another mode", read("Erzgrube", "HEIST"))
+    }
+
     /** Made-up translations; none may turn into an English map that only looks alike. */
     @Test fun otherLanguagesGiveNoWrongMap() {
         for (mode in listOf("GEMGRAB", "BRAWLBALL", "HOTZONE", "HEIST", "BOUNTY", "KNOCKOUT", null)) for (s in listOf(
