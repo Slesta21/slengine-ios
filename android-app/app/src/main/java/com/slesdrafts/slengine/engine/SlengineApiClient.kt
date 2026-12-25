@@ -17,7 +17,10 @@ import com.slesdrafts.slengine.model.PickRecommendation
 import com.slesdrafts.slengine.model.SlengineEvaluation
 import com.slesdrafts.slengine.model.SlengineSettings
 import com.slesdrafts.slengine.model.TeamColor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -50,8 +53,8 @@ object SlengineApiClient {
     @Volatile
     private var banPlansLoadedAtMs: Long = 0L
 
-    private data class CachedEval(val eval: SlengineEvaluation, val storedAtMs: Long)
-    private val evalCache = ConcurrentHashMap<String, CachedEval>()
+    private val responses = DraftResponses()
+    private val banLock = Mutex()
 
     suspend fun refreshMapCatalog() = withContext(Dispatchers.IO) {
         try {
@@ -78,7 +81,9 @@ object SlengineApiClient {
         }
     }
 
-    suspend fun loadBanPlansIfNeeded() = withContext(Dispatchers.IO) {
+    suspend fun loadBanPlansIfNeeded() = banLock.withLock { refreshBanPlans() }
+
+    private suspend fun refreshBanPlans() = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         if (now - banPlansLoadedAtMs < 3_600_000L && cachedBanPlans.isNotEmpty()) return@withContext
         // As on the website: the plan on the server and the one of the last build, the newer one counts.
@@ -167,32 +172,13 @@ object SlengineApiClient {
         val activeTeam = draft.currentTurnTeam
         // The lists themselves are part of the key: with their size alone, swapping one favourite kept the old answer.
         val pool = PickPool.of(settings, p11Keys, favoriteKeys)?.takeIf { PickPool.appliesTo(draft, activeTeam) }
-        val cacheKey = buildString {
-            append(draft.changeSignature).append(draft.myBlueSlot)
-            append("|").append(settings.model).append(settings.factors).append(settings.language)
-            append("|").append(settings.rankBlue).append(":").append(settings.rankRed)
-            append("|").append(settings.language)
-            append("|").append(pool)
-        }
-        val now = System.currentTimeMillis()
-        evalCache[cacheKey]?.let { hit ->
-            if (now - hit.storedAtMs < 300_000L) return@withContext hit.eval
-        }
-
         if (draft.phase == DraftPhase.BAN) {
             loadBanPlansIfNeeded()
         }
 
         val activeSide = if (activeTeam == TeamColor.RED) "b" else "a"
         val root = fetchGet(getUrl(draft, activeSide, settings, pool?.askFor.orEmpty()))
-        val result = parseGetResponse(root, draft, activeTeam, settings, p11Keys, favoriteKeys)
-
-        // Without the ban plans (no connection for a moment) the answer is not kept: the next look asks again.
-        if (draft.phase != DraftPhase.BAN || result.bans.isNotEmpty()) {
-            if (evalCache.size > 32) evalCache.clear()
-            evalCache[cacheKey] = CachedEval(result, now)
-        }
-        result
+        parseGetResponse(root, draft, activeTeam, settings, p11Keys, favoriteKeys)
     }
 
     /**
@@ -224,22 +210,27 @@ object SlengineApiClient {
         return url.toString()
     }
 
-    private suspend fun fetchGet(url: String): JSONObject {
+    private suspend fun fetchGet(url: String) = JSONObject(responses.get(url) { loadResponse(url) })
+
+    private suspend fun loadResponse(url: String): String {
         var lastError: Exception = IllegalStateException("Slengine request failed")
         for (attempt in 0 until 2) {
             try {
                 val req = Request.Builder().url(url).get().build()
-                val root = client.newCall(req).execute().use { resp ->
+                val text = client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                    JSONObject(resp.body?.string() ?: throw IllegalStateException("Empty body"))
+                    resp.body?.string() ?: throw IllegalStateException("Empty body")
                 }
+                val root = JSONObject(text)
                 if (!root.optBoolean("ok", false)) {
                     throw IllegalStateException(root.optString("error", root.optString("fehler", "unbekannt")))
                 }
-                return root
+                return text
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 lastError = e
-                if (e.message == "HTTP 429") break
+                if (e.message == "HTTP 429" || e.message == "HTTP 403" || SlesdraftsApp.isPaused) break
                 if (attempt == 0) delay(250L)
             }
         }
@@ -393,6 +384,8 @@ object SlengineApiClient {
                 loss = loss,
                 blueChanceAfter = pAfterBlue
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }

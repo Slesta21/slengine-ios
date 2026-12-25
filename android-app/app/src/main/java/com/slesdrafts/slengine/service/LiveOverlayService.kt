@@ -728,7 +728,9 @@ class LiveOverlayService : Service() {
 
         tracker.mySlot = SlengineSessionStore.state.value.snapshot?.myBlueSlot
         val fitted = tracker.suggestionsFit(analysis.isBanPhase)
+        val wasFinished = tracker.isFinished
         val update = tracker.update(analysis, mapResult)
+        val resumedAtPicks = wasFinished && update?.phase == DraftPhase.PICK && tracker.mapNamed
         // Of a still screen no further picture may come: mark as soon as the draft read here is passed on.
         if (!fitted && tracker.suggestionsFit(analysis.isBanPhase)) visionHandler?.post { markGrid(analysis, SystemClock.elapsedRealtime()) }
         val gone = lockedPicks.keys - tracker.confirmedExclusions.first.keys
@@ -755,7 +757,7 @@ class LiveOverlayService : Service() {
         val accountName = SlengineSessionStore.state.value.account?.name
         if (!accountName.isNullOrBlank()) {
             // A new draft on the same map has other places; when the picks begin, the names get another chance.
-            val started = snap.phase == DraftPhase.BAN && namePhase != DraftPhase.BAN
+            val started = resumedAtPicks || snap.phase == DraftPhase.BAN && namePhase != DraftPhase.BAN
             if (namePhase == DraftPhase.BAN && snap.phase == DraftPhase.PICK) playerTries = 0
             namePhase = snap.phase
             if (detectedSlotForMap != snap.mapKey || started) {
@@ -784,7 +786,7 @@ class LiveOverlayService : Service() {
         }
 
         whileLive {
-            SlengineSessionStore.onLiveSnapshot(finalSnap, analysis.diagnosticSummary)
+            SlengineSessionStore.onLiveSnapshot(finalSnap, analysis.diagnosticSummary, resumedAtPicks)
         }
     }
 

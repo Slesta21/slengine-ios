@@ -144,7 +144,7 @@ fun MainContent(
         when (panel) {
             Panel.None -> {}
             Panel.Language -> LanguageSheet(state.settings, store::updateSettings, close)
-            Panel.Map -> MapSheet(snap?.mapKey, { store.selectMap(it); if (!state.isLiveActive) { manual = true; store.setBanPhase(true) }; close() }, close)
+            Panel.Map -> MapSheet(snap?.mapKey, { store.selectMap(it, if (state.isLiveActive) DraftPhase.PICK else DraftPhase.BAN); if (!state.isLiveActive) manual = true; close() }, close)
             Panel.Favorites -> {
                 val favs = state.settings.favoriteBrawlerKeys.map(BrawlerCatalog::canonicalKey).toSet()
                 val p11 = state.account?.ownedP11Keys.orEmpty()
@@ -165,7 +165,7 @@ fun MainContent(
                 used = (snap.bluePicks + snap.redPicks + bans).map(BrawlerCatalog::canonicalKey).toSet(), comfort = state.comfortKeys,
                 isMine = if (s.ban || s.team == TeamColor.RED) null else snap.myBlueSlot == s.index, canClear = held != null,
                 onToggleMine = { store.toggleManualMyBlueSlot(s.index); slot = null },
-                onSelect = { changeSlot(snap, s, at, it); slot = null }, onDismiss = { slot = null }
+                onSelect = { store.changeSlot(s.team, at, s.ban, it); slot = null }, onDismiss = { slot = null }
             )
         }
     }
@@ -271,29 +271,6 @@ private fun DraftPage(
 }
 
 private fun picks(s: DraftSnapshot, team: TeamColor) = if (team == TeamColor.BLUE) s.bluePicks else s.redPicks
-
-private fun <T> List<T>.with(i: Int, v: T?): List<T> = toMutableList().also {
-    if (v == null) { if (i < it.size) it.removeAt(i) } else if (i < it.size) it[i] = v else it.add(v)
-}
-
-private fun changeSlot(snap: DraftSnapshot, s: Slot, at: Int, chosen: String?) {
-    if (s.ban) {
-        val bans = snap.bans.with(at, chosen)
-        SlengineSessionStore.applyManualDraft(snap.copy(bans = bans, blueBans = bans.take(3), redBans = bans.drop(3).take(3)))
-        return
-    }
-    val blue = if (s.team == TeamColor.BLUE) snap.bluePicks.with(s.index, chosen) else snap.bluePicks
-    val red = if (s.team == TeamColor.RED) snap.redPicks.with(s.index, chosen) else snap.redPicks
-    SlengineSessionStore.applyManualDraft(snap.copy(bluePicks = blue, redPicks = red, phase = if (blue.size + red.size >= 6) DraftPhase.FINISHED else DraftPhase.PICK))
-}
-
-private fun applyPick(snap: DraftSnapshot, rec: PickRecommendation) {
-    val team = snap.currentTurnTeam ?: return
-    val add = (picks(snap, team) + listOfNotNull(rec.key, rec.partnerKey)).take(3)
-    val blue = if (team == TeamColor.BLUE) add else snap.bluePicks
-    val red = if (team == TeamColor.RED) add else snap.redPicks
-    SlengineSessionStore.applyManualDraft(snap.copy(bluePicks = blue, redPicks = red, phase = if (blue.size + red.size >= 6) DraftPhase.FINISHED else DraftPhase.PICK))
-}
 
 @Composable
 private fun Header(state: OverlayHudState, actions: MainActions, openMe: () -> Unit) {
@@ -541,7 +518,7 @@ private fun Suggestions(state: OverlayHudState, snap: DraftSnapshot, eval: Sleng
     val en = LocalEnglish.current
     val best = eval.picks.firstOrNull()
     // In a live draft the screen decides what is picked, not a tap here.
-    fun tap(p: PickRecommendation): (() -> Unit)? = if (state.isLiveActive) null else { -> applyPick(snap, p) }
+    fun tap(p: PickRecommendation): (() -> Unit)? = if (state.isLiveActive) null else { -> SlengineSessionStore.placeNext(p.key, false, p.partnerKey) }
     Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
         val hasFilters = state.account?.ownedP11Keys?.isNotEmpty() == true || state.settings.favoriteBrawlerKeys.isNotEmpty()
         if (hasFilters && snap.phase != DraftPhase.BAN) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

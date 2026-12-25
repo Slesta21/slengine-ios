@@ -48,7 +48,7 @@ object SlengineSessionStore {
     val state: StateFlow<OverlayHudState> = _state.asStateFlow()
 
     private var evalJob: Job? = null
-    private var lastEvalSignature: String = ""
+    private var lastEvalKey: EvaluationKey? = null
     private var lastEvalFailMs = 0L
     private const val EVAL_RETRY_MS = 8_000L
     private const val EVAL_RETRIES = 20
@@ -71,43 +71,20 @@ object SlengineSessionStore {
         _state.update { it.copy(savedDrafts = archive.drafts) }
     }
 
-    /** Takes back the last pick, or the last ban while there is no pick. */
-    fun undo() {
-        val d = _state.value.snapshot ?: return
-        val n = d.totalPicks
-        if (n == 0) {
-            if (d.bans.isEmpty()) return
-            val bans = d.bans.dropLast(1)
-            applyManualDraft(d.copy(phase = DraftPhase.BAN, bans = bans, blueBans = bans.take(3), redBans = bans.drop(3)))
-            return
-        }
-        val planned = d.pickOrder[(n - 1).coerceAtMost(5)]
-        val team = if ((if (planned == TeamColor.BLUE) d.bluePicks else d.redPicks).isEmpty()) planned.opponent else planned
-        val gone = (if (team == TeamColor.BLUE) d.bluePicks else d.redPicks).last()
-        _state.update { s -> s.copy(pickHistory = s.pickHistory.filterNot { it.team == team && it.brawlerKey == BrawlerCatalog.canonicalKey(gone) }) }
-        applyManualDraft(
-            d.copy(
-                phase = DraftPhase.PICK,
-                bluePicks = if (team == TeamColor.BLUE) d.bluePicks.dropLast(1) else d.bluePicks,
-                redPicks = if (team == TeamColor.RED) d.redPicks.dropLast(1) else d.redPicks
-            )
-        )
+    private fun edit(transform: (DraftSnapshot) -> DraftSnapshot) {
+        val current = state.value.snapshot ?: return
+        val next = transform(current)
+        if (next != current) applyManualDraft(next)
     }
 
-    /** Fills the next free slot by hand. */
-    fun placeNext(key: String, asBan: Boolean) {
-        val d = _state.value.snapshot ?: return
-        if (asBan) {
-            if (d.bans.size >= 6) return
-            val bans = d.bans + key
-            val phase = if (bans.size >= 6) DraftPhase.PICK else DraftPhase.BAN
-            applyManualDraft(d.copy(phase = phase, bans = bans, blueBans = bans.take(3), redBans = bans.drop(3)))
-            return
-        }
-        val team = d.copy(phase = DraftPhase.PICK).currentTurnTeam ?: return
-        val blue = if (team == TeamColor.BLUE) d.bluePicks + key else d.bluePicks
-        val red = if (team == TeamColor.RED) d.redPicks + key else d.redPicks
-        applyManualDraft(d.copy(bluePicks = blue, redPicks = red, phase = if (blue.size + red.size >= 6) DraftPhase.FINISHED else DraftPhase.PICK))
+    fun undo() = edit(DraftEditor::undo)
+
+    fun placeNext(key: String, asBan: Boolean, partner: String? = null) = edit {
+        DraftEditor.place(it, key, asBan, partner)
+    }
+
+    fun changeSlot(team: TeamColor, index: Int, ban: Boolean, key: String?) = edit {
+        DraftEditor.edit(it, team, index, ban, key)
     }
 
     fun setBanPhase(ban: Boolean) {
@@ -121,7 +98,7 @@ object SlengineSessionStore {
         val snap = draft.toSnapshot()
         lastDraftMapKey = snap.mapKey
         archive.markKnown(snap)
-        _state.update { it.copy(snapshot = snap, pickHistory = draft.history) }
+        _state.update { it.copy(snapshot = snap, evaluation = null, pickHistory = draft.history) }
         gradeMissingPicks(snap)
         triggerEvaluate(snap, force = true)
     }
@@ -188,14 +165,14 @@ object SlengineSessionStore {
                 evaluation = if (empty) null else it.evaluation,
             )
         }
-        if (_state.value.snapshot == null) dropEvaluation()
+        if (_state.value.snapshot == null || !active && _state.value.evaluation == null) dropEvaluation()
         if (!active) _state.value.snapshot?.let { triggerEvaluate(it, force = false) }
     }
 
     /** No draft, no answer: one still on its way (or its error message) belongs to the draft before. */
     private fun dropEvaluation() {
         evalJob?.cancel()
-        lastEvalSignature = ""
+        lastEvalKey = null
         _state.update { it.copy(evaluation = null, isEvaluating = false, evaluationError = null) }
     }
 
@@ -219,15 +196,18 @@ object SlengineSessionStore {
         )
     }
 
-    fun onLiveSnapshot(snapshot: DraftSnapshot, diagnostic: String) {
+    fun onLiveSnapshot(snapshot: DraftSnapshot, diagnostic: String, resumedAtPicks: Boolean = false) {
         val effectiveSnap = if (manualMyBlueSlot != null) {
             snapshot.copy(myBlueSlot = manualMyBlueSlot)
         } else snapshot
 
         val isNewMap = lastDraftMapKey != null && lastDraftMapKey != effectiveSnap.mapKey
         val prev = _state.value.snapshot
+        // A confirmed return to picks after a match is stronger than the partial-board guard,
+        // even if the same map came up twice and the new bans were missed.
+        if (resumedAtPicks) newDraftSeenSince = 0L
         // iOS `LiveDraftHold`: after the draft the finished board stays until a really new draft shows up.
-        if (prev != null && (prev.phase == DraftPhase.FINISHED || prev.totalPicks >= 6) && !isSameDraft(prev, effectiveSnap)) {
+        if (!resumedAtPicks && prev != null && (prev.phase == DraftPhase.FINISHED || prev.totalPicks >= 6) && !isSameDraft(prev, effectiveSnap)) {
             // iOS 33e9be4/003f2f4: a complete held draft is replaced only when shouldKeepHeld says so for
             // ≥ 3 s without a gap > 3 s; every "keep" frame starts over. The same draft passes at once.
             val now = System.currentTimeMillis()
@@ -245,7 +225,7 @@ object SlengineSessionStore {
             }
             newDraftSeenSince = 0L
         }
-        val isFreshReset = (prev != null && prev.totalPicks > 0 && effectiveSnap.totalPicks == 0)
+        val isFreshReset = resumedAtPicks || (prev != null && prev.totalPicks > 0 && effectiveSnap.totalPicks == 0)
         if (isNewMap || isFreshReset) {
             lastDraftMapKey = effectiveSnap.mapKey
             startDraftRun()
@@ -273,7 +253,7 @@ object SlengineSessionStore {
             it.copy(
                 snapshot = effectiveSnap,
                 readingMap = false,
-                evaluation = it.evaluation?.without(effectiveSnap),
+                evaluation = it.evaluation.takeIf { prev?.changeSignature == effectiveSnap.changeSignature },
                 diagnosticText = diagnostic,
                 statusText = when (effectiveSnap.phase) {
                     DraftPhase.BAN -> "${effectiveSnap.mapName} · " + tx("Ban-Phase", "Ban Phase")
@@ -357,19 +337,23 @@ object SlengineSessionStore {
             startDraftRun()
             _state.update { it.copy(pickHistory = emptyList()) }
         }
-        gradeMissingPicks(snapshot)
         lastDraftMapKey = snapshot.mapKey
-        _state.update { it.copy(snapshot = snapshot, evaluation = it.evaluation?.without(snapshot)) }
-        triggerEvaluate(snapshot, force = true)
+        val present = (snapshot.bluePicks.map { gradeId(it, TeamColor.BLUE) } + snapshot.redPicks.map { gradeId(it, TeamColor.RED) }).toSet()
+        _state.update { s ->
+            s.copy(snapshot = snapshot, evaluation = s.evaluation.takeIf { prev?.changeSignature == snapshot.changeSignature },
+                pickHistory = s.pickHistory.filter { gradeId(it.brawlerKey, it.team) in present })
+        }
+        gradeMissingPicks(snapshot)
+        triggerEvaluate(snapshot, force = state.value.evaluation == null && !state.value.isEvaluating)
     }
 
-    fun selectMap(map: DraftMapInfo) {
+    fun selectMap(map: DraftMapInfo, phase: DraftPhase = DraftPhase.PICK) {
         val cur = _state.value.snapshot
         val next = DraftSnapshot(
             mapKey = map.key,
             mapName = map.name,
             modeKey = map.modeKey,
-            phase = DraftPhase.PICK,
+            phase = phase,
             firstPick = cur?.firstPick ?: TeamColor.BLUE,
             bluePicks = emptyList(),
             redPicks = emptyList(),
@@ -380,7 +364,7 @@ object SlengineSessionStore {
         lastDraftMapKey = map.key
         accountService.stopPolling()
         accountService.markDraftStarted()
-        _state.update { it.copy(snapshot = next, pickHistory = emptyList(), eloEstimate = accountService.lobbyEloEstimate) }
+        _state.update { it.copy(snapshot = next, evaluation = null, pickHistory = emptyList(), eloEstimate = accountService.lobbyEloEstimate) }
         triggerEvaluate(next, force = true)
     }
 
@@ -409,12 +393,14 @@ object SlengineSessionStore {
     }
 
     fun updateSettings(transform: (SlengineSettings) -> SlengineSettings) {
-        val updated = transform(_state.value.settings)
+        val previous = state.value.settings
+        val updated = transform(previous)
+        if (updated == previous) return
         saveSettings(updated)
         SlesLang.set(updated.language)
         accountService.syncFallbackRank(updated.rankBlue)
         _state.update { it.copy(settings = updated, eloEstimate = accountService.lobbyEloEstimate) }
-        _state.value.snapshot?.let { triggerEvaluate(it, force = true) }
+        _state.value.snapshot?.let { triggerEvaluate(it, force = false) }
     }
 
     suspend fun connectAccount(rawTag: String): Result<ConnectedAccount> {
@@ -516,8 +502,8 @@ object SlengineSessionStore {
         if (mapRes == null) tx("Map nicht erkannt. Tippe oben auf die Map und wähle sie aus.", "Map not recognized. Tap the map above to choose it.") else ""
     }
 
-    /** Team + brawler whose rating is being loaded (main thread only). */
-    private val gradesInFlight = HashSet<String>()
+    /** A corrected board may need a new rating before the old request finishes. */
+    private val gradesInFlight = HashSet<Pair<String, String>>()
 
     /**
      * What each rating was calculated from. Live, a ban or the First Pick is sometimes read a moment later than
@@ -539,12 +525,14 @@ object SlengineSessionStore {
         val rated = _state.value.pickHistory.map { gradeId(it.brawlerKey, it.team) }.toSet()
         val missing = (draft.bluePicks.map { it to TeamColor.BLUE } + draft.redPicks.map { it to TeamColor.RED }).mapNotNull { (key, team) ->
             val id = gradeId(key, team)
-            if (id in gradesInFlight) return@mapNotNull null
             draft.stateAround(key, team)?.let { (before, after) -> Job(id, key, team, before, after) }
-                ?.takeUnless { id in rated && gradeBasis[id].let { b -> b == null || b == basis(it.before) } }
+                ?.takeUnless {
+                    val input = basis(it.before)
+                    (id to input) in gradesInFlight || id in rated && (gradeBasis[id] ?: input) == input
+                }
         }
         if (missing.isEmpty()) return
-        val ids = missing.map { it.id }
+        val ids = missing.map { it.id to basis(it.before) }
         gradesInFlight += ids
         val run = draftRun
         val settings = _state.value.settings
@@ -559,6 +547,8 @@ object SlengineSessionStore {
                         val entry = SlengineApiClient.gradePick(job.before, job.after, job.key, job.team, job.after.totalPicks, settings, _state.value.comfortKeys)
                         if (run != draftRun) return@launch
                         if (entry == null) { failed.add(job); continue }
+                        val current = state.value.snapshot?.stateAround(job.key, job.team)?.first ?: continue
+                        if (basis(current) != basis(job.before)) continue
                         gradeBasis[job.id] = basis(job.before)
                         _state.update { cur ->
                             cur.copy(pickHistory = withGrade(cur.pickHistory, entry, cur.snapshot))
@@ -595,26 +585,36 @@ object SlengineSessionStore {
         polledPickCount = 0
     }
 
+    fun retryEvaluation() {
+        val s = state.value
+        if (!s.isEvaluating && s.evaluationError != null && !SlesdraftsApp.isPaused) {
+            s.snapshot?.let { triggerEvaluate(it, force = true) }
+        }
+    }
+
     private fun triggerEvaluate(snapshot: DraftSnapshot, force: Boolean, attempt: Int = 0) {
         val curSettings = _state.value.settings
         val p11Keys = _state.value.account?.readyKeys(curSettings.minBuffies) ?: emptySet()
         val favKeys = curSettings.favoriteBrawlerKeys.map { BrawlerCatalog.canonicalKey(it) }.toSet()
-        val sig = "${snapshot.changeSignature}|${snapshot.myBlueSlot}|${PickPool.of(curSettings, p11Keys, favKeys)}|${curSettings.rankBlue}|${curSettings.rankRed}|${curSettings.model}|${curSettings.factors}|${curSettings.english}"
+        val key = EvaluationKey.of(snapshot, curSettings, p11Keys, favKeys)
         // Same draft: skip, unless the last request failed more than 8 s ago (retry without hammering).
         val retryFailed = _state.value.evaluationError != null && System.currentTimeMillis() - lastEvalFailMs > EVAL_RETRY_MS
-        if (!force && sig == lastEvalSignature && !retryFailed) return
-        lastEvalSignature = sig
+        if (!force && key == lastEvalKey && !retryFailed) return
+        val changed = key != lastEvalKey
+        lastEvalKey = key
 
         evalJob?.cancel()
         evalJob = scope.launch {
-            _state.update { it.copy(isEvaluating = true) }
+            _state.update { it.copy(isEvaluating = true, evaluation = if (changed) null else it.evaluation, evaluationError = null) }
             try {
                 val eval = SlengineApiClient.evaluate(snapshot, curSettings, p11Keys, favKeys)
+                if (lastEvalKey != key) return@launch
                 _state.update { it.copy(evaluation = eval, isEvaluating = false, evaluationError = null) }
                 archiveIfFinished()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (lastEvalKey != key) return@launch
                 lastEvalFailMs = System.currentTimeMillis()
                 val msg = e.message.orEmpty()
                 val text = when {
@@ -627,7 +627,7 @@ object SlengineSessionStore {
                 // By hand nothing asks again on its own, so the message would stay until the next tap.
                 if (attempt < EVAL_RETRIES && e is java.io.IOException && !SlesdraftsApp.isPaused && "403" !in msg) {
                     delay(EVAL_RETRY_MS)
-                    if (sig == lastEvalSignature && _state.value.snapshot?.changeSignature == snapshot.changeSignature)
+                    if (key == lastEvalKey && _state.value.snapshot?.changeSignature == snapshot.changeSignature)
                         triggerEvaluate(snapshot, force = true, attempt = attempt + 1)
                 }
             }
