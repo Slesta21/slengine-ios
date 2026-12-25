@@ -882,7 +882,7 @@ class LiveOverlayService : Service() {
         val count = if (shown) marks.size else 0
         if (count != markCount) {
             markCount = count
-            android.util.Log.i("SlengineLive", "grid marks: $count" + (marks.minByOrNull { it.first.rank }?.second?.let { " best at ${((it.x + it.width / 2) * s.x).toInt()},${((it.y + it.height / 2) * s.y).toInt()}" } ?: ""))
+            android.util.Log.i("SlengineLive", "grid marks: $count" + (marks.minByOrNull { it.first.rank }?.second?.let { " (${lit.keys.joinToString()}) best at ${((it.x + it.width / 2) * s.x).toInt()},${((it.y + it.height / 2) * s.y).toInt()}" } ?: ""))
         }
     }
     private var markCount = 0
@@ -908,7 +908,7 @@ class LiveOverlayService : Service() {
         }
         val finder = gridFinder ?: GridFinder(assets.open("grid-ref.json").bufferedReader().use { it.readText() }).also { gridFinder = it }
         gridArea = finder.grid(areas, frameBuffer.width, frameBuffer.height)
-        val tips = gridTips(state)
+        val tips = if (tipsBelong(state.snapshot, tracker.currentMapInfo?.key, analysis.isBanPhase, analysis.isPickPhase)) gridTips(state) else emptyMap()
         // Another picture follows as soon as the light is certain.
         val light = frameLight ?: return
         val by = frameScroll - foundScroll
@@ -1331,6 +1331,8 @@ class LiveOverlayService : Service() {
         p.width = w
         p.height = h
         moveAnimator?.cancel()
+        // Places found in the old format are wrong in the new one.
+        followed.clear()
         clearMarks()
         draftAreas = null
         val (startX, startY) = startPosition(w, h)

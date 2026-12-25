@@ -3,6 +3,7 @@ package com.slesdrafts.slengine.vision
 import com.slesdrafts.slengine.model.DraftMapInfo
 import com.slesdrafts.slengine.model.DraftSnapshot
 import com.slesdrafts.slengine.service.MatchHiding
+import com.slesdrafts.slengine.service.tipsBelong
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -62,6 +63,20 @@ class WindowReturnsTest {
         assertTrue(tracker.suggestionsFit(true))
         assertEquals("HARDROCKMINE", tracker.currentMapInfo!!.key)
         assertTrue("picks are never held back", DraftStateTracker().suggestionsFit(false))
+    }
+
+    /** The suggestions follow the picture a moment later: those of another map or phase are not marked. */
+    @Test fun oldSuggestionsAreNotMarked() {
+        draftAndMatch()
+        var pick: DraftSnapshot? = null
+        repeat(12) { pick = picks(listOf(locked("ROSA")) + List(5) { empty }) }
+        assertTrue(tipsBelong(pick, "OUTINTHEOPEN", false, true))
+        assertFalse("other map", tipsBelong(pick, "HARDROCKMINE", false, true))
+        assertFalse("bans of the next draft on the same map", tipsBelong(pick, "OUTINTHEOPEN", true, false))
+        assertFalse("nothing read yet", tipsBelong(null, null, true, false))
+        val ban = pick!!.copy(phase = com.slesdrafts.slengine.model.DraftPhase.BAN)
+        assertTrue(tipsBelong(ban, "OUTINTHEOPEN", true, false))
+        assertFalse("bans when the picks begin", tipsBelong(ban, "OUTINTHEOPEN", false, true))
     }
 
     /** "Final preparation" and a fight that looks like a draft do not bring it back. */

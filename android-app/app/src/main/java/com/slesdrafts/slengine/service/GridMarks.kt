@@ -54,6 +54,13 @@ fun gridTips(s: OverlayHudState): Map<String, GridTip> {
     return out
 }
 
+/**
+ * Do the suggestions held for [snap] belong to the draft in the picture? What is read reaches the suggestions a moment
+ * later: until then they are those of the last draft (or of the bans, when the picks begin) and must not be marked.
+ */
+fun tipsBelong(snap: com.slesdrafts.slengine.model.DraftSnapshot?, mapKey: String?, banPhase: Boolean, pickPhase: Boolean): Boolean =
+    snap != null && snap.mapKey == mapKey && (if (banPhase) snap.phase == DraftPhase.BAN else !pickPhase || snap.phase != DraftPhase.BAN)
+
 /** An alternative that costs this much gets the faintest mark. */
 private const val WEAK = 0.05
 
