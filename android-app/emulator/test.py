@@ -32,12 +32,25 @@ def shot(name):
 
 def nodes():
     for _ in range(4):
-        x = sh("uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml", check=False)
+        # Away with the old file first: a dump that fails would otherwise hand out the screen of a moment ago.
+        x = sh("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml 2>&1; cat /sdcard/ui.xml 2>/dev/null", check=False)
         try:
             return [n for n in ET.fromstring(x[x.index("<?xml"):]).iter("node")]
         except (ValueError, ET.ParseError):
+            print("  no view of the screen:", x.strip()[:160])
             time.sleep(1)
     return []
+
+
+def settled(place):
+    """Asks for a place until it stands still: a tap on a page that still glides only stops it."""
+    last = place()
+    for _ in range(8):
+        now = place()
+        if now == last:
+            break
+        last = now
+    return last
 
 
 def texts():
@@ -85,7 +98,11 @@ def tap(pattern, wait=20):
     top = None if pattern in ("Draft", "Overlay", "History", "Settings") else bar_top()
     if top and y > top:
         sh("input swipe 460 1400 460 1000 400"); time.sleep(1)
-        x, y = need(pattern, wait)
+        need(pattern, wait)
+    x, y = settled(lambda: need(pattern, wait))
+    top = None if pattern in ("Draft", "Overlay", "History", "Settings") else bar_top()
+    if top and y > top:
+        print(f"  „{pattern}“ at {x},{y} is still under the bar, which begins at {top}")
     sh(f"input tap {x} {y}")
     time.sleep(1.5)
 
@@ -400,10 +417,13 @@ def to(text, tab):
     tap(tab)
     for _ in range(8):
         # The last hit: the page may name the same thing further up, too.
-        hits = [p for p in all_of(text) if p[1] < (bar_top() or 2100)]
+        top = bar_top() or 2100
+        hits = settled(lambda: [p for p in all_of(text) if p[1] < top])
         if hits:
             return max(hits, key=lambda p: p[1])
         sh("input swipe 460 1500 460 1000 300"); time.sleep(1)
+    shot("not-found")
+    print("  on the screen:", texts())
     raise SystemExit(f"{text} was not found on the tab {tab}")
 
 
