@@ -136,6 +136,8 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                         onUpdate { it.copy(tapThrough = v) }; play(v, PreviewScene.Tap)
                     }
                     if (settings.tapThrough) FadeRow(settings.tapFade) { v -> onUpdate { it.copy(tapFade = v) }; play(true, PreviewScene.Tap) }
+                    Hairline()
+                    SwitchRow(t("Im Spiel markieren", "Mark in the game"), t("Rahmen um die Vorschläge in der Auswahl. Weiß: bester Pick, türkise Ecken: Alternativen, orange mit X: Ban.", "Frames around the suggestions in the selection. White: best pick, turquoise corners: alternatives, orange with an X: ban."), settings.markGrid, Tag.Trial) { v -> onUpdate { it.copy(markGrid = v) } }
                     if (Build.VERSION.SDK_INT >= 34) {
                         Hairline()
                         SwitchRow(
