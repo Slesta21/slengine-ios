@@ -707,7 +707,10 @@ class LiveOverlayService : Service() {
         }
 
         tracker.mySlot = SlengineSessionStore.state.value.snapshot?.myBlueSlot
+        val fitted = tracker.suggestionsFit(analysis.isBanPhase)
         val update = tracker.update(analysis, mapResult)
+        // Of a still screen no further picture may come: mark as soon as the draft read here is passed on.
+        if (!fitted && tracker.suggestionsFit(analysis.isBanPhase)) visionHandler?.post { markGrid(analysis, SystemClock.elapsedRealtime()) }
         val gone = lockedPicks.keys - tracker.confirmedExclusions.first.keys
         if (gone.isNotEmpty()) {
             android.util.Log.i("SlengineLive", "picks taken back: $gone, window moved ${nowMs - lastHudMoveMs} ms ago")
@@ -886,7 +889,7 @@ class LiveOverlayService : Service() {
 
     /** New suggestions on a still screen: no new picture comes, the last one is still true. */
     private fun remark(s: com.slesdrafts.slengine.model.OverlayHudState) {
-        if (gridArea == null || !s.settings.markGrid || gridTips(s) == gridTipsNow) return
+        if (lastAnalysis?.isDraftScreen != true || !s.settings.markGrid || gridTips(s) == gridTipsNow) return
         visionHandler?.post { lastAnalysis?.let { markGrid(it, SystemClock.elapsedRealtime()) } }
     }
 
@@ -895,11 +898,11 @@ class LiveOverlayService : Service() {
         lastAnalysis = analysis
         val state = SlengineSessionStore.state.value
         val areas = analysis.areas
-        val on = state.settings.markGrid && analysis.isDraftScreen && areas != null && !ownAppInFront && !tracker.isFinished
+        val on = state.settings.markGrid && analysis.isDraftScreen && tracker.suggestionsFit(analysis.isBanPhase) && areas != null && !ownAppInFront && !tracker.isFinished
         if (!on || areas == null) {
             if (gridArea != null) {
                 gridArea = null
-                mainHandler.post { followed.clear(); scroll.reset(); placeMarks() }
+                mainHandler.post { gridTipsNow = emptyMap(); followed.clear(); scroll.reset(); placeMarks() }
             }
             return
         }

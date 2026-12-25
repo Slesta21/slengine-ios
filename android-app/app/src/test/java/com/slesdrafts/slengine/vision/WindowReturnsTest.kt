@@ -50,6 +50,20 @@ class WindowReturnsTest {
         assertEquals(listOf("ROSA"), s!!.bluePicks)
     }
 
+    /** In the ban phase of the next draft the marks wait for its map: the suggestions are still those of the last one. */
+    @Test fun marksWaitForTheNewMap() {
+        fun bans(m: MapRecognitionResult?) = picture(FrameAnalysisResult.EMPTY.copy(isDraftScreen = true, isPickPhase = false, isBanPhase = true, picks = List(6) { empty }, bans = emptyList()), m)
+        val next = MapRecognitionResult(DraftMapInfo("HARDROCKMINE", "Hard Rock Mine", "GEMGRAB"), .9, "")
+        draftAndMatch()
+        assertFalse("before the first picture is read", tracker.suggestionsFit(true))
+        bans(null)
+        assertFalse("map not read yet", tracker.suggestionsFit(true))
+        repeat(30) { bans(next) }
+        assertTrue(tracker.suggestionsFit(true))
+        assertEquals("HARDROCKMINE", tracker.currentMapInfo!!.key)
+        assertTrue("picks are never held back", DraftStateTracker().suggestionsFit(false))
+    }
+
     /** "Final preparation" and a fight that looks like a draft do not bring it back. */
     @Test fun nothingElseBringsItBack() {
         repeat(8) { picks(six) }

@@ -518,6 +518,12 @@ def _():
             sh("wm size 1396x2000; wm density 320")
             screen("ipad-ban-empty-gemgrab-hardrockmine.jpg", 14)
             seen = [l for l in lines("grid marks: ")[n:] if " best at " in l]
+            if not lines("grid marks: ")[n:] or " best at " not in lines("grid marks: ")[-1]:
+                # The window made room for the map name and lies on the best ban now: up with it.
+                a = overlay_rect()
+                sh(f"input swipe {a[0] + 380} {a[1] + 40} {a[0] + 380} 45 1500"); time.sleep(6)
+                print("  the window moved:", a, "->", overlay_rect())
+                seen = [l for l in lines("grid marks: ")[n:] if " best at " in l]
             shot(f"marks-{'dark' if dark else 'bright'}")
             if not seen:
                 raise SystemExit("No mark in the game\n" + live_log()[-3000:])
@@ -527,7 +533,10 @@ def _():
             d, m = len(lines("grid dark: ")) - d, len(lines("grid marks: ")) - m
             if d or m:
                 raise SystemExit(f"The marks flicker: light changed {d} times, marks {m} times on a still screen")
-            bx, by = map(int, re.search(r"best at (\d+),(\d+)", seen[-1]).groups())
+            places = [tuple(map(int, re.search(r"best at (\d+),(\d+)", l).groups())) for l in seen]
+            bx, by = places[-1]
+            if any(abs(x - bx) > 60 or abs(y - by) > 60 for x, y in places):
+                raise SystemExit(f"Another brawler was marked first: {places}")
             t = touches()
             sh(f"input tap {bx} {by}"); time.sleep(1)
             if touches() != t + 1:
