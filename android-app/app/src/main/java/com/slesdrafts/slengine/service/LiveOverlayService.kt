@@ -766,6 +766,7 @@ class LiveOverlayService : Service() {
     private val scroll = GridScroll()
     private val followed = FollowedMarks()
     private var gridTipsNow = emptyMap<String, GridTip>()
+    private var dividerButton: NormRect? = null
     private var lastStepMs = 0L
     private var lastScrollMs = 0L
     /** Pixels per ms. */
@@ -780,6 +781,7 @@ class LiveOverlayService : Service() {
         scrollSpeed = 0.0
         scrollSpeedX = 0.0
         lastScrollMs = 0L
+        dividerButton = null
         followed.clear()
         scroll.reset()
     }
@@ -828,8 +830,13 @@ class LiveOverlayService : Service() {
         val cell = at.values.firstOrNull()
         if (cell == null || kotlin.math.abs(ahead) > cell.height * captureH * MAX_AHEAD ||
             kotlin.math.abs(aheadX) > cell.width * captureW * MAX_AHEAD) { gridMarks?.hide(); return }
+        val shade = when {
+            !SlengineSessionStore.state.value.settings.dimGrid -> GridShade.OFF
+            seesThrough -> GridShade.DARK
+            else -> GridShade.LIGHT
+        }
         (gridMarks ?: GridMarks(this, wm, minOf(throughAlpha, 0.8f)).also { gridMarks = it })
-            .show(at, gridTipsNow, base, recordedScreen.first, recordedScreen.second, area, hudNormRects, seesThrough)
+            .show(at, gridTipsNow, base, recordedScreen.first, recordedScreen.second, area, hudNormRects, shade, dividerButton)
     }
 
     /** New suggestions on a still screen: no new picture comes, the last one is still true. */
@@ -860,6 +867,7 @@ class LiveOverlayService : Service() {
         }
         val finder = gridFinder ?: GridFinder(assets.open("grid-ref.json").bufferedReader().use { it.readText() }).also { gridFinder = it }
         gridArea = finder.grid(areas, frameBuffer.width, frameBuffer.height)
+        val button = if (state.settings.dimGrid) finder.dividerButton(frameBuffer, areas) else null
         val tips = gridTips(state)
         val by = frameScroll - foundScroll
         val dx = frameScrollX - foundScrollX
@@ -877,6 +885,7 @@ class LiveOverlayService : Service() {
             if (gridArea == null) return@post
             if (scroll.epoch != epoch) { hudView?.invalidate(); return@post }
             gridTipsNow = tips
+            dividerButton = button
             followed.found(found, tips.keys, at, SystemClock.elapsedRealtime() - lastScrollMs < 300L, atX)
             if (again) hudView?.invalidate()
             placeMarks()

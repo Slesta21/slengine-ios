@@ -26,6 +26,20 @@ import kotlin.math.roundToInt
  */
 enum class GridMark { BEST, OTHER, BAN }
 
+// In full-screen recordings the recognizer sees this layer, too. Preserve contrast there.
+enum class GridShade(val color: Int) {
+    OFF(0), LIGHT(0x32000000), DARK(0xC0000000.toInt());
+
+    // The team divider runs about 69 pixels to the left per 1000 pixels down.
+    fun divider(grid: NormRect, w: Int, depth: Float) = ((grid.x + .006) * w - .069 * depth).toFloat()
+
+    fun bounds(grid: NormRect, w: Int, h: Int): NormRect {
+        if (this == OFF) return grid
+        val x = (divider(grid, w, (grid.height * h).toFloat()) / w.toDouble()).coerceIn(0.0, grid.x)
+        return grid.copy(x = x, width = 1 - x)
+    }
+}
+
 /** [strength]: 0..1, how good the suggestion is next to the best one; a better one gets a stronger mark. [rank]: 1 = first. */
 data class GridTip(val mark: GridMark, val strength: Float = 1f, val rank: Int = 1, val score: String = "")
 
@@ -81,7 +95,8 @@ class FollowedMarks {
         for ((key, p) in places) {
             val x = p.cell.x + (scrollX - p.scrollX + leadX) / width
             val y = p.cell.y + (scroll - p.scroll + lead) / height
-            if (x < area.x || x + p.cell.width * .5 > 1 || y < area.y || y + p.cell.height * .5 > 1) continue
+            if (x < area.x || x + p.cell.width * .5 > area.x + area.width ||
+                y < area.y || y + p.cell.height * .5 > area.y + area.height) continue
             if (covered.any { it.x < x + p.cell.width && x < it.x + it.width && it.y < y + p.cell.height && y < it.y + it.height }) continue
             put(key, p.cell.copy(x = x, y = y))
         }
@@ -93,53 +108,54 @@ class FollowedMarks {
 /** Stationary drawing surfaces. Moving a mark never has to move an Android window. */
 class GridMarks(private val context: Context, private val wm: WindowManager, private val alpha: Float) {
     private val views = mutableListOf<MarkView>()
-    private var grid: NormRect? = null
+    private var surface: NormRect? = null
     private var windows = emptyList<NormRect>()
 
     fun show(marks: Map<String, NormRect>, tips: Map<String, GridTip>, base: WindowManager.LayoutParams,
-             screenW: Int, screenH: Int, area: NormRect, covered: List<NormRect>, seesThrough: Boolean) {
-        if (grid != area || windows != covered || views.isEmpty()) {
+             screenW: Int, screenH: Int, area: NormRect, covered: List<NormRect>, shade: GridShade, button: NormRect?) {
+        val region = shade.bounds(area, screenW, screenH)
+        if (surface != region || windows != covered || views.isEmpty()) {
             clear()
-            grid = area
+            surface = region
             windows = covered
             // On Android 12+ even transparent pixels in overlapping windows count towards the touch opacity limit.
-            val bounds = Region(area.pixels(screenW, screenH))
+            val bounds = Region(region.pixels(screenW, screenH))
             for (r in covered) bounds.op(r.pixels(screenW, screenH), Region.Op.DIFFERENCE)
             val pieces = RegionIterator(bounds)
-            val rect = Rect()
-            while (pieces.next(rect)) {
+            val piece = Rect()
+            while (pieces.next(piece)) {
                 val lp = WindowManager.LayoutParams().apply {
                     copyFrom(base)
                     flags = base.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                     gravity = Gravity.TOP or Gravity.LEFT
                     alpha = this@GridMarks.alpha
-                    x = rect.left; y = rect.top; width = rect.width(); height = rect.height()
+                    x = piece.left; y = piece.top; width = piece.width(); height = piece.height()
                 }
-                val v = MarkView(context, screenW, screenH, lp.x, lp.y)
+                val v = MarkView(context, screenW, screenH, area, lp.x, lp.y)
                 if (runCatching { wm.addView(v, lp) }.isSuccess) views.add(v)
             }
         }
-        views.forEach { it.update(marks, tips, seesThrough) }
+        views.forEach { it.update(marks, tips, shade, button) }
     }
 
     private fun NormRect.pixels(w: Int, h: Int) = Rect((x * w).roundToInt(), (y * h).roundToInt(),
         ((x + width) * w).roundToInt(), ((y + height) * h).roundToInt())
 
-    fun hide() = views.forEach { it.update(emptyMap(), emptyMap(), false) }
+    fun hide() = views.forEach { it.update(emptyMap(), emptyMap(), GridShade.OFF) }
 
     fun clear() {
         views.forEach { runCatching { wm.removeViewImmediate(it) } }
         views.clear()
-        grid = null
+        surface = null
     }
 
     @SuppressLint("ViewConstructor")
-    class MarkView(context: Context, private val screenW: Int, private val screenH: Int,
+    class MarkView(context: Context, private val screenW: Int, private val screenH: Int, private val area: NormRect,
                    private val leftPx: Int = 0, private val topPx: Int = 0) : View(context) {
         private var marks = emptyMap<String, NormRect>()
         private var tips = emptyMap<String, GridTip>()
-        private var dim = 0
-        private var dimAlternatives = false
+        private var shade = GridShade.OFF
+        private var button: NormRect? = null
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = resources.getFont(com.slesdrafts.slengine.R.font.inter_800)
             textAlign = Paint.Align.CENTER
@@ -150,14 +166,12 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
 
         init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
 
-        fun update(next: Map<String, NormRect>, suggestions: Map<String, GridTip>, seesThrough: Boolean) {
-            // A full-screen recording includes this layer. Keep contrast high enough to find the next portrait.
-            val shade = if (seesThrough) 0xC0000000.toInt() else 0x32000000
-            if (marks == next && tips == suggestions && dim == shade) return
+        fun update(next: Map<String, NormRect>, suggestions: Map<String, GridTip>, shade: GridShade, button: NormRect? = null) {
+            if (marks == next && tips == suggestions && this.shade == shade && this.button == button) return
             marks = next
             tips = suggestions
-            dim = shade
-            dimAlternatives = seesThrough
+            this.shade = shade
+            this.button = button
             invalidate()
         }
 
@@ -165,13 +179,30 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
             if (marks.isEmpty()) return
             c.save()
             c.translate(-leftPx.toFloat(), -topPx.toFloat())
-            c.save()
-            for (r in marks.values) {
-                c.clipOutRect((r.x * screenW).toFloat(), (r.y * screenH).toFloat(),
-                    ((r.x + r.width) * screenW).toFloat(), ((r.y + r.height) * screenH).toFloat())
+            if (shade != GridShade.OFF) {
+                c.save()
+                val top = (area.y * screenH).toFloat()
+                val bottom = ((area.y + area.height) * screenH).toFloat()
+                path.rewind()
+                path.moveTo(shade.divider(area, screenW, 0f), top)
+                path.lineTo(screenW.toFloat(), top)
+                path.lineTo(screenW.toFloat(), bottom)
+                path.lineTo(shade.divider(area, screenW, bottom - top), bottom)
+                path.close()
+                c.clipPath(path)
+                button?.let { r ->
+                    path.rewind()
+                    path.addOval((r.x * screenW).toFloat(), (r.y * screenH).toFloat(),
+                        ((r.x + r.width) * screenW).toFloat(), ((r.y + r.height) * screenH).toFloat(), Path.Direction.CW)
+                    c.clipOutPath(path)
+                }
+                for (r in marks.values) {
+                    c.clipOutRect((r.x * screenW).toFloat(), (r.y * screenH).toFloat(),
+                        ((r.x + r.width) * screenW).toFloat(), ((r.y + r.height) * screenH).toFloat())
+                }
+                c.drawColor(shade.color)
+                c.restore()
             }
-            c.drawColor(dim)
-            c.restore()
             for ((key, r) in marks) {
                 val tip = tips[key] ?: continue
                 val scale = (r.width * screenW / 80).toFloat()
@@ -190,7 +221,7 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
             val color = if (best) LIME else if (alt) TURQUOISE else ORANGE
             val line = if (alt) 1.4f + tip.strength else if (best) 7f else 5.5f + tip.strength
             val inset = if (alt) 1f else 1f - line / 2
-            if (alt && dimAlternatives) {
+            if (alt && shade == GridShade.DARK) {
                 p.style = Paint.Style.FILL
                 p.color = 0x70000000
                 c.drawRect(0f, 0f, 80f, h, p)

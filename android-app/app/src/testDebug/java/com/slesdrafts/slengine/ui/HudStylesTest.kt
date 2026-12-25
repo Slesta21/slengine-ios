@@ -13,6 +13,7 @@ import coil.Coil
 import coil.ImageLoader
 import coil.map.Mapper
 import com.slesdrafts.slengine.service.GridMark
+import com.slesdrafts.slengine.service.GridShade
 import com.slesdrafts.slengine.service.Pictures
 import com.slesdrafts.slengine.engine.PickPool
 import com.slesdrafts.slengine.engine.SlengineApiClient
@@ -553,21 +554,46 @@ class HudStylesTest {
                 val i = tips.keys.indexOf(key)
                 com.slesdrafts.slengine.service.GridTip(mark, 1f - i * (if (mark == GridMark.BAN) .4f else .28f), i + 1, "+4.6")
             }
-            fun paint(on: Bitmap, seesThrough: Boolean) = Canvas(on).let { c ->
-                val v = com.slesdrafts.slengine.service.GridMarks.MarkView(ctxForMarks(), on.width, on.height)
+            val button = finder.dividerButton(f, a)
+            assertEquals(name, name.startsWith("ipad"), button != null)
+            fun paint(on: Bitmap, shade: GridShade) = Canvas(on).let { c ->
+                val grid = finder.grid(a, on.width, on.height)!!
+                val v = com.slesdrafts.slengine.service.GridMarks.MarkView(ctxForMarks(), on.width, on.height, grid)
                 v.layout(0, 0, on.width, on.height)
-                v.update(found.associate { it.key to it.cell }, suggestions, seesThrough)
-                val area = finder.grid(a, on.width, on.height)!!
+                v.update(found.associate { it.key to it.cell }, suggestions, shade, button)
+                val area = shade.bounds(grid, on.width, on.height)
                 c.clipRect((area.x * on.width).toInt(), (area.y * on.height).toInt(), on.width, on.height)
                 c.saveLayerAlpha(null, 204)
                 v.draw(c)
                 c.restore()
             }
+            val white = Bitmap.createBitmap(f.width, f.height, Bitmap.Config.ARGB_8888)
+            for (shade in GridShade.entries) {
+                white.eraseColor(android.graphics.Color.WHITE)
+                paint(white, shade)
+                val plain = android.graphics.Color.WHITE
+                val bottom = f.height - 2
+                val divider = if (name.startsWith("ipad")) .345 else .332
+                val shaded = white.getPixel(f.width - 2, bottom)
+                assertEquals(shade == GridShade.OFF, shaded == plain)
+                assertEquals("strip next to the divider", shaded, white.getPixel((f.width * (divider + .008)).toInt(), bottom))
+                assertEquals("team panel", plain, white.getPixel((f.width * (divider - .008)).toInt(), bottom))
+                assertEquals("header", plain, white.getPixel(f.width / 2, 0))
+                if (button != null) {
+                    val y = (f.height * 162 / 1335)
+                    assertEquals("blue button", plain, white.getPixel(f.width * 786 / 2000, y))
+                    assertEquals("next to button", shaded, white.getPixel(f.width * 800 / 2000, y))
+                }
+                assertEquals("upper team panel", plain, white.getPixel((f.width * divider).toInt(), f.height / 5))
+            }
             // The recording shows our marks too: they must not hide the brawler from the next picture.
             val small = Bitmap.createBitmap(f.pixels, f.width, f.height, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
-            paint(small, false)
+            paint(small, GridShade.LIGHT)
             val again = com.slesdrafts.slengine.vision.ArgbFrameBuffer().also { it.width = f.width; it.height = f.height; it.pixels = IntArray(f.width * f.height).also { p -> small.getPixels(p, 0, f.width, 0, 0, f.width, f.height) } }
             val motion = com.slesdrafts.slengine.vision.GridScroll()
+            val shadedDraft = com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer().analyze(
+                com.slesdrafts.slengine.vision.core.RgbaFrame().also { it.copyFromArgb(again.pixels, again.width, again.height) })
+            assertTrue("$name shaded: ${shadedDraft.diagnosticSummary}", shadedDraft.isDraftScreen)
             for (frame in listOf(f, again, f)) {
                 motion.next(f.width, f.height, finder.grid(a, f.width, f.height)!!, emptyList()) { x, y ->
                     val p = frame.pixels[y * f.width + x]
@@ -578,9 +604,12 @@ class HudStylesTest {
             System.getenv("SLES_SHOTS")?.let { d ->
                 val big = BitmapFactory.decodeFile(File(TestAssets.screensDir, "$name.jpg").path).copy(Bitmap.Config.ARGB_8888, true)
                 val full = big.copy(Bitmap.Config.ARGB_8888, true)
-                paint(full, false)
+                paint(full, GridShade.LIGHT)
                 File(d, "marks-full-$name.png").outputStream().use { full.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                paint(big, true)
+                val plain = big.copy(Bitmap.Config.ARGB_8888, true)
+                paint(plain, GridShade.OFF)
+                File(d, "marks-plain-$name.png").outputStream().use { plain.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                paint(big, GridShade.DARK)
                 File(d, "marks-$name.png").outputStream().use { big.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
             assertEquals("$name with marks", tips.keys, finder.find(again, a, tips.keys, emptyList()).map { it.key }.toSet())

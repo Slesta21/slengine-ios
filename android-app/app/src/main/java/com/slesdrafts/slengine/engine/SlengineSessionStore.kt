@@ -659,6 +659,7 @@ object SlengineSessionStore {
             put("glass", s.glass)
             put("seeThrough", s.seeThrough)
             put("markGrid", s.markGrid)
+            put("dimGrid", s.dimGrid)
             put("liveReminder", s.liveReminder)
             put("reduceMotion", s.reduceMotion)
             put("overlayStyle", s.overlayStyle.id)
@@ -698,6 +699,7 @@ object SlengineSessionStore {
                 glass = o.optInt("glass", 0).coerceIn(0, SlengineSettings.MAX_GLASS),
                 seeThrough = o.optBoolean("seeThrough", false),
                 markGrid = o.optBoolean("markGrid", false),
+                dimGrid = o.optBoolean("dimGrid", false),
                 liveReminder = o.optBoolean("liveReminder", false),
                 reduceMotion = o.optBoolean("reduceMotion", false),
                 overlayStyle = com.slesdrafts.slengine.model.OverlayStyle.of(o.optString("overlayStyle", ""))

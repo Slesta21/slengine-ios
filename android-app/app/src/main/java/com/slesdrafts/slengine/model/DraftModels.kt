@@ -389,6 +389,8 @@ data class SlengineSettings(
     val seeThrough: Boolean = false,
     /** Marks around the suggested brawlers in the grid of the game (`service/GridMarks`). */
     val markGrid: Boolean = false,
+    /** Dim the grid only while suggestions are marked. */
+    val dimGrid: Boolean = false,
     /** A notice over Brawl Stars when Live is off (`service/LiveReminderService`). */
     val liveReminder: Boolean = false,
     /** For slow phones: the floating window and its pictures in the app change at once, without transitions. */

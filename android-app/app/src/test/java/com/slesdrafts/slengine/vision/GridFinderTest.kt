@@ -49,6 +49,50 @@ class GridFinderTest {
         repeat(4) { assertTrue(finder.find(f, a, all, emptyList()).isEmpty()) }
     }
 
+    @Test fun dividerButtonOnDifferentLayouts() {
+        val finder = GridFinder(json)
+        for ((name, x, y) in listOf(
+            Triple("phone-pick-gemgrab-empty", 688, 132),
+            Triple("phone-portrait-ban-bounty-hideout", 760, 1632),
+            Triple("ipad-ban-empty-gemgrab-hardrockmine", 761, 162)
+        )) {
+            val f = TestAssets.liveFrame("$name.jpg")
+            val a = areas(f)
+            val button = requireNotNull(finder.dividerButton(f, a)) { name }
+            val grid = requireNotNull(finder.grid(a, f.width, f.height))
+            if (name.startsWith("phone-portrait")) assertTrue(grid.y + grid.height in 0.64..0.68)
+            assertEquals(name, x.toDouble(), (button.x + button.width / 2) * 2000, 5.0)
+            assertEquals(name, y.toDouble(), (button.y + button.height / 2) * 2000 * f.height / f.width, 5.0)
+        }
+        val f = TestAssets.liveFrame("tablet-ban-class-brawlball-pinballdreams.jpg")
+        assertEquals(null, finder.dividerButton(f, areas(f)))
+    }
+
+    @Test fun movingGridChecksTheLeadingEdgeAndRescansTheInteriorOnStop() {
+        val f = TestAssets.liveFrame("ipad-ban-empty-gemgrab-hardrockmine.jpg")
+        val a = areas(f)
+        val finder = GridFinder(json)
+        val keys = listOf("BROCK", "GALE", "BERRY")
+        val original = f.pixels.clone()
+        val gale = finder.find(f, a, keys, emptyList()).single { it.key == "GALE" }.cell
+        for (y in (gale.y * f.height).toInt() until ((gale.y + gale.height) * f.height).toInt()) {
+            f.pixels.fill(0, y * f.width + (gale.x * f.width).toInt(), y * f.width + ((gale.x + gale.width) * f.width).toInt())
+        }
+        val tracking = GridFinder(json)
+        fun find(dx: Int) = tracking.find(f, a, keys, emptyList(), dx = dx).map { it.key }.toSet()
+        assertEquals(setOf("BROCK", "BERRY"), find(0))
+        // Move the rightmost portrait out, then back in across the edge.
+        val shift = f.width / 9
+        for (y in 0 until f.height) {
+            val start = y * f.width
+            f.pixels.copyInto(f.pixels, start + shift, start, start + f.width - shift)
+        }
+        assertEquals(setOf("BROCK"), find(shift))
+        original.copyInto(f.pixels)
+        assertEquals(setOf("BROCK", "BERRY"), find(-shift))
+        assertEquals(keys.toSet(), find(0))
+    }
+
     @Test fun framesTheCell() {
         val f = TestAssets.liveFrame("ipad-ban-empty-gemgrab-hardrockmine.jpg")
         val finder = GridFinder(json)
@@ -102,5 +146,20 @@ class GridFinderTest {
         repeat(18) { assertTrue(finder.find(f, a, listOf("GRIFF"), emptyList()).isEmpty()) }
         original.copyInto(f.pixels)
         assertEquals("GRIFF", visible("GRIFF"))
+    }
+
+    @Test fun trackedFaceMustStillBeSelectableAfterMoving() {
+        val f = TestAssets.liveFrame("ipad-ban-empty-gemgrab-hardrockmine.jpg")
+        val finder = GridFinder(json)
+        val a = areas(f)
+        fun find(by: Int) = finder.find(f, a, listOf("GALE"), emptyList(), by)
+        val start = find(0).single()
+        val stride = 5 * f.width
+        f.pixels.copyInto(f.pixels, stride, 0, f.pixels.size - stride)
+        assertEquals(start.cell.y + 5.0 / f.height, find(5).single().cell.y, 1e-6)
+        for (i in 0 until f.width * f.height - stride) {
+            f.pixels[i] = (f.pixels[i + stride] ushr 2 and 0x3f3f3f) or 0xff000000.toInt()
+        }
+        assertTrue(find(-5).isEmpty())
     }
 }

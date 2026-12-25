@@ -5,7 +5,6 @@ import com.slesdrafts.slengine.vision.core.NormRect
 import java.util.Base64
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import org.json.JSONObject
@@ -20,6 +19,19 @@ class GridFinder(json: String) {
 
     private class Portrait(val full: FloatArray, correction: Float) {
         val contrast = normalize(full) / correction
+        private var verified: FloatArray? = null
+
+        fun matches(sample: FloatArray, score: Float, others: List<Ref>, cropped: Boolean): Boolean {
+            if (verified?.contentEquals(sample) == true) return true
+            for (ref in others) {
+                val other = ref.portrait(cropped)
+                if (other !== this && dot(other.full, sample) > score - MARGIN) return false
+            }
+            // Only reuse the competitor check for an identical face. Contrast is checked on every frame.
+            val buffer = verified ?: FloatArray(sample.size).also { verified = it }
+            sample.copyInto(buffer)
+            return true
+        }
     }
     private class Ref(val key: String, val plain: Portrait, val cropped: Portrait, val rough: FloatArray,
                       val dx: Double, val dy: Double, val scale: Double) {
@@ -56,7 +68,35 @@ class GridFinder(json: String) {
         val k = p0.width * w / 208.0
         val x = (p0.x + (LEFT - 16) * k / w).coerceIn(0.0, 1.0)
         val y = (p0.y + (HEAD - 156) * k / h).coerceIn(0.0, 1.0)
-        return NormRect(x, y, 1 - x, 1 - y)
+        // In portrait the draft can be embedded between two black bars.
+        val bottom = (p0.y + (1397 - 156) * k / h).coerceIn(y, 1.0)
+        return NormRect(x, y, 1 - x, bottom - y)
+    }
+
+    /** The round blue button straddles the divider, but is absent on some layouts. */
+    fun dividerButton(f: ArgbFrameBuffer, areas: DraftAreas): NormRect? {
+        val grid = grid(areas, f.width, f.height) ?: return null
+        val k = areas.picks.first().first().width * f.width / 208.0
+        val cx = grid.x * f.width + 3 * k
+        val cy = grid.y * f.height + 32 * k
+        val radius = 32 * k
+        if (radius < 4) return null
+        var left = f.width; var right = -1
+        var top = f.height; var bottom = -1
+        var count = 0
+        for (y in max(0, (cy - radius).roundToInt())..minOf(f.height - 1, (cy + radius).roundToInt())) {
+            for (x in max(0, (cx - radius).roundToInt())..minOf(f.width - 1, (cx + radius).roundToInt())) {
+                val p = f.pixels[y * f.width + x]
+                if ((p and 255) < 160 || (p shr 8 and 255) < 125 || (p shr 16 and 255) > 130) continue
+                left = minOf(left, x); right = max(right, x)
+                top = minOf(top, y); bottom = max(bottom, y)
+                count++
+            }
+        }
+        if (count < radius * radius * .48 || right - left < radius * 1.3 || bottom - top < radius * 1.3) return null
+        val r = 33 * k
+        return NormRect(((left + right + 1) * .5 - r) / f.width, ((top + bottom + 1) * .5 - r) / f.height,
+            2 * r / f.width, 2 * r / f.height)
     }
 
     private var previous = IntArray(0)
@@ -64,10 +104,12 @@ class GridFinder(json: String) {
     private var previousCovered = emptyList<NormRect>()
     private var previousResult: List<Found>? = null
     private var emptyScans = 0
+    private var edgeScans = 0
     private var sums = emptyArray<IntArray>()
     private var coarse = FloatArray(0)
     private val face = FloatArray(W * H * 3)
     private val upper = FloatArray(W * ABOVE_LABEL * 3)
+    private val columns = IntArray(W + 1)
 
     /** [by] and [dx]: vertical and horizontal scroll since the last call, in capture pixels. */
     fun find(f: ArgbFrameBuffer, areas: DraftAreas, keys: Collection<String>, covered: List<NormRect>, by: Int = 0, dx: Int = 0): List<Found> {
@@ -89,7 +131,9 @@ class GridFinder(json: String) {
             previousArea = p0
         }
         val requested = keys.toSet()
-        val changed = !sameLayout || requested != asked || covered != previousCovered || by != 0 || dx != 0
+        val sameQuery = sameLayout && requested == asked && covered == previousCovered
+        val moving = by != 0 || dx != 0
+        val changed = !sameQuery || moving
         val identical = !changed && (previousResult != null || emptyScans > 0) && area.unchanged()
         if (identical) {
             previousResult?.let { return it }
@@ -98,8 +142,6 @@ class GridFinder(json: String) {
         val wanted = refs.filter { it.key in requested }
         if (wanted.isEmpty()) return emptyList()
         val knownSize = unit > 0
-        area.prepare()
-
         val sizes = if (unit > 0) listOf(unit) else listOf(SIZES[turn % SIZES.size], SIZES[(turn + 1) % SIZES.size]).also { turn += 2 }
         val best = HashMap<String, Pair<Ref, Spot>>()
         if (knownSize) for (ref in wanted) {
@@ -112,20 +154,29 @@ class GridFinder(json: String) {
         }
         val rest = wanted.filter { it.key !in best }
         val search = changed || !knownSize || skipped || rest.any { it in at }
+        // Previously absent portraits can enter from the leading edge. Only trust that when all
+        // tracked faces moved together; rescan fully on stopping, losing a face or every fourth step.
+        val edgeOnly = sameQuery && moving && best.isNotEmpty() && best.size == at.size &&
+            rest.isNotEmpty() && edgeScans < 3 && covered.none {
+                (it.x + it.width) * f.width > left && (it.y + it.height) * f.height > top
+            }
+        edgeScans = if (edgeOnly) edgeScans + 1 else 0
         asked = requested
         previousCovered = covered.toList()
-        if (rest.isNotEmpty() && search) for (s in sizes) for ((ref, spot) in area.search(rest, s * k)) {
-            val fine = area.refine(ref, spot)
-            if (fine.score > (best[ref.key]?.second?.score ?: 0f)) best[ref.key] = ref to fine
+        if (rest.isNotEmpty() && search) {
+            for (s in sizes) for ((ref, spot) in area.search(rest, s * k, if (edgeOnly) dx else 0, if (edgeOnly) by else 0)) {
+                val fine = area.refine(ref, spot)
+                if (fine.score > (best[ref.key]?.second?.score ?: 0f)) best[ref.key] = ref to fine
+            }
         }
-        skipped = !search
+        skipped = !search || moving
         at.clear()
         val out = best.values.mapNotNull { (ref, s) ->
             if (s.score < SURE) return@mapNotNull null
             val v = area.sample(s.x, s.y, s.size) ?: return@mapNotNull null
             val ribbon = v === upper
-            if (area.contrast < ref.portrait(ribbon).contrast * DARK) return@mapNotNull null
-            if (refs.any { it.key != ref.key && dot(it.portrait(ribbon).full, v) > s.score - MARGIN }) return@mapNotNull null
+            val portrait = ref.portrait(ribbon)
+            if (area.contrast < portrait.contrast * DARK || !portrait.matches(v, s.score, refs, ribbon)) return@mapNotNull null
             val cell = NormRect((left + s.x - ref.dx * s.size) / f.width, (top + s.y - ref.dy * s.size) / f.height, s.size / ref.scale * CELL_W / f.width, s.size / ref.scale * CELL_H / f.height)
             if (covered.any { it.x < cell.x + cell.width && cell.x < it.x + it.width && it.y < cell.y + cell.height && cell.y < it.y + it.height }) return@mapNotNull null
             at[ref] = s
@@ -139,7 +190,7 @@ class GridFinder(json: String) {
             if (++emptyScans * 2 >= SIZES.size) previousResult = out
         } else {
             emptyScans = 0
-            if (out.size == requested.size || (knownSize && search && out.isNotEmpty())) {
+            if (!moving && (out.size == requested.size || (knownSize && search && out.isNotEmpty()))) {
                 area.remember()
                 previousResult = out
             }
@@ -175,16 +226,24 @@ class GridFinder(json: String) {
             for (y in 0 until h) System.arraycopy(f.pixels, (top + y) * f.width + left, previous, y * w, w)
         }
 
-        fun prepare() {
+        private var sumLeft = 0
+        private var sumTop = 0
+        private var sumRight = 0
+        private var sumBottom = 0
+
+        private fun prepare(x0: Int, y0: Int, x1: Int, y1: Int) {
+            if (x0 >= sumLeft && y0 >= sumTop && x1 <= sumRight && y1 <= sumBottom) return
+            sumLeft = x0; sumTop = y0; sumRight = x1; sumBottom = y1
             val length = (w + 1) * (h + 1)
             if (sums.isEmpty() || sums[0].size != length) sums = Array(3) { IntArray(length) }
-            else for (s in sums) s.fill(0, 0, w + 1)
-            for (y in 0 until h) {
+            val start = y0 * (w + 1)
+            for (s in sums) s.fill(0, start + x0, start + x1 + 1)
+            for (y in y0 until y1) {
                 var r = 0; var g = 0; var b = 0
                 val up = y * (w + 1)
                 val at = up + w + 1
-                sums[0][at] = 0; sums[1][at] = 0; sums[2][at] = 0
-                for (x in 0 until w) {
+                sums[0][at + x0] = 0; sums[1][at + x0] = 0; sums[2][at + x0] = 0
+                for (x in x0 until x1) {
                     val p = f.pixels[(top + y) * f.width + left + x]
                     r += (p shr 16) and 0xFF; g += (p shr 8) and 0xFF; b += p and 0xFF
                     sums[0][at + x + 1] = sums[0][up + x + 1] + r
@@ -231,7 +290,7 @@ class GridFinder(json: String) {
         }
 
         /** The two best places of every brawler, on every fourth pixel and with rough pictures. */
-        fun search(wanted: List<Ref>, size: Double): List<Pair<Ref, Spot>> {
+        fun search(wanted: List<Ref>, size: Double, dx: Int, dy: Int): List<Pair<Ref, Spot>> {
             val bw = max(2, (size * FACE_W / RW).roundToInt())
             val bh = max(2, (size * FACE_H / (H / 3)).roundToInt())
             val gw = (w - bw) / GAP
@@ -243,12 +302,22 @@ class GridFinder(json: String) {
             if (nx <= 0 || ny <= 0) return emptyList()
             if (coarse.size < gw * gh * 3) coarse = FloatArray(gw * gh * 3)
             val g = coarse
-            for (y in 0 until gh) for (x in 0 until gw) for (c in 0..2) g[(y * gw + x) * 3 + c] = box(c, x * GAP, y * GAP, x * GAP + bw, y * GAP + bh)
+            // Leave room for a face just inside the header or divider and for refinement.
+            val pad = (size * FACE_W / GAP).roundToInt() + STEP
+            val x0 = if (dx < 0) max(0, nx + dx / GAP - pad) / STEP * STEP else 0
+            val y0 = if (dy < 0) max(0, ny + dy / GAP - pad) / STEP * STEP else 0
+            val x1 = if (dx > 0) minOf(nx, dx / GAP + pad) else nx
+            val y1 = if (dy > 0) minOf(ny, dy / GAP + pad) else ny
+            if (dx == 0 && dy == 0) prepare(0, 0, w, h)
+            else prepare(max(0, x0 * GAP - 8), max(0, y0 * GAP - 8),
+                minOf(w, (x1 + ox.last()) * GAP + bw + 8), minOf(h, (y1 + oy.last()) * GAP + bh + 8))
+            for (y in y0 until y1 + oy[RH - 1]) for (x in x0 until x1 + ox.last()) for (c in 0..2)
+                g[(y * gw + x) * 3 + c] = box(c, x * GAP, y * GAP, x * GAP + bw, y * GAP + bh)
             val at = IntArray(RW * RH) { (oy[it / RW] * gw + ox[it % RW]) * 3 }
             val v = FloatArray(at.size * 3)
             val first = arrayOfNulls<Spot>(wanted.size)
             val second = arrayOfNulls<Spot>(wanted.size)
-            for (y in 0 until ny step STEP) for (x in 0 until nx step STEP) {
+            for (y in y0 until y1 step STEP) for (x in x0 until x1 step STEP) {
                 val base = (y * gw + x) * 3
                 val px = x * GAP - size * FACE_X
                 val py = y * GAP - size * FACE_Y
@@ -300,12 +369,36 @@ class GridFinder(json: String) {
             val sh = size * FACE_H / H
             if (x0 < 0 || y0 < 0 || x0 + size * FACE_W > w - 1 || y0 + size * FACE_H > h - 1) return null
             val v = if (ribbon(x, y, size)) upper else face
-            for (j in 0 until v.size / (W * 3)) for (i in 0 until W) {
-                val a = (x0 + i * sw).roundToInt()
-                val b = (y0 + j * sh).roundToInt()
-                val a1 = max(a + 1, (x0 + (i + 1) * sw).roundToInt()).coerceAtMost(w)
-                val b1 = max(b + 1, (y0 + (j + 1) * sh).roundToInt()).coerceAtMost(h)
-                for (c in 0..2) v[(j * W + i) * 3 + c] = box(c, min(a, a1 - 1), min(b, b1 - 1), a1, b1)
+            for (i in 0..W) columns[i] = (x0 + i * sw).roundToInt()
+            var b = y0.roundToInt()
+            val prepared = columns[0] >= sumLeft && b >= sumTop &&
+                columns[W] < sumRight && (y0 + size * FACE_H).roundToInt() < sumBottom
+            for (j in 0 until v.size / (W * 3)) {
+                val next = (y0 + (j + 1) * sh).roundToInt()
+                val b1 = max(b + 1, next)
+                for (i in 0 until W) {
+                    val a = columns[i]
+                    val a1 = max(a + 1, columns[i + 1])
+                    val index = (j * W + i) * 3
+                    if (prepared) {
+                        for (c in 0..2) v[index + c] = box(c, a, b, a1, b1)
+                    } else {
+                        // For tracked faces alone, read their pixels instead of summing the whole grid.
+                        var red = 0; var green = 0; var blue = 0
+                        for (row in b until b1) {
+                            val offset = (top + row) * f.width + left
+                            for (col in a until a1) {
+                                val p = f.pixels[offset + col]
+                                red += p shr 16 and 255; green += p shr 8 and 255; blue += p and 255
+                            }
+                        }
+                        val n = (a1 - a) * (b1 - b)
+                        v[index] = red.toFloat() / n
+                        v[index + 1] = green.toFloat() / n
+                        v[index + 2] = blue.toFloat() / n
+                    }
+                }
+                b = next
             }
             contrast = normalize(v)
             return if (contrast > 0f) v else null
@@ -357,9 +450,17 @@ class GridFinder(json: String) {
         }
 
         fun dot(a: FloatArray, b: FloatArray): Float {
-            var s = 0f
-            for (i in a.indices) s += a[i] * b[i]
-            return s
+            // Both portrait sizes and the rough vector have a multiple of four components.
+            var s0 = 0f; var s1 = 0f; var s2 = 0f; var s3 = 0f
+            var i = 0
+            while (i < a.size) {
+                s0 += a[i] * b[i]
+                s1 += a[i + 1] * b[i + 1]
+                s2 += a[i + 2] * b[i + 2]
+                s3 += a[i + 3] * b[i + 3]
+                i += 4
+            }
+            return (s0 + s1) + (s2 + s3)
         }
     }
 }

@@ -142,6 +142,10 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                     if (settings.tapThrough) FadeRow(settings.tapFade, t("Transparenz", "Transparency"), SlengineSettings.MIN_FADE..SlengineSettings.MAX_FADE) { v -> onUpdate { it.copy(tapFade = v) }; play(true, PreviewScene.Tap) }
                     Hairline()
                     SwitchRow(t("Im Spiel markieren", "Mark in the game"), t("Limettengrün mit Punktzahl: bester Pick. Türkise Zahlen: Alternativen. Orange mit Kreuz: Ban.", "Lime with score: best pick. Turquoise numbers: alternatives. Orange with a cross: ban."), settings.markGrid, Tag.Trial) { v -> onUpdate { it.copy(markGrid = v) } }
+                    if (settings.markGrid) {
+                        Hairline()
+                        SwitchRow(t("Raster abdunkeln", "Dim the grid"), t("Dunkelt das Raster um die markierten Brawler ab.", "Dims the grid around marked brawlers."), settings.dimGrid) { v -> onUpdate { it.copy(dimGrid = v) } }
+                    }
                     if (Build.VERSION.SDK_INT >= 34) {
                         Hairline()
                         SwitchRow(
