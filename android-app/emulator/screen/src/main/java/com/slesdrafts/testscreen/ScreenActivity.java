@@ -48,6 +48,7 @@ public class ScreenActivity extends Activity {
 
     @Override
     protected void onNewIntent(Intent intent) {
+        setIntent(intent); // restarted by Android it shows this picture again, not the first one
         show(intent);
     }
 
