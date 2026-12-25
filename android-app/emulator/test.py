@@ -57,10 +57,15 @@ def texts():
     return [n.get("text") or n.get("content-desc") for n in nodes() if n.get("text") or n.get("content-desc")]
 
 
+def seen_nodes():
+    """Without what is not drawn: Android 10 also names rows off the screen, all at 0,0."""
+    return [n for n in nodes() if (n.get("bounds") or "[0,0][0,0]") != "[0,0][0,0]"]
+
+
 def find(pattern, wait=20):
     end = time.time() + wait
     while time.time() < end:
-        for n in nodes():
+        for n in seen_nodes():
             if re.fullmatch(pattern, n.get("text") or "") or re.fullmatch(pattern, n.get("content-desc") or ""):
                 x0, y0, x1, y1 = map(int, re.findall(r"\d+", n.get("bounds")))
                 return (x0 + x1) // 2, (y0 + y1) // 2
@@ -72,7 +77,7 @@ def find(pattern, wait=20):
 def all_of(pattern):
     """The middle of everything on the screen with this text."""
     hits = []
-    for n in nodes():
+    for n in seen_nodes():
         if re.fullmatch(pattern, n.get("text") or ""):
             x0, y0, x1, y1 = map(int, re.findall(r"\d+", n.get("bounds")))
             hits.append(((x0 + x1) // 2, (y0 + y1) // 2))
