@@ -203,8 +203,8 @@ object SlengineSessionStore {
         if (_state.value.notice != notice) _state.update { it.copy(notice = notice) }
     }
 
-    fun updateLiveStatus(statusText: String, diagnostic: String = "", readingMap: Boolean = false) {
-        _state.update { it.copy(statusText = statusText, diagnosticText = diagnostic, readingMap = readingMap) }
+    fun updateLiveStatus(statusText: String, diagnostic: String = "", readingMap: Boolean = false, mapUnreadable: Boolean = false) {
+        _state.update { it.copy(statusText = statusText, diagnosticText = diagnostic, readingMap = readingMap, mapUnreadable = mapUnreadable) }
     }
 
     fun setCaptureProblem(problem: com.slesdrafts.slengine.service.CaptureWatch.Problem) {

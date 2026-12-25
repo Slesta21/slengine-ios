@@ -120,7 +120,7 @@ class MapOcrRecognizer {
         }
     }
 
-    private fun matchMapFromLines(lines: List<String>, modeHint: String?): MapRecognitionResult? {
+    internal fun matchMapFromLines(lines: List<String>, modeHint: String?): MapRecognitionResult? {
         val maps = MapCatalog.maps
         if (maps.isEmpty()) return null
 
@@ -145,6 +145,8 @@ class MapOcrRecognizer {
                 } else {
                     val dist = levenshtein(norm, target)
                     sim = 1.0 - dist.toDouble() / maxOf(norm.length, target.length).toDouble()
+                    // A name in another language must not become the English map that happens to look most alike.
+                    if (sim < MIN_ALIKE) continue
                 }
                 if (modeHint != null && m.modeKey == modeHint) {
                     sim += 0.07
@@ -274,5 +276,6 @@ class MapOcrRecognizer {
 
     private companion object {
         const val IDLE_MS = 8_000L
+        const val MIN_ALIKE = 0.68
     }
 }

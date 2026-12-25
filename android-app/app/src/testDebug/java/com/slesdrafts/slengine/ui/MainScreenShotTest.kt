@@ -196,6 +196,7 @@ class MainScreenShotTest {
     private fun covered(name: String, n: com.slesdrafts.slengine.service.HudNotice, compact: Boolean = false) = draft(2, 2).let {
         hud(name, OverlayHudState(isLiveActive = true, notice = n, snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4), settings = SlengineSettings(compactOverlay = compact)))
     }
+    @Test fun hudMapUnreadable() = hud("hud-map-unlesbar", OverlayHudState(isLiveActive = true, readingMap = true, mapUnreadable = true))
     @Test fun hudCovered() = covered("hud-verdeckt", com.slesdrafts.slengine.service.HudNotice(com.slesdrafts.slengine.service.HudNotice.Kind.PICK))
     @Test fun hudCoveredMissing() = covered("hud-verdeckt-fehlt", com.slesdrafts.slengine.service.HudNotice(com.slesdrafts.slengine.service.HudNotice.Kind.PICK, 2, true))
     @Test fun hudUnreadable() = covered("hud-unlesbar", com.slesdrafts.slengine.service.HudNotice(com.slesdrafts.slengine.service.HudNotice.Kind.UNREADABLE))

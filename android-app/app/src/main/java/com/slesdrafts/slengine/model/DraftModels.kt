@@ -451,6 +451,8 @@ data class OverlayHudState(
     val captureProblem: com.slesdrafts.slengine.service.CaptureWatch.Problem = com.slesdrafts.slengine.service.CaptureWatch.Problem.NONE,
     /** Live sees a draft whose map is not read yet. */
     val readingMap: Boolean = false,
+    /** The map name was read several times without a result; most likely the game is not in English. */
+    val mapUnreadable: Boolean = false,
     val snapshot: DraftSnapshot? = null,
     val evaluation: SlengineEvaluation? = null,
     val pickHistory: List<PickHistoryEntry> = emptyList(),

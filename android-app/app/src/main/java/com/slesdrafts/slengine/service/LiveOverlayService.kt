@@ -119,6 +119,22 @@ class LiveOverlayService : Service() {
     private val analyzer = DraftFrameAnalyzer()
     private val tracker = DraftStateTracker()
     private val ocrRecognizer = MapOcrRecognizer()
+    private val pace = ReadPace()
+    @Volatile private var banScreen = false
+    /** The phone is getting hot: read half as often. Null before Android 10 and while Live is off. */
+    private var heat: android.os.PowerManager.OnThermalStatusChangedListener? = null
+
+    private fun watchHeat(on: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val power = getSystemService(POWER_SERVICE) as? android.os.PowerManager ?: return
+        heat?.let { runCatching { power.removeThermalStatusListener(it) } }
+        heat = null
+        pace.hot = false
+        if (!on) return
+        val l = android.os.PowerManager.OnThermalStatusChangedListener { pace.hot = it >= android.os.PowerManager.THERMAL_STATUS_MODERATE }
+        // Some devices offer no temperature at all.
+        if (runCatching { power.addThermalStatusListener(l) }.isSuccess) heat = l
+    }
     private val mapNameMatcher by lazy { MapNameMatcher(GameFontRenderer(this)) }
 
     @Volatile
@@ -186,6 +202,7 @@ class LiveOverlayService : Service() {
         startVisionThread()
         showFloatingOverlayIfPermitted()
         startMediaProjection(resultCode, resultData)
+        watchHeat(true)
 
         SlengineSessionStore.setLiveActive(true, tx("Live läuft · Öffne Brawl Stars", "Live is on · Open Brawl Stars"))
         return START_NOT_STICKY
@@ -295,12 +312,12 @@ class LiveOverlayService : Service() {
                 lastRelayMs = now
                 relayFrame(img)
             }
-            val interval = if (nonDraftStreak >= 20) 850L else 190L
+            val interval = pace.pictureMs(nonDraftStreak, tracker.isFinished, banScreen, tracker.currentMapInfo != null, now)
             if (isProcessingFrame || now - lastFrameMs < interval) {
                 img.close()
                 // This may have been the last picture for a while (Android sends none of a still screen): ask for one more.
                 mainHandler.removeCallbacks(askForPicture)
-                mainHandler.postDelayed(askForPicture, 400L)
+                mainHandler.postDelayed(askForPicture, max(400L, interval))
                 return@setOnImageAvailableListener
             }
 
@@ -592,6 +609,7 @@ class LiveOverlayService : Service() {
 
         if (!analysis.isDraftScreen) {
             nonDraftStreak++
+            if (nonDraftStreak == 4) pace.draftGone()
             if (nonDraftStreak == 4) android.util.Log.i("SlengineLive", "draft: lost")
             if (nonDraftStreak == 4 || nonDraftStreak == 16) keepTestFrame(nowMs)
             tracker.update(analysis, null)
@@ -604,6 +622,7 @@ class LiveOverlayService : Service() {
         if (nonDraftStreak >= 4 || !draftSeen) android.util.Log.i("SlengineLive", "draft: found")
         draftSeen = true
         nonDraftStreak = 0
+        banScreen = analysis.isBanPhase
 
         // 1) Map recognition: name in the game font (website Build 867), then ML Kit OCR, then 480-dim vectors
         var mapResult: MapRecognitionResult? = null
@@ -617,12 +636,15 @@ class LiveOverlayService : Service() {
             val byName = runCatching { mapNameMatcher.match(analysis.mapNameText, analysis.modeColorHint) }.getOrNull()
             if (byName?.sure == true) mapResult = MapRecognitionResult(byName.map, byName.score, byName.map.name)
             // Reading the text is the most expensive step of all: with a known map only a check now and then.
-            val ocrPause = if (tracker.currentMapInfo == null || tracker.hasPendingMapSwitch || tracker.isMapOutdated) 900L else 15_000L
+            val searching = tracker.currentMapInfo == null || tracker.hasPendingMapSwitch || tracker.isMapOutdated
+            val ocrPause = pace.mapTextMs(searching)
             if (mapResult == null && nowMs - lastTextMs >= ocrPause) analysis.mapHeaderNormalizedRect?.let { rect ->
                 lastTextMs = nowMs
                 frameBuffer.cropBitmap(rect)?.let { crop ->
                     try {
                         mapResult = ocrRecognizer.recognizeMap(crop, analysis.modeColorHint)
+                        // A window over the name says nothing about the language.
+                        if (searching && SlengineSessionStore.state.value.notice?.kind != HudNotice.Kind.MAP) pace.mapTried(mapResult != null)
                     } finally {
                         if (!crop.isRecycled) crop.recycle()
                     }
@@ -646,11 +668,13 @@ class LiveOverlayService : Service() {
             android.util.Log.i("SlengineLive", "picks taken back: $gone, window moved ${nowMs - lastHudMoveMs} ms ago")
             keepTestFrame(nowMs)
         }
+        pace.known(update?.let { listOf(it.mapKey, it.phase, it.bluePicks, it.redPicks, it.bans, it.hoveringBlue, it.hoveringRed) }, nowMs)
+        if (mapResult != null) pace.mapTried(true)
         publishAreas(analysis.areas)
         "${update?.mapKey} at ${captureW}x$captureH".let { if (it != lastRead) { lastRead = it; android.util.Log.i("SlengineLive", "reads $it, screen ${recordedScreen.first}x${recordedScreen.second}") } }
         val snap = update ?: run {
             whileLive {
-                SlengineSessionStore.updateLiveStatus(tx("Draft erkannt · Lese Map …", "Draft detected · Reading map …"), analysis.diagnosticSummary, readingMap = true)
+                SlengineSessionStore.updateLiveStatus(tx("Draft erkannt · Lese Map …", "Draft detected · Reading map …"), analysis.diagnosticSummary, readingMap = true, mapUnreadable = pace.mapUnreadable)
             }
             return
         }
@@ -1203,6 +1227,7 @@ class LiveOverlayService : Service() {
     }
 
     private fun stopEverything() {
+        watchHeat(false)
         stateCollectJob?.cancel()
         stateCollectJob = null
         moveAnimator?.cancel()

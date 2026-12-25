@@ -256,7 +256,7 @@ private fun ConnectForm(onConnect: suspend (String) -> Result<ConnectedAccount>)
                 if (AccountEloService.isTag(c)) { tag = "#$c"; go(c) } else error = noTag
             }
         }
-        Text(error ?: t("Dein Tag steht in Brawl Stars im Profil unter deinem Namen. Kopieren und einfügen oder eintippen.", "Your tag is on your Brawl Stars profile, below your name. Copy and paste it, or type it in."), color = if (error != null) SlesColors.Red else SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+        Text(error ?: t("Dein Tag steht in Brawl Stars im Profil unter deinem Namen. Im Spiel lässt er sich nicht kopieren, tipp ihn hier ein.", "Your tag is on your Brawl Stars profile, below your name. The game does not let you copy it, so type it in here."), color = if (error != null) SlesColors.Red else SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
         ActionButton(if (loading) t("Lädt …", "Loading …") else t("Verbinden", "Connect"), Modifier.fillMaxWidth(), primary = true, enabled = !loading && ready) { go(tag) }
         Hairline()
         Gain(Glyph.Check, t("Nur Vorschläge mit Power 11, wenn du willst", "Only Power 11 suggestions if you like"))
