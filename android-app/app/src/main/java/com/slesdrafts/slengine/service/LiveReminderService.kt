@@ -51,8 +51,14 @@ class LiveReminderService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val n = notification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(NOTIF_ID, n)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(NOTIF_ID, n)
+        } catch (e: IllegalStateException) { // Android 12+ can refuse it when it restarts the service by itself; the next opening of the app starts it.
+            Log.w(TAG, "not allowed now", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         handler.removeCallbacks(look)
         handler.post(look)
         return START_STICKY

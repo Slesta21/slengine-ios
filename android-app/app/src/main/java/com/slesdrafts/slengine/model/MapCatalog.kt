@@ -79,6 +79,19 @@ object MapCatalog {
         "PENALTYKICK" to 15000201
     )
 
+    /**
+     * Names in the game set to German, Spanish, French, Italian and Turkish, read off screenshots of the game. Only such
+     * names belong here: the game translates freely ("Undermine" is "Erzgrube"), a guessed name would find the wrong map.
+     */
+    val localNames: Map<String, List<String>> = mapOf(
+        "HARDROCKMINE" to listOf("Mysteriöse Mine", "Mina rocosa", "Mine hard-rock", "Miniera Rocciadura", "Taş Madeni"),
+        "DEATHCAPTRAP" to listOf("Giftpilzfalle", "Hiedra venenosa", "Piège vénéneux", "Antro velenoso", "Mantar Tuzağı"),
+        "UNDERMINE" to listOf("Erzgrube", "Cueva subterránea", "Tunnel de mine", "Miniera minacciosa", "Alt Maden"),
+        "CRYSTALARCADE" to listOf("Kristall-Arcade", "Arcade de cristal", "Arcade cristalline", "Sala giochi di cristallo", "Kristal Macerası"),
+        "GEMFORT" to listOf("Juwelenfort", "Fuerte de gemas", "Fort de gemmes", "Fortino delle gemme", "Elmas Kale"),
+        "DOUBLESWOOSH" to listOf("Doppelhaken", "Brrrum brrrum", "Bruissements", "Arco doppio", "Çifte Tantana")
+    )
+
     // Last value: games seen, only to tell the played maps from the ones that hardly ever come up.
     val defaultMaps: List<DraftMapInfo> = listOf(
         DraftMapInfo("BELLESROCK", "Belle's Rock", "KNOCKOUT", 20_000),

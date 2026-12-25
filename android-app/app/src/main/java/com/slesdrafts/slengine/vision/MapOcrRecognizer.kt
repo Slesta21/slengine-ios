@@ -158,6 +158,24 @@ class MapOcrRecognizer {
                 }
             }
         }
+        for (rawLine in candidates) {
+            val read = foldLetters(rawLine)
+            if (read.length < 6) continue
+            for (m in maps) {
+                if (modeHint != null && m.modeKey != modeHint) continue
+                for (name in localTargets[m.key] ?: continue) {
+                    val alike = if (read.contains(name)) 0.98
+                        else 1.0 - levenshtein(read, name).toDouble() / maxOf(read.length, name.length)
+                    if (alike < MIN_ALIKE_LOCAL) continue
+                    val score = alike + if (modeHint != null) 0.07 else 0.0
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestMap = m
+                        bestText = rawLine
+                    }
+                }
+            }
+        }
         val winner = bestMap ?: return null
         return if (bestScore >= 0.64) {
             MapRecognitionResult(winner, bestScore.coerceAtMost(1.0), bestText)
@@ -213,6 +231,12 @@ class MapOcrRecognizer {
         if (ratio <= 0.008 || ratio >= 0.65) return null
         return Bitmap.createBitmap(out, outW, outH, Bitmap.Config.ARGB_8888)
     }
+
+    /** Capital letters and digits without accents; the recognizer leaves them out now and then. */
+    private fun foldLetters(raw: String): String =
+        Normalizer.normalize(raw.replace('\u0131', 'i').uppercase(java.util.Locale.ROOT), Normalizer.Form.NFD).filter { it in 'A'..'Z' || it in '0'..'9' }
+
+    private val localTargets by lazy { MapCatalog.localNames.mapValues { (_, names) -> names.map(::foldLetters) } }
 
     private fun normalizePlayerText(raw: String): String {
         val folded = Normalizer.normalize(raw, Normalizer.Form.NFD)
@@ -277,5 +301,7 @@ class MapOcrRecognizer {
     private companion object {
         const val IDLE_MS = 8_000L
         const val MIN_ALIKE = 0.68
+        /** Stricter: many of these names differ in one word only ("Mina rocosa", "Miniera minacciosa"). */
+        const val MIN_ALIKE_LOCAL = 0.8
     }
 }
