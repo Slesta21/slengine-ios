@@ -101,6 +101,9 @@ class DraftStateTracker {
     var mapNamed = false
         private set
 
+    /** False while a ban phase may belong to a new draft whose map is not read yet: suggestions are still those of the last one. */
+    fun suggestionsFit(banPhase: Boolean) = !banPhase || currentMap != null && mapNamed && !isMapOutdated && !hasPendingMapSwitch
+
     /**
      * With picks on the board: is this ban phase a new draft? The yellow "BAN A BRAWLER" is proof. Without it, it may be
      * the "Final preparation" after the last pick, which looks the same but for the headline.
@@ -305,6 +308,7 @@ class DraftStateTracker {
                     return buildSnapshotIfMapReady()
                 }
                 resetForNewDraft(currentMap)
+                phase = DraftPhase.PICK
             }
             awayFrames = 0
             // 20 sustained empty-board frames before resetting incomplete locked picks.

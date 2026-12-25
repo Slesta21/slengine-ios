@@ -242,6 +242,7 @@ class MainScreenShotTest {
     private fun covered(name: String, n: com.slesdrafts.slengine.service.HudNotice, compact: Boolean = false) = draft(2, 2).let {
         hud(name, OverlayHudState(isLiveActive = true, notice = n, snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4), settings = SlengineSettings(compactOverlay = compact)))
     }
+    @Test fun hudMapUnreadable() = hud("hud-map-unlesbar", OverlayHudState(isLiveActive = true, readingMap = true, mapUnreadable = true))
     @Test fun hudCovered() = covered("hud-verdeckt", com.slesdrafts.slengine.service.HudNotice(com.slesdrafts.slengine.service.HudNotice.Kind.PICK))
     @Test fun hudCoveredMissing() = covered("hud-verdeckt-fehlt", com.slesdrafts.slengine.service.HudNotice(com.slesdrafts.slengine.service.HudNotice.Kind.PICK, 2, true))
     @Test fun hudUnreadable() = covered("hud-unlesbar", com.slesdrafts.slengine.service.HudNotice(com.slesdrafts.slengine.service.HudNotice.Kind.UNREADABLE))
@@ -334,6 +335,14 @@ class MainScreenShotTest {
         }
         tap("Verhalten", "Behavior")
         tap("Durchtippen", "Tap through"); assertTrue(s.tapThrough); picture("verhalten")
+        // The test device has hardly any memory: the warning comes first, and nothing is on without a yes.
+        tap("Im Spiel markieren", "Mark in the game"); assertTrue(!s.markGrid)
+        tap("Auslassen", "Leave it off"); assertTrue(!s.markGrid)
+        tap("Im Spiel markieren", "Mark in the game"); tap("Trotzdem einschalten", "Turn on anyway"); assertTrue(s.markGrid && !s.markDim)
+        assertEquals(com.slesdrafts.slengine.model.MarkStyle.BANNER, s.markStyle)
+        tap("Mit Rang", "With ranks"); assertEquals(com.slesdrafts.slengine.model.MarkStyle.RANK, s.markStyle)
+        picture("markieren")
+        tap("Rest abdunkeln", "Darken the rest"); assertTrue(s.markDim)
         tap("Durch das Fenster lesen", "Read through the window"); assertTrue(s.seeThrough); settle()
         tap("Reduzierte Animationen", "Reduced animations"); assertTrue(s.reduceMotion); settle()
         tap("Stil", "Style"); tap(OverlayStyle.INSEL.labelDe, OverlayStyle.INSEL.labelEn); settle()
@@ -377,6 +386,25 @@ class MainScreenShotTest {
         }
         SlesLang.set("de")
         assertEquals(7 to 7, accepted to left)
+    }
+    @Test @Config(qualifiers = "w320dp-h560dp-xhdpi") fun heatWarning() {
+        SlesLang.load(File("src/main/assets/sprachen.json").readText())
+        var lang by mutableStateOf("de"); var yes = 0; var no = 0
+        rule.setContent { SlengineTheme(lang != "de", lang) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { androidx.compose.runtime.key(lang) { HeatCard({ yes++ }, { no++ }) } } } }
+        for (l in listOf("de", "en", "fr", "uk", "ja", "ar", "ru")) {
+            SlesLang.set(l); lang = l; rule.waitForIdle()
+            rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Trotzdem einschalten", "Turn on anyway")).onLast().performClick()
+            rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Auslassen", "Leave it off")).onLast().performClick()
+            rule.waitForIdle()
+            System.getenv("SLES_SHOTS")?.let { out ->
+                val view = rule.activity.window.decorView
+                val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
+                File(out, "hitze-$l.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+        }
+        SlesLang.set("de")
+        assertEquals(7 to 7, yes to no)
     }
     @Test @Config(qualifiers = "w400dp-h640dp-xhdpi") fun termsOfUse() {
         SlesLang.load(File("src/main/assets/sprachen.json").readText()); SlesLang.set("en")

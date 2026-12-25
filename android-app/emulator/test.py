@@ -32,22 +32,40 @@ def shot(name):
 
 def nodes():
     for _ in range(4):
-        x = sh("uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml", check=False)
+        # Away with the old file first: a dump that fails would otherwise hand out the screen of a moment ago.
+        x = sh("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml 2>&1; cat /sdcard/ui.xml 2>/dev/null", check=False)
         try:
             return [n for n in ET.fromstring(x[x.index("<?xml"):]).iter("node")]
         except (ValueError, ET.ParseError):
+            print("  no view of the screen:", x.strip()[:160])
             time.sleep(1)
     return []
+
+
+def settled(place):
+    """Asks for a place until it stands still: a tap on a page that still glides only stops it."""
+    last = place()
+    for _ in range(8):
+        now = place()
+        if now == last:
+            break
+        last = now
+    return last
 
 
 def texts():
     return [n.get("text") or n.get("content-desc") for n in nodes() if n.get("text") or n.get("content-desc")]
 
 
+def seen_nodes():
+    """Without what is not drawn: Android 10 also names rows off the screen, all at 0,0."""
+    return [n for n in nodes() if (n.get("bounds") or "[0,0][0,0]") != "[0,0][0,0]"]
+
+
 def find(pattern, wait=20):
     end = time.time() + wait
     while time.time() < end:
-        for n in nodes():
+        for n in seen_nodes():
             if re.fullmatch(pattern, n.get("text") or "") or re.fullmatch(pattern, n.get("content-desc") or ""):
                 x0, y0, x1, y1 = map(int, re.findall(r"\d+", n.get("bounds")))
                 return (x0 + x1) // 2, (y0 + y1) // 2
@@ -59,7 +77,7 @@ def find(pattern, wait=20):
 def all_of(pattern):
     """The middle of everything on the screen with this text."""
     hits = []
-    for n in nodes():
+    for n in seen_nodes():
         if re.fullmatch(pattern, n.get("text") or ""):
             x0, y0, x1, y1 = map(int, re.findall(r"\d+", n.get("bounds")))
             hits.append(((x0 + x1) // 2, (y0 + y1) // 2))
@@ -76,16 +94,45 @@ def need(pattern, wait=20):
 
 def bar_top():
     """Where the floating bar begins; what lies below it cannot be tapped. None without the bar (dialogs, other apps)."""
-    p = all_of("History")
-    return min(y for _, y in p) - 130 if p and all_of("Settings") and all_of("Overlay") else None
+    ys, names = [], set()
+    for n in nodes():  # one picture of the screen: asked three times, a slow emulator once gave no answer in between
+        t = n.get("text") or ""
+        names.add(t)
+        if t == "History":
+            ys.append(sum(list(map(int, re.findall(r"\d+", n.get("bounds"))))[1::2]) // 2)
+    return min(ys) - 130 if ys and {"Settings", "Overlay"} <= names else None
+
+
+def drag(y0, y1):
+    """Scrolls with a slow finger. Of a quick swipe the emulator without a graphics card draws one or two steps only, and
+    the page moves 70 instead of 500 pixels."""
+    sh(f"input swipe 460 {y0} 460 {y1} 1500"); time.sleep(.6)
+
+
+def to_top():
+    """Up until nothing moves any more."""
+    last = None
+    for _ in range(12):
+        now = [(n.get("text"), n.get("bounds")) for n in nodes()]
+        if now == last:
+            break
+        last = now
+        drag(800, 1600)
 
 
 def tap(pattern, wait=20):
     x, y = need(pattern, wait)
     top = None if pattern in ("Draft", "Overlay", "History", "Settings") else bar_top()
-    if top and y > top:
-        sh("input swipe 460 1400 460 1000 400"); time.sleep(1)
+    for _ in range(12):
+        if not top or y <= top:
+            break
+        drag(1400, 1000)
         x, y = need(pattern, wait)
+    x, y = settled(lambda: need(pattern, wait))
+    top = None if pattern in ("Draft", "Overlay", "History", "Settings") else bar_top()
+    if top and y > top:
+        print(f"  „{pattern}“ at {x},{y} is still under the bar, which begins at {top}")
+        shot("under-the-bar")
     sh(f"input tap {x} {y}")
     time.sleep(1.5)
 
@@ -169,7 +216,7 @@ GROUPS = {
     "start": ("update over the installed version", "first start and pages", "draft by hand"),
     "live": ("live reads a phone draft", "ban phase beside the game", "live reads a tablet draft", "covered pick",
              "hidden during the match", "read through the window"),
-    "looks": ("other looks", "tap through"),
+    "looks": ("other looks", "marks in the game", "tap through"),
     "devices": ("screens of other devices", "nothing to see says so"),
     "again-1": ("again and again",),
     "again-2": ("again and again",),
@@ -260,16 +307,16 @@ def _():
     app()
     tap("Manual"); need("Enter bans")
     tap("Go to picks")
-    for _ in range(6):  # the list of brawlers is further down
+    for _ in range(15):  # the list of brawlers is further down
         if find("8-Bit", 1):
             break
-        sh("input swipe 460 1500 460 800 400")
-        time.sleep(1)
+        drag(1500, 900)
     sh("svc wifi disable; svc data disable")  # a short gap in the network: the app has to recover on its own
     time.sleep(3)
+    shot("manual-before-pick")
     tap("8-Bit", 3)
-    for _ in range(4):
-        sh("input swipe 460 700 460 1600 200")
+    shot("manual-after-pick")
+    to_top()
     need("No connection to the Slengine", 40)
     shot("manual-offline")
     sh("svc wifi enable; svc data enable")
@@ -391,19 +438,24 @@ def _():
 
 def to(text, tab):
     """Opens a tab of the overlay page and scrolls until the text can be seen; returns its place."""
-    for _ in range(3):  # from the top: the page keeps its place
-        sh("input swipe 460 900 460 1600 200"); time.sleep(.4)
-    for _ in range(8):
+    to_top()  # the page keeps its place
+    for _ in range(15):
         if find(tab, 1):
             break
-        sh("input swipe 460 1500 460 900 300"); time.sleep(1)
+        drag(1500, 1000)
     tap(tab)
-    for _ in range(8):
+    for _ in range(20):
         # The last hit: the page may name the same thing further up, too.
-        hits = [p for p in all_of(text) if p[1] < (bar_top() or 2100)]
+        top = bar_top()
+        if top is None:  # this page always has the bar: not drawn yet, or no answer
+            time.sleep(1)
+            continue
+        hits = settled(lambda: [p for p in all_of(text) if p[1] < top])
         if hits:
             return max(hits, key=lambda p: p[1])
-        sh("input swipe 460 1500 460 1000 300"); time.sleep(1)
+        drag(1500, 1000)
+    shot("not-found")
+    print("  on the screen:", texts())
     raise SystemExit(f"{text} was not found on the tab {tab}")
 
 
@@ -437,6 +489,65 @@ def _():
         raise SystemExit("Windows missing: " + ", ".join(lost))
 
 
+@part("marks in the game")  # the best pick stands out, with and without the dark rest, nothing flickers and taps still reach the game
+def _():
+    def lines(what):
+        return [l for l in adb("logcat", "-d", "-s", "SlengineLive", check=False).splitlines() if what in l]
+
+    def touches():
+        return adb("logcat", "-d", "-s", "TestScreen", check=False).count("touch ")
+
+    app()
+    tap("Overlay")
+    x, y = to("Mark in the game", "Behavior")[:2]
+    sh(f"input tap {x} {y}"); time.sleep(1.5)
+    if find("Turn on anyway", 4):  # the emulator counts as a weak device
+        shot("heat-warning")
+        tap("Turn on anyway")
+    else:
+        print("  no heat warning on this device")
+    try:
+        for dark in (False, True):
+            if dark:
+                sh("wm size 923x2000; wm density 370")
+                app()
+                x, y = to("Darken the rest", "Behavior")[:2]
+                sh(f"input tap {x} {y}"); time.sleep(1)
+            n = len(lines("grid marks: "))
+            # The best ban lies in sight here, beside the window; the phone pictures hide every suggestion under it.
+            sh("wm size 1396x2000; wm density 320")
+            screen("ipad-ban-empty-gemgrab-hardrockmine.jpg", 14)
+            seen = [l for l in lines("grid marks: ")[n:] if " best at " in l]
+            if not lines("grid marks: ")[n:] or " best at " not in lines("grid marks: ")[-1]:
+                # The window made room for the map name and lies on the best ban now: up with it.
+                a = overlay_rect()
+                sh(f"input swipe {a[0] + 380} {a[1] + 40} {a[0] + 380} 45 1500"); time.sleep(6)
+                print("  the window moved:", a, "->", overlay_rect())
+                seen = [l for l in lines("grid marks: ")[n:] if " best at " in l]
+            shot(f"marks-{'dark' if dark else 'bright'}")
+            if not seen:
+                raise SystemExit("No mark in the game\n" + live_log()[-3000:])
+            print("  " + seen[-1].split("grid marks: ")[1], "windows:", windows())
+            m = len(lines("grid marks: "))
+            time.sleep(8)
+            m = len(lines("grid marks: ")) - m
+            if m:
+                raise SystemExit(f"The marks flicker: they changed {m} times on a still screen")
+            places = [tuple(map(int, re.search(r"best at (\d+),(\d+)", l).groups())) for l in seen]
+            bx, by = places[-1]
+            if any(abs(x - bx) > 60 or abs(y - by) > 60 for x, y in places):
+                raise SystemExit(f"Another brawler was marked first: {places}")
+            t = touches()
+            sh(f"input tap {bx} {by}"); time.sleep(1)
+            if touches() != t + 1:
+                raise SystemExit("The tap on the marked brawler did not reach the game")
+    finally:
+        sh("wm size 923x2000; wm density 370")
+        app()
+        x, y = to("Mark in the game", "Behavior")[:2]
+        sh(f"input tap {x} {y}"); time.sleep(1)
+
+
 @part("tap through")  # taps on the window reach the game, the lock makes the window usable again
 def _():
     def touches():
@@ -446,7 +557,11 @@ def _():
         app()
         tap("Overlay")
         x, y = to("Tap through", "Behavior")[:2]
+        before = bool(all_of("Transparency"))  # stands below the switch only while it is on
         sh(f"input tap {x} {y}"); time.sleep(1)
+        drag(1400, 1000)
+        now = bool(all_of("Transparency"))
+        print(f"  switch at {x},{y}, bar at {bar_top()}, on: {before} -> {now}")
         screen("phone-pick-gemgrab-gemfort-hover.jpg", 6)
 
     screen("phone-pick-gemgrab-gemfort-hover.jpg", 6)
@@ -617,6 +732,11 @@ def _():
             shot("match-stays")
             raise SystemExit(f"Round {i}: the window stays during the match")
         shot("match")
+    app()  # who misses the window opens the app; back in the match it has to be there, without a new start of Live
+    screen("match", 0)
+    if not until(True, 10):
+        shot("match-not-back-after-app")
+        raise SystemExit("The window did not come back after opening the app")
     t = time.time()
     screen("phone-pick-gemgrab-gemfort-hover.jpg", 0)
     if not until(True, 10):

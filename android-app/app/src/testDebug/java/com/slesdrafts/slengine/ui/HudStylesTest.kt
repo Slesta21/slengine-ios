@@ -556,11 +556,11 @@ class HudStylesTest {
             }
             val button = finder.dividerButton(f, a)
             assertEquals(name, name.startsWith("ipad"), button != null)
-            fun paint(on: Bitmap, shade: GridShade) = Canvas(on).let { c ->
+            fun paint(on: Bitmap, shade: GridShade, style: com.slesdrafts.slengine.model.MarkStyle = com.slesdrafts.slengine.model.MarkStyle.BANNER) = Canvas(on).let { c ->
                 val grid = finder.grid(a, on.width, on.height)!!
                 val v = com.slesdrafts.slengine.service.GridMarks.MarkView(ctxForMarks(), on.width, on.height, grid)
                 v.layout(0, 0, on.width, on.height)
-                v.update(found.associate { it.key to it.cell }, suggestions, shade, button)
+                v.update(found.associate { it.key to it.cell }, suggestions, shade, button, style)
                 val area = shade.bounds(grid, on.width, on.height)
                 c.clipRect((area.x * on.width).toInt(), (area.y * on.height).toInt(), on.width, on.height)
                 c.saveLayerAlpha(null, 204)
@@ -609,12 +609,47 @@ class HudStylesTest {
                 val plain = big.copy(Bitmap.Config.ARGB_8888, true)
                 paint(plain, GridShade.OFF)
                 File(d, "marks-plain-$name.png").outputStream().use { plain.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                val ranks = big.copy(Bitmap.Config.ARGB_8888, true)
+                paint(ranks, GridShade.OFF, com.slesdrafts.slengine.model.MarkStyle.RANK)
+                File(d, "marks-ranks-$name.png").outputStream().use { ranks.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 paint(big, GridShade.DARK)
                 File(d, "marks-$name.png").outputStream().use { big.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
             assertEquals("$name with marks", tips.keys, finder.find(again, a, tips.keys, emptyList()).map { it.key }.toSet())
             assertEquals("$name with marks", tips.keys, com.slesdrafts.slengine.vision.GridFinder(json).let { g -> repeat(3) { g.find(again, a, tips.keys, emptyList()) }; g.find(again, a, tips.keys, emptyList()) }.map { it.key }.toSet())
         }
+    }
+
+    /** Every brawler under every mark: one that is lost would make its mark flicker, and another one must never take its place. */
+    @Test fun marksLoseNobody() {
+        com.slesdrafts.slengine.vision.TestAssets.loadReferences()
+        val json = File("src/main/assets/grid-ref.json").readText()
+        val lost = ArrayList<String>()
+        for ((name, names) in com.slesdrafts.slengine.vision.GridFinderTest().visible) {
+            val f = TestAssets.liveFrame("$name.jpg")
+            val a = com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer().analyze(com.slesdrafts.slengine.vision.core.RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) }).areas!!
+            val all = names.split(" ")
+            val finder = com.slesdrafts.slengine.vision.GridFinder(json)
+            repeat(4) { finder.find(f, a, all, emptyList()) }
+            val found = finder.find(f, a, all, emptyList())
+            for (style in com.slesdrafts.slengine.model.MarkStyle.entries) for (mark in GridMark.entries) for (shade in listOf(GridShade.OFF, GridShade.LIGHT)) {
+                val on = Bitmap.createBitmap(f.pixels, f.width, f.height, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
+                val v = com.slesdrafts.slengine.service.GridMarks.MarkView(ctxForMarks(), f.width, f.height, finder.grid(a, f.width, f.height)!!)
+                v.layout(0, 0, f.width, f.height)
+                v.update(found.associate { it.key to it.cell }, found.associate { it.key to com.slesdrafts.slengine.service.GridTip(mark, 1f, if (mark == GridMark.BEST) 1 else 2, "+4.6") }, shade, null, style)
+                assertEquals(found.size, finder.find(f, a, all, emptyList()).size)
+                val c = Canvas(on)
+                c.saveLayerAlpha(null, 204); v.draw(c); c.restore()
+                val again = com.slesdrafts.slengine.vision.ArgbFrameBuffer().also { it.width = f.width; it.height = f.height; it.pixels = IntArray(f.width * f.height).also { p -> on.getPixels(p, 0, f.width, 0, 0, f.width, f.height) } }
+                val g = finder.find(again, a, all, emptyList(), marks = found.associate { it.key to it.cell }).associateBy { it.key }
+                for (x in found) {
+                    val y = g[x.key]
+                    if (y == null) lost += "$name $style $mark $shade ${x.key}"
+                    else if (Math.abs(y.cell.x - x.cell.x) > x.cell.width * .06 || Math.abs(y.cell.y - x.cell.y) > x.cell.height * .06) lost += "$name $style $mark $shade ${x.key} moved"
+                }
+            }
+        }
+        assertEquals(emptyList<String>(), lost)
     }
 
     @Test fun gridScoreMatchesTheHud() {

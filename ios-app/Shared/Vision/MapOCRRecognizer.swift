@@ -3,12 +3,6 @@ import CoreImage
 import Foundation
 import Vision
 
-struct MapRecognitionResult {
-    let map: DraftMapInfo
-    let confidence: Double
-    let recognizedText: String
-}
-
 /// Native iOS Vision OCR recognizer for the Brawl Stars map title box,
 /// combined with `lvModusFarbe` mode-color filtering (Build 651), per-line matching
 /// (so mode headers like "BRAWL BALL" above the map title never pollute matching),

@@ -344,6 +344,7 @@ private fun StartHero(state: OverlayHudState, hasPermission: Boolean, feedback: 
             GlyphIcon(Glyph.Play, 24.dp, Color.Black)
             Text(t("Live starten", "Start live"), color = Color.Black, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
         }
+        EnglishTip()
         if (!hasPermission) Text(
             t("Beim ersten Mal fragt Android nach „Über anderen Apps einblenden“.", "The first time, Android asks for “Display over other apps”."),
             color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp
@@ -356,6 +357,13 @@ private fun StartHero(state: OverlayHudState, hasPermission: Boolean, feedback: 
     }
 }
 
+/** The game shows map names in its own language; Slengine knows the English ones. */
+@Composable
+private fun EnglishTip() = Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    GlyphIcon(Glyph.Globe, 20.dp, SlesColors.TextPrimary)
+    Text(t("Stell Brawl Stars auf Englisch, sonst erkennt die Slengine manche Maps nicht.", "Set Brawl Stars to English, otherwise Slengine misses some maps."), fontSize = 14.sp, lineHeight = 19.sp)
+}
+
 /** Live is running, no draft on the screen yet. */
 @Composable
 private fun LiveWaiting(state: OverlayHudState, actions: MainActions) {
@@ -365,6 +373,7 @@ private fun LiveWaiting(state: OverlayHudState, actions: MainActions) {
             t("Sobald der Draft beginnt, zeigt das schwebende Fenster den besten Pick.", "As soon as the draft starts, the floating window shows the best pick."),
             color = SlesColors.TextSecondary, fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.padding(bottom = 6.dp)
         )
+        EnglishTip()
         ActionButton(t("Brawl Stars öffnen", "Open Brawl Stars"), Modifier.fillMaxWidth(), Glyph.Play, primary = true, height = 58.dp, onClick = actions.onOpenGame)
         ActionButton(t("Live stoppen", "Stop live"), Modifier.fillMaxWidth(), Glyph.Stop, onClick = actions.onStopLive)
         Feedback(state, null)

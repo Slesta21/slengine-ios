@@ -6,13 +6,18 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Region
 import android.graphics.RegionIterator
+import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import androidx.core.content.res.ResourcesCompat
+import com.slesdrafts.slengine.R
 import com.slesdrafts.slengine.model.BrawlerCatalog
 import com.slesdrafts.slengine.model.DraftPhase
+import com.slesdrafts.slengine.model.MarkStyle
 import com.slesdrafts.slengine.model.OverlayHudState
 import com.slesdrafts.slengine.model.TeamColor
 import com.slesdrafts.slengine.model.formatPoints
@@ -22,7 +27,7 @@ import kotlin.math.roundToInt
 
 /**
  * Marks around the suggested brawlers in the game's own grid. The shape says what is meant, not only the colour:
- * check and score = best pick, rank = alternative, cross and BAN = ban.
+ * check and score or a 1 = best pick, rank = alternative, cross = ban.
  */
 enum class GridMark { BEST, OTHER, BAN }
 
@@ -112,7 +117,7 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
     private var windows = emptyList<NormRect>()
 
     fun show(marks: Map<String, NormRect>, tips: Map<String, GridTip>, base: WindowManager.LayoutParams,
-             screenW: Int, screenH: Int, area: NormRect, covered: List<NormRect>, shade: GridShade, button: NormRect?) {
+             screenW: Int, screenH: Int, area: NormRect, covered: List<NormRect>, shade: GridShade, button: NormRect?, style: MarkStyle): Boolean {
         val region = shade.bounds(area, screenW, screenH)
         if (surface != region || windows != covered || views.isEmpty()) {
             clear()
@@ -135,7 +140,8 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
                 if (runCatching { wm.addView(v, lp) }.isSuccess) views.add(v)
             }
         }
-        views.forEach { it.update(marks, tips, shade, button) }
+        views.forEach { it.update(marks, tips, shade, button, style) }
+        return views.isNotEmpty()
     }
 
     private fun NormRect.pixels(w: Int, h: Int) = Rect((x * w).roundToInt(), (y * h).roundToInt(),
@@ -156,6 +162,9 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
         private var tips = emptyMap<String, GridTip>()
         private var shade = GridShade.OFF
         private var button: NormRect? = null
+        private var style = MarkStyle.BANNER
+        private val ranks by lazy { MarkPainter(context) }
+        private val cell = RectF()
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = resources.getFont(com.slesdrafts.slengine.R.font.inter_800)
             textAlign = Paint.Align.CENTER
@@ -166,12 +175,14 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
 
         init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
 
-        fun update(next: Map<String, NormRect>, suggestions: Map<String, GridTip>, shade: GridShade, button: NormRect? = null) {
-            if (marks == next && tips == suggestions && this.shade == shade && this.button == button) return
+        fun update(next: Map<String, NormRect>, suggestions: Map<String, GridTip>, shade: GridShade, button: NormRect? = null,
+                   style: MarkStyle = this.style) {
+            if (marks == next && tips == suggestions && this.shade == shade && this.button == button && this.style == style) return
             marks = next
             tips = suggestions
             this.shade = shade
             this.button = button
+            this.style = style
             invalidate()
         }
 
@@ -203,8 +214,15 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
                 c.drawColor(shade.color)
                 c.restore()
             }
-            for ((key, r) in marks) {
+            // The best one last: where two marks touch, it lies on top.
+            for ((key, r) in marks.entries.sortedByDescending { tips[it.key]?.rank ?: 0 }) {
                 val tip = tips[key] ?: continue
+                if (style == MarkStyle.RANK) {
+                    cell.set((r.x * screenW).toFloat(), (r.y * screenH).toFloat(),
+                        ((r.x + r.width) * screenW).toFloat(), ((r.y + r.height) * screenH).toFloat())
+                    ranks.draw(c, tip, cell)
+                    continue
+                }
                 val scale = (r.width * screenW / 80).toFloat()
                 c.save()
                 c.translate((r.x * screenW).toFloat(), (r.y * screenH).toFloat())
@@ -279,5 +297,85 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
             const val TURQUOISE = 0xFF00DAC4.toInt()
             const val ORANGE = 0xFFF45119.toInt()
         }
+    }
+}
+
+/** Draws [MarkStyle.RANK]. Every size in shares of the cell, so it looks the same on every screen. */
+class MarkPainter(context: Context) {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = runCatching { ResourcesCompat.getFont(context, R.font.inter_800) }.getOrNull() ?: Typeface.DEFAULT_BOLD
+        textSkewX = -.2f
+        textAlign = Paint.Align.CENTER
+        color = INK
+    }
+    private var u = 1f
+
+    fun draw(c: Canvas, tip: GridTip, r: RectF) {
+        u = r.width() / CELL
+        val t = tip.strength
+        when (tip.mark) {
+            GridMark.BEST -> { frame(c, r, 14f, 14f, LIME); corner(c, r, 56f, "1", LIME) }
+            GridMark.OTHER -> { frame(c, r, 3 + 3 * t, 4 + 3 * t, PAPER); corner(c, r, 34 + 8 * t, "${tip.rank}", PAPER) }
+            GridMark.BAN -> {
+                frame(c, r, 8 + 5 * t, 8 + 6 * t, ORANGE)
+                val s = (38 + 14 * t) * u
+                val x = r.right + 12 * u - s
+                val y = r.bottom + 12 * u - s
+                shape(c, ORANGE, x, y + s / 4, x + s / 4, y, x + s, y, x + s, y + s, x, y + s)
+                cross(c, x + s / 2, y + s / 2, s * .24f, s * .17f)
+            }
+        }
+    }
+
+    /** [out]: how far it goes over the edge of the cell, [line]: how thick it is. */
+    private fun frame(c: Canvas, r: RectF, out: Float, line: Float, color: Int) {
+        fun ring(o: Float, l: Float, col: Int) {
+            val m = (o - l / 2) * u
+            p.style = Paint.Style.STROKE; p.strokeWidth = l * u; p.color = col
+            c.drawRoundRect(r.left - m, r.top - m, r.right + m, r.bottom + m, (8 + o / 2) * u, (8 + o / 2) * u, p)
+        }
+        ring(out + 3, line + 6, INK); ring(out, line, color)
+    }
+
+    private fun shape(c: Canvas, color: Int, vararg xy: Float) {
+        path.reset(); path.fillType = Path.FillType.WINDING
+        for (i in xy.indices step 2) if (i == 0) path.moveTo(xy[0], xy[1]) else path.lineTo(xy[i], xy[i + 1])
+        path.close()
+        p.style = Paint.Style.STROKE; p.strokeJoin = Paint.Join.ROUND; p.strokeWidth = 6 * u; p.color = INK; c.drawPath(path, p)
+        p.style = Paint.Style.FILL; p.color = color; c.drawPath(path, p)
+    }
+
+    /** The rank at the bottom left. */
+    private fun corner(c: Canvas, r: RectF, size: Float, s: String, color: Int) {
+        val a = size * u
+        val x = r.left - 12 * u
+        val y = r.bottom + 12 * u
+        shape(c, color, x, y - a, x + a * .8f, y - a, x + a, y - a * .8f, x + a, y, x, y)
+        label(c, s, x + a / 2 - u, y - a / 2, size * .8f, size)
+    }
+
+    private fun label(c: Canvas, s: String, x: Float, y: Float, size: Float, room: Float) {
+        text.textSize = size * u
+        val w = text.measureText(s)
+        if (w > room * u) text.textSize *= room * u / w
+        c.drawText(s, x, y - (text.ascent() + text.descent()) / 2, text)
+    }
+
+    private fun line(width: Float) { p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.BUTT; p.strokeJoin = Paint.Join.MITER; p.strokeWidth = width; p.color = INK }
+
+    private fun cross(c: Canvas, x: Float, y: Float, q: Float, width: Float) {
+        line(width)
+        c.drawLine(x - q, y - q, x + q, y + q, p); c.drawLine(x - q, y + q, x + q, y - q, p)
+    }
+
+    private companion object {
+        /** Width of a cell in the units above. */
+        const val CELL = 152f
+        const val INK = 0xFF0C0C0E.toInt()
+        const val PAPER = 0xFFFFFFFF.toInt()
+        const val LIME = 0xFFC6FF1A.toInt()
+        const val ORANGE = 0xFFFF5A1F.toInt()
     }
 }

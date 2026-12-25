@@ -37,7 +37,7 @@ class GridFinder(json: String) {
                       val dx: Double, val dy: Double, val scale: Double) {
         fun portrait(ribbon: Boolean) = if (ribbon) cropped else plain
     }
-    private class Spot(val x: Double, val y: Double, val size: Double, val score: Float)
+    private class Spot(val x: Double, val y: Double, val size: Double, val score: Float, val underMark: Boolean = false)
 
     private val refs: List<Ref>
     /** Portrait width of the last hit, in units of the draft grid. */
@@ -111,8 +111,12 @@ class GridFinder(json: String) {
     private val upper = FloatArray(W * ABOVE_LABEL * 3)
     private val columns = IntArray(W + 1)
 
-    /** [by] and [dx]: vertical and horizontal scroll since the last call, in capture pixels. */
-    fun find(f: ArgbFrameBuffer, areas: DraftAreas, keys: Collection<String>, covered: List<NormRect>, by: Int = 0, dx: Int = 0): List<Found> {
+    /**
+     * [by] and [dx]: vertical and horizontal scroll since the last call, in capture pixels.
+     * [marks]: where our own marks lie in this picture; they cover the lower part of a face.
+     */
+    fun find(f: ArgbFrameBuffer, areas: DraftAreas, keys: Collection<String>, covered: List<NormRect>, by: Int = 0, dx: Int = 0,
+             marks: Map<String, NormRect> = emptyMap()): List<Found> {
         val p0 = areas.picks.firstOrNull()?.firstOrNull() ?: return emptyList()
         if (keys.isEmpty() || f.width < 64 || f.height < 64) return emptyList()
         // The draft grid: 2000 units wide, the first portrait at 16/156 and 208 wide.
@@ -144,13 +148,24 @@ class GridFinder(json: String) {
         val knownSize = unit > 0
         val sizes = if (unit > 0) listOf(unit) else listOf(SIZES[turn % SIZES.size], SIZES[(turn + 1) % SIZES.size]).also { turn += 2 }
         val best = HashMap<String, Pair<Ref, Spot>>()
+        fun cellOf(ref: Ref, s: Spot) = NormRect((left + s.x - ref.dx * s.size) / f.width, (top + s.y - ref.dy * s.size) / f.height, s.size / ref.scale * CELL_W / f.width, s.size / ref.scale * CELL_H / f.height)
+        /** Found here before and marked here since: the free upper part of the face is enough. */
+        fun underMark(ref: Ref, s: Spot, v: FloatArray): Boolean {
+            val mark = marks[ref.key] ?: return false
+            val cell = cellOf(ref, s)
+            if (abs(cell.x - mark.x) > mark.width * .08 || abs(cell.y - mark.y) > mark.height * .08) return false
+            val score = dotTop(ref.plain.full, v)
+            return score >= STILL_THERE && refs.none { it !== ref && dotTop(it.plain.full, v) > score }
+        }
         if (knownSize) for (ref in wanted) {
             val old = at[ref] ?: continue
             val x = old.x + dx
             val y = old.y + by
             val v = area.sample(x, y, old.size) ?: continue
             val score = dot(ref.portrait(v === upper).full, v)
-            if (score >= SURE) best[ref.key] = ref to Spot(x, y, old.size, score)
+            val spot = Spot(x, y, old.size, score)
+            if (score >= SURE && ref.portrait(v === upper).matches(v, score, refs, v === upper)) best[ref.key] = ref to spot
+            else if (underMark(ref, spot, v)) best[ref.key] = ref to Spot(x, y, old.size, score, true)
         }
         val rest = wanted.filter { it.key !in best }
         val search = changed || !knownSize || skipped || rest.any { it in at }
@@ -172,12 +187,13 @@ class GridFinder(json: String) {
         skipped = !search || moving
         at.clear()
         val out = best.values.mapNotNull { (ref, s) ->
-            if (s.score < SURE) return@mapNotNull null
+            if (s.score < SURE && !s.underMark) return@mapNotNull null
             val v = area.sample(s.x, s.y, s.size) ?: return@mapNotNull null
             val ribbon = v === upper
             val portrait = ref.portrait(ribbon)
-            if (area.contrast < portrait.contrast * DARK || !portrait.matches(v, s.score, refs, ribbon)) return@mapNotNull null
-            val cell = NormRect((left + s.x - ref.dx * s.size) / f.width, (top + s.y - ref.dy * s.size) / f.height, s.size / ref.scale * CELL_W / f.width, s.size / ref.scale * CELL_H / f.height)
+            if (area.contrast < portrait.contrast * DARK ||
+                !s.underMark && !portrait.matches(v, s.score, refs, ribbon)) return@mapNotNull null
+            val cell = cellOf(ref, s)
             if (covered.any { it.x < cell.x + cell.width && cell.x < it.x + it.width && it.y < cell.y + cell.height && cell.y < it.y + it.height }) return@mapNotNull null
             at[ref] = s
             Found(ref.key, cell, s.score)
@@ -428,6 +444,10 @@ class GridFinder(json: String) {
         const val ROUGH = 0.5f
         const val SURE = 0.8f
         const val MARGIN = 0.08f
+        /** Rows of a face that none of our marks covers. */
+        const val TOP_ROWS = 8
+        /** Under its own mark a brawler was already found for certain: only another one there takes the mark away. */
+        const val STILL_THERE = 0.45f
         // Ban phase about 0.77, darkened about 0.37.
         const val DARK = 0.55f
 
@@ -447,6 +467,21 @@ class GridFinder(json: String) {
             val f = 1f / sqrt(sum)
             for (i in v.indices) v[i] *= f
             return 1f / f
+        }
+
+        /** [dot] of the upper [TOP_ROWS] only, both brought to length 1 again. */
+        fun dotTop(a: FloatArray, b: FloatArray): Float {
+            val n = W * TOP_ROWS
+            var ab = 0f; var aa = 0f; var bb = 0f
+            for (c in 0..2) {
+                var ma = 0f; var mb = 0f
+                var i = c
+                while (i < n * 3) { ma += a[i]; mb += b[i]; i += 3 }
+                ma /= n; mb /= n
+                i = c
+                while (i < n * 3) { val p = a[i] - ma; val q = b[i] - mb; ab += p * q; aa += p * p; bb += q * q; i += 3 }
+            }
+            return if (aa <= 0f || bb <= 0f) 0f else ab / sqrt(aa * bb)
         }
 
         fun dot(a: FloatArray, b: FloatArray): Float {

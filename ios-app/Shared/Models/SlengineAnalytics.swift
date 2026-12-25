@@ -27,27 +27,27 @@ enum PickGrade: String, Codable, Hashable, CaseIterable {
 
     func label(english: Bool = false) -> String {
         switch self {
-        case .brill: return english ? "Brilliant – clearly the best move" : "Brillant – klar der beste Zug"
-        case .best: return english ? "Best move" : "Bester Zug"
-        case .gut: return english ? "Strong" : "Stark"
-        case .komf: return english ? "Comfort pick" : "Komfort-Pick"
-        case .ok: return english ? "Solid" : "Solide"
-        case .ung: return english ? "Inaccurate" : "Ungenau"
-        case .fehl: return english ? "Mistake" : "Fehler"
-        case .patz: return english ? "Blunder" : "Patzer"
+        case .brill: return english ? L("Brilliant") : "Brillant"
+        case .best: return english ? L("Best move") : "Bester Zug"
+        case .gut: return english ? L("Strong") : "Stark"
+        case .komf: return english ? L("Comfort pick") : "Komfort-Pick"
+        case .ok: return english ? L("Solid") : "Solide"
+        case .ung: return english ? L("Inaccurate") : "Ungenau"
+        case .fehl: return english ? L("Mistake") : "Fehler"
+        case .patz: return english ? L("Blunder") : "Patzer"
         }
     }
 
     func shortLabel(english: Bool = false) -> String {
         switch self {
-        case .brill: return english ? "Brilliant" : "Brillant"
-        case .best: return english ? "Best" : "Bester"
-        case .gut: return english ? "Strong" : "Stark"
-        case .komf: return english ? "Comfort" : "Komfort"
-        case .ok: return english ? "Solid" : "Solide"
-        case .ung: return english ? "Inaccurate" : "Ungenau"
-        case .fehl: return english ? "Mistake" : "Fehler"
-        case .patz: return english ? "Blunder" : "Patzer"
+        case .brill: return english ? L("Brilliant") : "Brillant"
+        case .best: return english ? L("Best") : "Bester"
+        case .gut: return english ? L("Strong") : "Stark"
+        case .komf: return english ? L("Comfort") : "Komfort"
+        case .ok: return english ? L("Solid") : "Solide"
+        case .ung: return english ? L("Inaccurate") : "Ungenau"
+        case .fehl: return english ? L("Mistake") : "Fehler"
+        case .patz: return english ? L("Blunder") : "Patzer"
         }
     }
 
@@ -73,11 +73,13 @@ struct PickHistoryEntry: Identifiable, Codable, Hashable {
     let loss: Double              // verlust: best.wert - picked.wert (>= 0)
     let gap: Double               // z[0].wert - z[1].wert
     let deltaFromBefore: Double   // team win chance after - before (signed, e.g. +0.042)
-    let blueChanceAfter: Double   // pA after this pick (for win-chance curve)
+    var blueChanceAfter: Double   // pA after this pick (for win-chance curve)
     let bestAlternativeKey: String?
     let grade: PickGrade
 
     var id: String { "\(team.rawValue)|\(brawlerKey)" }
+
+    var shownDelta: Double { SlengineAnalytics.shownDelta(deltaFromBefore, loss: loss) }
 
     /// Shows better alternative icon when `loss >= 0.03` (Build 630/640).
     var notableBetterKey: String? {
@@ -133,6 +135,9 @@ struct Bo3SetDistribution: Equatable {
 
 enum SlengineAnalytics {
     /// Exact port of `lvPkt` from `live-ui.js` (e.g. "+4,2" or "−2,1").
+    /// One rule for every number at a pick (website `lvPktW`): from 3 points behind the best pick, the gap is shown.
+    static func shownDelta(_ delta: Double, loss: Double) -> Double { loss >= 0.03 ? -loss : delta }
+
     static func formatPoints(_ value: Double, english: Bool = false) -> String {
         let rounded = (value * 1000.0).rounded() / 10.0
         let sign = rounded > 0.05 ? "+" : (rounded < -0.05 ? "−" : "±")
@@ -144,11 +149,11 @@ enum SlengineAnalytics {
     /// Exact port of `lvSicher(p)` from `live-ui.js`.
     static func edgeLabel(winChance: Double, english: Bool = false) -> (text: String, tone: Int) {
         let v = winChance * 100.0
-        if v >= 60 { return (english ? "clear edge" : "klar vorne", 2) }
-        if v >= 54 { return (english ? "slight edge" : "leicht vorne", 1) }
-        if v > 46 { return (english ? "open" : "offen", 0) }
-        if v > 40 { return (english ? "slight deficit" : "leicht hinten", -1) }
-        return (english ? "clear deficit" : "klar hinten", -2)
+        if v >= 60 { return (english ? L("clear edge") : "klar vorne", 2) }
+        if v >= 54 { return (english ? L("slight edge") : "leicht vorne", 1) }
+        if v > 46 { return (english ? L("open") : "offen", 0) }
+        if v > 40 { return (english ? L("slight deficit") : "leicht hinten", -1) }
+        return (english ? L("clear deficit") : "klar hinten", -2)
     }
 
     /// Exact port of `lvGenau(seite)` from `live-ui.js` (0...100 accuracy score per team).
@@ -176,12 +181,12 @@ enum SlengineStyle: String, Codable, CaseIterable, Identifiable {
 
     func title(english: Bool = false) -> String {
         switch self {
-        case .zahlen: return english ? "Numbers" : "Zahlen"
-        case .sicher: return english ? "Safe" : "Sicher"
-        case .konter: return english ? "Counter" : "Konter"
-        case .team: return english ? "Team" : "Team"
-        case .meta: return english ? "Meta" : "Meta"
-        case .auto: return english ? "Auto" : "Auto"
+        case .zahlen: return english ? L("Win") : "Gewinnen"
+        case .sicher: return english ? L("Safe") : "Sicher"
+        case .konter: return "Counter"
+        case .team: return "Teamplay"
+        case .meta: return english ? L("Meta") : "Meta"
+        case .auto: return english ? L("Auto") : "Auto"
         }
     }
 }
@@ -194,7 +199,7 @@ enum SlengineModelKind: String, Codable, CaseIterable, Identifiable {
 
     func title(english: Bool = false) -> String {
         switch self {
-        case .ranked: return english ? "Ranked + Pro" : "Mix"
+        case .ranked: return "Ranked + Pro"
         case .pro: return "Pro"
         }
     }
@@ -220,36 +225,118 @@ struct SlengineFactors: Codable, Equatable {
     }
 }
 
+/// Looks of the floating window (same names as in the Android app).
+enum OverlayStyle: String, Codable, CaseIterable {
+    case classic = "klassisch", broadcast = "uebertragung", cards = "karten", island = "insel", dock = "sockel", rail = "fuge"
+
+    func name(english: Bool) -> String {
+        switch self {
+        case .classic: return english ? L("Classic") : "Klassisch"
+        case .broadcast: return english ? L("Broadcast") : "Übertragung"
+        case .cards: return english ? L("Cards") : "Karten"
+        case .island: return english ? L("Island") : "Insel"
+        case .dock: return english ? L("Dock") : "Sockel"
+        case .rail: return english ? L("Side rail") : "Seitenleiste"
+        }
+    }
+
+    /// In two words, for whom a look is made.
+    func purpose(english: Bool) -> String {
+        switch self {
+        case .classic: return english ? L("Shows everything") : "Zeigt alles"
+        case .broadcast: return english ? L("For streams") : "Für Streams"
+        case .cards: return english ? L("With matchups") : "Mit Duellen"
+        case .island: return english ? L("Small and brief") : "Klein und knapp"
+        case .dock: return english ? L("Very flat") : "Ganz flach"
+        case .rail: return english ? L("Narrow") : "Schmal"
+        }
+    }
+}
+
+/// How the floating window looks and behaves.
+struct OverlayLook: Codable, Equatable {
+    var style: OverlayStyle = .classic
+    /// Full-body figures instead of the flat icons at the suggestion.
+    var figures = false
+    /// Together with `figures`: the figure leans out of the coloured tile of the flat icon.
+    var mix = false
+    /// Every brawler in the colour of its own icon.
+    var colors = false
+    var names = true
+    /// Short message with the rating after every pick.
+    var pickMessage = true
+    /// A thin strip while the match plays, the whole window with the next draft.
+    var slimInMatch = true
+    var reduceMotion = false
+    /// Cards: 0 suggestions, 1 what happens next, 2 duels.
+    var card = 0
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func flag(_ k: CodingKeys, _ fallback: Bool) -> Bool { (try? c.decodeIfPresent(Bool.self, forKey: k)) ?? fallback }
+        style = (try? c.decodeIfPresent(OverlayStyle.self, forKey: .style)) ?? .classic
+        figures = flag(.figures, false)
+        mix = flag(.mix, false)
+        colors = flag(.colors, false)
+        names = flag(.names, true)
+        pickMessage = flag(.pickMessage, true)
+        slimInMatch = flag(.slimInMatch, true)
+        reduceMotion = flag(.reduceMotion, false)
+        card = min(2, max(0, (try? c.decodeIfPresent(Int.self, forKey: .card)) ?? 0))
+    }
+}
+
 struct SlengineSettings: Codable, Equatable {
     var style: SlengineStyle = .zahlen
     var model: SlengineModelKind = .ranked
     var factors: SlengineFactors = SlengineFactors()
     var rankBlue: Int = 0   // 0 = egal, 1..7 = Bronze..Pro
     var rankRed: Int = 0
+    /// Everything except German uses the English texts; `lang` then says into which language they are translated.
     var english: Bool = false
+    var lang: String? = nil
     var onlyPower11: Bool = false
+    /// With "Only Power 11": how many of the three Buffies a brawler needs, 0 = does not matter.
+    var minBuffies: Int = 0
     var onlyFavorites: Bool = false
     var favoriteBrawlerKeys: [String] = []
     var voiceCallouts: Bool = false
+    var overlay = OverlayLook()
 
     private enum CodingKeys: String, CodingKey {
-        case style, model, factors, rankBlue, rankRed, english, onlyPower11, onlyFavorites, favoriteBrawlerKeys, voiceCallouts
+        case style, model, factors, rankBlue, rankRed, english, lang, onlyPower11, minBuffies, onlyFavorites, favoriteBrawlerKeys, voiceCallouts, overlay
     }
 
     init() {}
 
+    var language: String {
+        guard english else { return "de" }
+        guard let lang, lang != "de", SlesLang.all.contains(where: { $0.code == lang }) else { return "en" }
+        return lang
+    }
+
+    mutating func setLanguage(_ code: String) {
+        lang = code
+        english = code != "de"
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        style = (try? c.decodeIfPresent(SlengineStyle.self, forKey: .style)) ?? .zahlen
+        style = .zahlen // No longer a setting; an older choice must not stick.
         model = (try? c.decodeIfPresent(SlengineModelKind.self, forKey: .model)) ?? .ranked
         factors = (try? c.decodeIfPresent(SlengineFactors.self, forKey: .factors)) ?? SlengineFactors()
         rankBlue = (try? c.decodeIfPresent(Int.self, forKey: .rankBlue)) ?? 0
         rankRed = (try? c.decodeIfPresent(Int.self, forKey: .rankRed)) ?? 0
         english = (try? c.decodeIfPresent(Bool.self, forKey: .english)) ?? false
+        lang = try? c.decodeIfPresent(String.self, forKey: .lang)
         onlyPower11 = (try? c.decodeIfPresent(Bool.self, forKey: .onlyPower11)) ?? false
+        minBuffies = min(3, max(0, (try? c.decodeIfPresent(Int.self, forKey: .minBuffies)) ?? 0))
         onlyFavorites = (try? c.decodeIfPresent(Bool.self, forKey: .onlyFavorites)) ?? false
         favoriteBrawlerKeys = (try? c.decodeIfPresent([String].self, forKey: .favoriteBrawlerKeys)) ?? []
         voiceCallouts = (try? c.decodeIfPresent(Bool.self, forKey: .voiceCallouts)) ?? false
+        overlay = (try? c.decodeIfPresent(OverlayLook.self, forKey: .overlay)) ?? OverlayLook()
     }
 }
 

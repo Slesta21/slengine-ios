@@ -1,96 +1,96 @@
 import PhotosUI
 import SwiftUI
 
+/// "Me" has no place in the bar: the button at the top right opens it.
+enum AppTab: CaseIterable {
+    case draft, overlay, history, settings, me
+
+    static let bar: [AppTab] = [.draft, .overlay, .history, .settings]
+
+    var glyph: Glyph {
+        switch self {
+        case .draft: return .swords
+        case .overlay: return .layers
+        case .history: return .history
+        case .settings: return .sliders
+        case .me: return .person
+        }
+    }
+
+    func name(english en: Bool) -> String {
+        switch self {
+        case .draft: return en ? L("Draft") : "Draften"
+        case .overlay: return "Overlay"
+        case .history: return en ? L("History") : "Verlauf"
+        case .settings: return en ? L("Settings") : "Einstellungen"
+        case .me: return en ? L("Me") : "Ich"
+        }
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject private var viewModel: SlengineViewModel
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
+    @State private var tab: AppTab
+    /// Drafting by hand: starts with the bans and shows all brawlers.
+    @State private var byHand = false
+    @State private var width: CGFloat = 0
+    @State private var typing = false
+
+    init(tab: AppTab = .draft) { _tab = State(initialValue: tab) }
+
     private var english: Bool { viewModel.settings.english }
+
+    private var showsStart: Bool {
+        let snap = viewModel.currentSnapshot
+        return !byHand && snap.totalPicks == 0 && snap.bans.isEmpty
+    }
 
     var body: some View {
         ZStack {
             SlesdraftsTheme.background.ignoresSafeArea()
-
             VStack(spacing: 0) {
-                topBar
-
-                // Official Slesdrafts "NEUER DRAFT" animated banner (`.pz.z-n`, 2.6 s)
-                if viewModel.isNewDraftBannerVisible {
-                    HStack(spacing: 8) {
-                        OfficialModeIconView(modeKey: viewModel.selectedMap.modeKey, size: 18)
-                        Text(english
-                             ? "NEW DRAFT DETECTED · \(viewModel.newDraftMapName)"
-                             : "NEUER DRAFT ERKANNT · \(viewModel.newDraftMapName)")
-                            .font(.system(size: 12, weight: .black))
-                            .tracking(0.6)
-                            .foregroundStyle(SlesdraftsTheme.green)
-                        Spacer()
-                        Text("LIVE")
-                            .font(.system(size: 10, weight: .black))
-                            .foregroundStyle(Color.black)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(SlesdraftsTheme.green)
-                            .clipShape(Capsule())
+                TopBar(accountService: viewModel.accountService) { tab = .me }
+                Hairline()
+                if viewModel.isNewDraftBannerVisible { newDraftBanner }
+                ZStack {
+                    // Always there, also under the other pages: iOS opens the floating window only from a picture that is on the screen.
+                    ScrollView {
+                        content
+                            .id(viewModel.settings.language) // all texts are rebuilt after a language change
+                            .padding(.horizontal, 12)
+                            .padding(.top, 14)
+                            .padding(.bottom, 24)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(SlesdraftsTheme.green.opacity(0.14))
-                    .overlay(alignment: .bottom) {
-                        Rectangle()
-                            .fill(SlesdraftsTheme.green.opacity(0.45))
-                            .frame(height: 1)
-                    }
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
-
-                ScrollView {
-                    Group {
-                        if horizontalSizeClass == .regular {
-                            // iPad 2-Half Split Layout:
-                            // LEFT HALF = Blue Top / Red Bottom (Big Picks + Small Bans beside) + Live Controls
-                            // RIGHT HALF = Full Slengine Suggestions Rail (#1 Pick + Top-4 + Analytics)
-                            HStack(alignment: .top, spacing: 16) {
-                                VStack(spacing: 14) {
-                                    DraftBoardView()
-                                    BroadcastControlCard(
-                                        pipController: viewModel.pipController,
-                                        screenshotWatcher: viewModel.screenshotWatcher,
-                                        wifiRelay: viewModel.wifiRelay
-                                    )
-                                    if !viewModel.pickHistory.isEmpty {
-                                        WinHistoryCurveView(history: viewModel.pickHistory, english: english)
-                                    }
-                                }
+                    .scrollDismissesKeyboard(.interactively)
+                    .accessibilityHidden(tab != .draft)
+                    if tab != .draft {
+                        ScrollView {
+                            page
+                                .id(viewModel.settings.language)
+                                .frame(maxWidth: 640)
+                                .padding(.horizontal, 12)
+                                .padding(.top, 18)
+                                .padding(.bottom, 28)
                                 .frame(maxWidth: .infinity)
-
-                                VStack(spacing: 14) {
-                                    engineResultsSection
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
-                        } else {
-                            // iPhone single-column layout
-                            VStack(spacing: 14) {
-                                BroadcastControlCard(
-                                    pipController: viewModel.pipController,
-                                    screenshotWatcher: viewModel.screenshotWatcher,
-                                    wifiRelay: viewModel.wifiRelay
-                                )
-                                engineResultsSection
-                                DraftBoardView()
-                                if !viewModel.pickHistory.isEmpty {
-                                    WinHistoryCurveView(history: viewModel.pickHistory, english: english)
-                                }
-                            }
                         }
+                        .id(tab)
+                        .scrollDismissesKeyboard(.interactively)
+                        .background(SlesdraftsTheme.background)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
-                    .padding(.bottom, 28)
                 }
+                if !typing { BottomBar(tab: $tab, english: english) }
             }
         }
+        .background(GeometryReader { geo in
+            Color.clear.onAppear { width = geo.size.width }.onChange(of: geo.size.width) { _, w in width = w }
+        })
+        .environment(\.slesEnglish, english)
+        .environment(\.slesNarrow, width > 0 && width < 360)
+        .tint(SlesdraftsTheme.textPrimary)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
         .onChange(of: viewModel.screenshotItem) { _, newValue in
             viewModel.analyzeSelectedScreenshot(newValue)
         }
@@ -116,37 +116,6 @@ struct ContentView: View {
                 viewModel.assignBrawler(selectedKey, to: target)
             }
         }
-        .sheet(isPresented: $viewModel.showingSettings) {
-            EngineSettingsSheet(
-                settings: $viewModel.settings,
-                referenceCount: viewModel.referenceCount,
-                ownedP11Keys: viewModel.ownedP11Keys,
-                onRefreshCatalogs: {
-                    viewModel.refreshVisionCatalogs()
-                }
-            ) {
-                viewModel.applySettings()
-            }
-        }
-        .sheet(isPresented: $viewModel.showingAccountSheet) {
-            AccountConnectSheet(
-                accountService: viewModel.accountService,
-                currentDraft: viewModel.currentSnapshot,
-                english: english
-            ) {
-                viewModel.syncConfigToBroadcast()
-                viewModel.refreshPiPOverlayMetadata()
-            }
-        }
-        .sheet(isPresented: $viewModel.showingHistorySheet) {
-            DraftHistorySheet(
-                archiveStore: viewModel.archiveStore,
-                accountService: viewModel.accountService,
-                english: english
-            ) { record in
-                viewModel.loadArchivedDraft(record)
-            }
-        }
         .sheet(isPresented: $viewModel.showingVisionDebug) {
             if let debugImg = viewModel.visionDebugImage {
                 VisionDebugSheet(image: debugImg, english: english)
@@ -154,135 +123,118 @@ struct ContentView: View {
         }
     }
 
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            OfficialLogoMarkView(size: 30)
-
-            HStack(spacing: 0) {
-                Text("Sles")
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(SlesdraftsTheme.textPrimary)
-                Text("drafts")
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(SlesdraftsTheme.textSecondary)
+    @ViewBuilder private var page: some View {
+        switch tab {
+        case .draft: EmptyView()
+        case .overlay: OverlayPage(pipController: viewModel.pipController, screenshotWatcher: viewModel.screenshotWatcher)
+        case .history:
+            HistoryPage(archiveStore: viewModel.archiveStore, accountService: viewModel.accountService) {
+                ExampleStage.open(viewModel)
+                byHand = true
+                tab = .draft
+            } onOpen: { record in
+                viewModel.loadArchivedDraft(record)
+                tab = .draft
             }
-
-            Text("SLENGINE")
-                .font(.system(size: 10, weight: .heavy))
-                .tracking(1.0)
-                .foregroundStyle(SlesdraftsTheme.green)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(SlesdraftsTheme.surface)
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(SlesdraftsTheme.green.opacity(0.35), lineWidth: 1)
-                )
-
-            Spacer()
-
-            // Connected Account / ELO button
-            AccountTopBarButton(
-                accountService: viewModel.accountService,
-                english: english
-            ) {
-                viewModel.showingAccountSheet = true
-            }
-
-            // Draft History (`Verlauf`) button
-            Button {
-                viewModel.showingHistorySheet = true
-            } label: {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(SlesdraftsTheme.textSecondary)
-                    .frame(width: 34, height: 34)
-                    .background(SlesdraftsTheme.surface)
-                    .clipShape(Circle())
-                    .overlay(
-                        Circle()
-                            .stroke(SlesdraftsTheme.hairline, lineWidth: 1)
-                    )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(english ? "Draft history" : "Draft-Verlauf")
-
-            // DE / EN quick language pill
-            Button {
-                viewModel.toggleLanguage()
-            } label: {
-                Text(english ? "EN" : "DE")
-                    .font(.system(size: 11.5, weight: .black))
-                    .foregroundStyle(SlesdraftsTheme.textPrimary)
-                    .frame(width: 34, height: 34)
-                    .background(SlesdraftsTheme.surface)
-                    .clipShape(Circle())
-                    .overlay(
-                        Circle()
-                            .stroke(SlesdraftsTheme.hairline, lineWidth: 1)
-                    )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(english ? "Switch language" : "Sprache wechseln")
-
-            // Slengine Settings (Style / Pro Model / Factors / Ranks)
-            Button {
-                viewModel.showingSettings = true
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(
-                        (viewModel.settings.style != .zahlen || viewModel.settings.model == .pro)
-                        ? SlesdraftsTheme.green
-                        : SlesdraftsTheme.textSecondary
-                    )
-                    .frame(width: 34, height: 34)
-                    .background(SlesdraftsTheme.surface)
-                    .clipShape(Circle())
-                    .overlay(
-                        Circle()
-                            .stroke(SlesdraftsTheme.hairline, lineWidth: 1)
-                    )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(english ? "Engine settings" : "Slengine-Einstellungen")
-
-            Button {
-                viewModel.triggerEvaluation()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(SlesdraftsTheme.textSecondary)
-                    .frame(width: 34, height: 34)
-                    .background(SlesdraftsTheme.surface)
-                    .clipShape(Circle())
-                    .overlay(
-                        Circle()
-                            .stroke(SlesdraftsTheme.hairline, lineWidth: 1)
-                    )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(english ? "Recalculate" : "Neu berechnen")
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(SlesdraftsTheme.background)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(SlesdraftsTheme.hairline)
-                .frame(height: 1)
+        case .settings: SettingsPage(accountService: viewModel.accountService, wifiRelay: viewModel.wifiRelay) { tab = $0 }
+        case .me: MePage(accountService: viewModel.accountService, archiveStore: viewModel.archiveStore)
         }
     }
 
-    @ViewBuilder
-    private var engineResultsSection: some View {
-        EngineResultsPanel(
-            viewModel: viewModel,
-            accountService: viewModel.accountService,
-            archiveStore: viewModel.archiveStore,
-            english: english
-        )
+    @ViewBuilder private var content: some View {
+        if horizontalSizeClass == .regular {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(spacing: 12) {
+                    draftPart
+                    if !showsStart { overlayRow }
+                }
+                .frame(maxWidth: .infinity)
+                VStack(spacing: 12) {
+                    if showsStart {
+                        overlayRow
+                        example
+                    } else {
+                        enginePart
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        } else {
+            VStack(spacing: 12) {
+                draftPart
+                if showsStart {
+                    overlayRow
+                    example
+                } else {
+                    enginePart
+                    overlayRow
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var draftPart: some View {
+        if showsStart {
+            if viewModel.isSlengineBroadcastActive {
+                LiveWaiting()
+            } else {
+                StartHero {
+                    byHand = true
+                    viewModel.resetDraft(bans: true)
+                }
+            }
+        } else {
+            DraftCard(accountService: viewModel.accountService) {
+                viewModel.resetDraft(bans: !viewModel.isSlengineBroadcastActive)
+                byHand = !viewModel.isSlengineBroadcastActive
+            } onClose: {
+                viewModel.resetDraft()
+                byHand = false
+            }
+        }
+    }
+
+    @ViewBuilder private var example: some View {
+        if !viewModel.isSlengineBroadcastActive { ExampleStage { byHand = true } }
+    }
+
+    @ViewBuilder private var enginePart: some View {
+        let finished = viewModel.currentSnapshot.phase == .finished
+        if let eval = viewModel.evaluation {
+            if finished {
+                if !viewModel.pickHistory.isEmpty { ReportCard(history: viewModel.orderedHistory) }
+                if let m = eval.matchups, !m.cells.isEmpty {
+                    MatchupList(matchups: m).slesCard(cornerRadius: 20, padding: 14)
+                }
+            } else {
+                SuggestionsCard(accountService: viewModel.accountService, eval: eval)
+            }
+        } else if viewModel.isEvaluating {
+            ProgressView()
+                .tint(SlesdraftsTheme.textPrimary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 120)
+        }
+        if !finished && !viewModel.isSlengineBroadcastActive {
+            BrawlerBoard(archiveStore: viewModel.archiveStore).padding(.top, 4)
+        }
+    }
+
+    private var overlayRow: some View {
+        OverlayRow(pipController: viewModel.pipController) { tab = .overlay }
+    }
+
+    private var newDraftBanner: some View {
+        HStack(spacing: 8) {
+            OfficialModeIconView(modeKey: viewModel.selectedMap.modeKey, size: 18)
+            Text(english ? L("New draft") : "Neuer Draft").font(.sles(14, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+            Text(viewModel.newDraftMapName).font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(SlesdraftsTheme.surfaceElevated)
+        .transition(.move(edge: .top).combined(with: .opacity))
     }
 
     private func currentKey(for target: SlotPickerTarget) -> String? {
@@ -297,181 +249,107 @@ struct ContentView: View {
     }
 }
 
-private struct AccountTopBarButton: View {
+// MARK: - Bars
+
+private struct TopBar: View {
+    @EnvironmentObject private var viewModel: SlengineViewModel
     @ObservedObject var accountService: AccountEloService
-    let english: Bool
-    let action: () -> Void
+    @Environment(\.slesEnglish) private var en
+    let openMe: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if let acc = accountService.activeAccount {
-                    if let rankImg = OfficialAssetLoader.shared.rankIcon(for: acc.rankIconIndex) {
-                        Image(uiImage: rankImg)
-                            .resizable()
-                            .interpolation(.high)
-                            .scaledToFit()
-                            .frame(width: 16, height: 16)
+        HStack(spacing: 9) {
+            SlesLogo(size: 32)
+            (Text("Sles").foregroundStyle(SlesdraftsTheme.textPrimary) + Text("drafts").foregroundStyle(SlesdraftsTheme.textSecondary))
+                .font(.sles(19, .bold))
+                .tracking(-0.5)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Spacer(minLength: 0)
+            if viewModel.isSlengineBroadcastActive {
+                LiveButton {
+                    HStack(spacing: 8) {
+                        Circle().fill(SlesdraftsTheme.green).frame(width: 7, height: 7)
+                        Text("Live").font(.sles(13.5, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+                        GlyphIcon(glyph: .stop, size: 15, color: SlesdraftsTheme.textSecondary)
                     }
-                    Text(acc.rankedElo.map { "\(acc.name) · \($0)" } ?? acc.name)
-                        .font(.system(size: 11.5, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(SlesdraftsTheme.textPrimary)
-                        .lineLimit(1)
-                } else {
-                    Image(systemName: "person.badge.plus")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(SlesdraftsTheme.textPrimary)
-                    Text(english ? "Account" : "Account")
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundStyle(SlesdraftsTheme.textPrimary)
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(Capsule().fill(SlesdraftsTheme.surfaceElevated))
+                    .overlay(Capsule().strokeBorder(SlesdraftsTheme.hairlineStrong, lineWidth: 1))
                 }
+                .fixedSize()
+                .accessibilityLabel(en ? L("Stop live") : "Live stoppen")
             }
-            .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background(SlesdraftsTheme.surface)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(accountService.activeAccount != nil ? SlesdraftsTheme.green.opacity(0.45) : SlesdraftsTheme.hairline, lineWidth: 1)
-            )
+            Button(action: openMe) { account }.buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+    }
+
+    @ViewBuilder private var account: some View {
+        if let acc = accountService.activeAccount {
+            HStack(spacing: 6) {
+                if let img = OfficialAssetLoader.shared.rankIcon(for: acc.rankIconIndex) {
+                    Image(uiImage: img).resizable().interpolation(.high).scaledToFit().frame(width: 25, height: 25)
+                } else {
+                    GlyphIcon(glyph: .person, size: 18)
+                }
+                Text(acc.name).font(.sles(13.5, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1)
+            }
+            .padding(.leading, 8)
+            .padding(.trailing, 13)
+            .frame(height: 40)
+            .frame(maxWidth: 170)
+            .background(Capsule().fill(SlesdraftsTheme.surfaceElevated))
+            .overlay(Capsule().strokeBorder(SlesdraftsTheme.hairline, lineWidth: 1))
+            .fixedSize(horizontal: true, vertical: false)
+        } else {
+            Text(en ? L("Connect") : "Verbinden")
+                .font(.sles(13.5, .bold))
+                .foregroundStyle(SlesdraftsTheme.textPrimary)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(height: 40)
+                .overlay(Capsule().strokeBorder(SlesdraftsTheme.hairlineStrong, lineWidth: 1))
+                .contentShape(Capsule())
+                .fixedSize()
+        }
     }
 }
 
-private struct EngineResultsPanel: View {
-    @ObservedObject var viewModel: SlengineViewModel
-    @ObservedObject var accountService: AccountEloService
-    @ObservedObject var archiveStore: DraftArchiveStore
+/// Same bar as on the mobile website.
+private struct BottomBar: View {
+    @Binding var tab: AppTab
     let english: Bool
 
     var body: some View {
-        let powers = accountService.activeAccount?.brawlerPowers ?? [:]
-        let hcs = accountService.activeAccount?.hyperchargeSet ?? []
-        let mains = archiveStore.comfortBrawlerKeys
-
-        WinChanceBarView(
-            blueChance: viewModel.evaluation?.blueWinChance ?? 0.5,
-            isLoading: viewModel.isEvaluating,
-            latencyMs: viewModel.evaluation?.latencyMs,
-            dataConfidence: viewModel.evaluation?.dataConfidence ?? 0.75,
-            eloEstimate: accountService.lobbyEloEstimate,
-            english: english
-        )
-
-        if let err = viewModel.errorMessage {
-            HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(SlesdraftsTheme.yellow)
-                Text(err)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(SlesdraftsTheme.textPrimary)
-                    .lineLimit(2)
-                Spacer(minLength: 4)
-                Button(english ? "Retry" : "Nochmal") {
-                    viewModel.triggerEvaluation()
-                }
-                .font(.system(size: 11.5, weight: .bold))
-                .foregroundStyle(Color.black)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(SlesdraftsTheme.textPrimary)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Button {
-                    viewModel.errorMessage = nil
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(SlesdraftsTheme.textSecondary)
-                        .padding(5)
-                }
-                .buttonStyle(.plain)
-            }
-            .slesCard(padding: 10)
-        }
-
-        if let eval = viewModel.evaluation {
-            if viewModel.currentSnapshot.phase == .finished {
-                DraftReportCardView(
-                    evaluation: eval,
-                    history: viewModel.pickHistory,
-                    eloEstimate: accountService.lobbyEloEstimate,
-                    matchStatusText: accountService.matchStatusText,
-                    isPollingMatch: accountService.isPollingMatch,
-                    hasAccount: accountService.activeAccount != nil,
-                    english: english,
-                    onNewDraft: {
-                        viewModel.resetDraft()
-                    },
-                    onCheckMatchNow: {
-                        accountService.checkMatchNow(draft: viewModel.currentSnapshot) {
-                            viewModel.refreshPiPOverlayMetadata()
+        VStack(spacing: 0) {
+            Hairline()
+            HStack(spacing: 0) {
+                ForEach(AppTab.bar, id: \.self) { x in
+                    let on = x == tab || (tab == .me && x == .settings)
+                    let ink = on ? SlesdraftsTheme.textPrimary : SlesdraftsTheme.textSecondary
+                    Button { tab = x } label: {
+                        VStack(spacing: 4) {
+                            GlyphIcon(glyph: x.glyph, size: 20, color: ink)
+                                .frame(width: 50, height: 30)
+                                .background(Capsule().fill(on ? Color(hex: 0x2A2A2A) : Color.clear))
+                            Text(x.name(english: english)).font(.sles(11.5, on ? .bold : .medium)).foregroundStyle(ink).lineLimit(1).minimumScaleFactor(0.8)
                         }
-                    },
-                    onConnectAccount: {
-                        viewModel.showingAccountSheet = true
+                        .padding(.top, 7)
+                        .padding(.bottom, 6)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
                     }
-                )
-            } else {
-                HeroPickCardView(
-                    evaluation: eval,
-                    english: english,
-                    comfortKeys: mains,
-                    brawlerPowers: powers,
-                    hyperchargeKeys: hcs,
-                    onlyPower11: viewModel.settings.onlyPower11,
-                    onlyFavorites: viewModel.settings.onlyFavorites,
-                    favoriteCount: viewModel.favoriteBrawlerKeys.count,
-                    myPickNumber: viewModel.currentSnapshot.myPickNumber,
-                    onToggleOnlyP11: {
-                        viewModel.toggleOnlyPower11()
-                    },
-                    onToggleOnlyFavorites: {
-                        viewModel.toggleOnlyFavorites()
-                    },
-                    onApply: { key in
-                        viewModel.applyRecommendedPick(key)
-                    },
-                    onApplyPair: { firstKey, partnerKey in
-                        viewModel.applyRecommendedPair(firstKey, partnerKey: partnerKey)
-                    }
-                )
-                AlternativesListView(
-                    alternatives: eval.alternatives,
-                    isDoublePick: eval.isDoublePick,
-                    english: english,
-                    teamChanceBefore: eval.activeTeam == .red ? (1.0 - eval.blueWinChance) : eval.blueWinChance,
-                    comfortKeys: mains,
-                    brawlerPowers: powers,
-                    hyperchargeKeys: hcs,
-                    onApply: { key in
-                        viewModel.applyRecommendedPick(key)
-                    },
-                    onApplyPair: { firstKey, partnerKey in
-                        viewModel.applyRecommendedPair(firstKey, partnerKey: partnerKey)
-                    }
-                )
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
             }
-
-            if let matchups = eval.matchups, !matchups.cells.isEmpty {
-                MatchupMatrixView(matchups: matchups, english: english)
-            }
-
-            if let breakdown = eval.topAdvantage {
-                AdvantageBreakdownView(breakdown: breakdown, english: english)
-            }
-        } else if viewModel.errorMessage == nil {
-            VStack(spacing: 10) {
-                ProgressView()
-                    .tint(SlesdraftsTheme.textPrimary)
-                Text(english ? "Slengine calculating …" : "Slengine rechnet …")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(SlesdraftsTheme.textSecondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 36)
-            .slesCard()
+            .padding(.horizontal, 6)
+            .frame(maxWidth: 640)
         }
+        .frame(maxWidth: .infinity)
+        .background(SlesdraftsTheme.surface.ignoresSafeArea(edges: .bottom))
     }
 }

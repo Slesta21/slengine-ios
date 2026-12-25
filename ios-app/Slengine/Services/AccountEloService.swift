@@ -1,5 +1,20 @@
 import Foundation
 
+/// Why a profile could not be loaded, in the language of the app.
+enum ConnectProblem: Equatable {
+    case badTag, notFound, tooMany, maintenance, failed, emptyClipboard
+
+    func text(english: Bool) -> String {
+        switch self {
+        case .badTag, .notFound: return english ? L("This player does not exist. Is the tag right?") : "Diesen Spieler gibt es nicht. Stimmt der Tag?"
+        case .tooMany: return english ? L("Too many requests right now. Try again in a moment.") : "Gerade zu viele Anfragen. Versuch es gleich nochmal."
+        case .maintenance: return english ? L("Brawl Stars is under maintenance.") : "Brawl Stars ist gerade in Wartung."
+        case .failed: return english ? L("The profile could not be loaded.") : "Profil konnte nicht geladen werden."
+        case .emptyClipboard: return english ? L("There is no tag in the clipboard.") : "In der Zwischenablage ist kein Tag."
+        }
+    }
+}
+
 struct ConnectedAccount: Codable, Identifiable, Equatable {
     let tag: String          // Uppercase without '#', e.g. "2PP8Y9QR"
     var name: String
@@ -9,6 +24,14 @@ struct ConnectedAccount: Codable, Identifiable, Equatable {
     var brawlerPowers: [String: Int]
     var brawlerHypercharges: [String]? = nil
     var updatedAt: TimeInterval
+    var brawlerTrophies: [String: Int]? = nil
+    /// Own Buffies (0–3) of the brawlers that can have them, nil or empty = the server does not say.
+    var brawlerBuffies: [String: Int]? = nil
+
+    /// The most played brawlers by trophies, a good start for the favourites.
+    func mostPlayed(_ count: Int) -> [String] {
+        (brawlerTrophies ?? [:]).filter { $0.value > 0 }.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(count).map(\.key)
+    }
 
     var id: String { tag }
     var displayTag: String { "#\(tag)" }
@@ -57,7 +80,7 @@ struct RankedRank: Equatable {
     var assetName: String { Self.tierKeys[tier] }
 
     func name(english: Bool) -> String {
-        let base = english ? Self.tierEN[tier] : Self.tierDE[tier]
+        let base = english ? L(Self.tierEN[tier]) : Self.tierDE[tier]
         guard let sub else { return base }
         return "\(base) \(Self.subLabels[sub])"
     }
@@ -209,7 +232,7 @@ final class AccountEloService: ObservableObject {
     @Published private(set) var activeAccount: ConnectedAccount?
     @Published private(set) var savedAccounts: [ConnectedAccount] = []
     @Published private(set) var isConnecting: Bool = false
-    @Published private(set) var connectionError: String?
+    @Published var connectionError: ConnectProblem?
 
     @Published private(set) var lobbyPlayers: [LobbyPlayerElo] = []
     @Published private(set) var eloEstimate: RankedEloEstimate?
@@ -281,8 +304,17 @@ final class AccountEloService: ObservableObject {
 
     /// Silently refreshes the connected account's live `rankedElo` on app launch.
     func refreshActiveAccountIfNeeded() async {
-        guard let tag = activeAccount?.tag, !tag.isEmpty else { return }
+        await refreshActiveAccount()
+    }
+
+    /// New Power 11 brawlers and the new Elo. If it fails, the saved profile simply stays.
+    @discardableResult
+    func refreshActiveAccount() async -> Bool {
+        guard let tag = activeAccount?.tag, !tag.isEmpty else { return false }
         await connect(rawTag: tag)
+        let ok = connectionError == nil
+        connectionError = nil
+        return ok
     }
 
     func markDraftStarted() {
@@ -301,14 +333,9 @@ final class AccountEloService: ObservableObject {
     }
 
     func connect(rawTag: String) async {
-        let cleaned = rawTag
-            .uppercased()
-            .replacingOccurrences(of: "O", with: "0")
-            .filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
-
-        let validChars = Set("0289PYLQGRJCUV")
-        guard cleaned.count >= 3 && cleaned.count <= 14 && cleaned.allSatisfy({ validChars.contains($0) }) else {
-            connectionError = "Ungültiger Spieler-Tag (z. B. #2PP8Y9QR)."
+        let cleaned = PlayerTag.clean(rawTag)
+        guard PlayerTag.isValid(cleaned) else {
+            connectionError = .badTag
             return
         }
 
@@ -317,7 +344,7 @@ final class AccountEloService: ObservableObject {
         defer { isConnecting = false }
 
         guard let url = URL(string: "\(Self.playerEndpoint)?tag=\(cleaned)") else {
-            connectionError = "Ungültige URL."
+            connectionError = .badTag
             return
         }
 
@@ -341,19 +368,25 @@ final class AccountEloService: ObservableObject {
             guard let (data, response) = fetched else {
                 throw lastErr ?? URLError(.networkConnectionLost)
             }
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                connectionError = "Spieler konnte nicht geladen werden."
+            // Errors come with their own status (404, 429, 503) and say why in the body, so the body is read first.
+            guard let http = response as? HTTPURLResponse,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                connectionError = .failed
                 return
             }
 
             if let err = json["error"] as? String {
                 switch err {
-                case "not-found": connectionError = "Diesen Spieler gibt es nicht."
-                case "rate-limit": connectionError = "Gerade zu viele Anfragen – gleich nochmal."
-                case "maintenance": connectionError = "Brawl Stars ist gerade in Wartung."
-                default: connectionError = "Fehler: \(err)"
+                case "not-found", "bad-tag": connectionError = .notFound
+                case "rate-limit": connectionError = .tooMany
+                case "maintenance": connectionError = .maintenance
+                default: connectionError = .failed
                 }
+                return
+            }
+
+            guard (200..<300).contains(http.statusCode) else {
+                connectionError = .failed
                 return
             }
 
@@ -365,16 +398,21 @@ final class AccountEloService: ObservableObject {
 
             var powers: [String: Int] = [:]
             var hcKeys: [String] = []
+            var cups: [String: Int] = [:]
+            var buffies: [String: Int] = [:]
             if let brawlers = json["brawlers"] as? [[String: Any]] {
                 for b in brawlers {
                     if let bName = b["name"] as? String {
                         let key = BrawlerCatalog.canonicalKey(bName)
                         let pw = (b["power"] as? Int) ?? 0
                         powers[key] = pw
+                        cups[key] = (b["trophies"] as? Int) ?? 0
+                        if let own = b["buf"] as? Int { buffies[key] = own }
                         let hasHC = ((b["hyperCharges"] as? [[String: Any]])?.isEmpty == false)
                             || ((b["hypercharges"] as? [[String: Any]])?.isEmpty == false)
                             || ((b["hypercharge"] as? Bool) == true)
                             || ((b["hc"] as? Bool) == true)
+                            || ((b["hyper"] as? Int) ?? 0) > 0
                         if hasHC {
                             hcKeys.append(key)
                         }
@@ -390,7 +428,9 @@ final class AccountEloService: ObservableObject {
                 rankedRank: rankedRank,
                 brawlerPowers: powers,
                 brawlerHypercharges: hcKeys.isEmpty ? nil : hcKeys,
-                updatedAt: Date().timeIntervalSince1970
+                updatedAt: Date().timeIntervalSince1970,
+                brawlerTrophies: cups,
+                brawlerBuffies: buffies
             )
 
             if let previous = activeAccount, previous.tag != account.tag { clearLobby() }
@@ -406,7 +446,7 @@ final class AccountEloService: ObservableObject {
             persistAccounts()
             recomputeEstimateFromStoredOrAccount()
         } catch {
-            connectionError = "Netzwerkfehler: \(error.localizedDescription)"
+            connectionError = .failed
         }
     }
 
@@ -712,3 +752,13 @@ final class AccountEloService: ObservableObject {
         recomputeEstimateFromStoredOrAccount()
     }
 }
+
+#if targetEnvironment(simulator)
+extension AccountEloService {
+    /// Only for the pictures in `DemoShots`.
+    func setDemo(account: ConnectedAccount?, estimate: RankedEloEstimate?) {
+        activeAccount = account
+        eloEstimate = estimate
+    }
+}
+#endif

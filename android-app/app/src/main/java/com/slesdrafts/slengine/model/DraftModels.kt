@@ -175,6 +175,12 @@ fun pointsOf(picks: List<PickRecommendation>, pick: PickRecommendation, before: 
     else minOf(0.0, pick.winChance - best.winChance)
 }
 
+/** How the marks in the grid of the game look: every suggestion with its rank, or one that stands out with what it gains. */
+enum class MarkStyle(val id: String) {
+    RANK("rank"), BANNER("banner");
+    companion object { fun of(id: String) = entries.firstOrNull { it.id == id } ?: BANNER }
+}
+
 /** `lvGenau`: 0..100 per team, null without a rated pick. */
 fun teamAccuracy(history: List<PickHistoryEntry>, team: TeamColor): Int? {
     val own = history.filter { it.team == team }
@@ -389,8 +395,9 @@ data class SlengineSettings(
     val seeThrough: Boolean = false,
     /** Marks around the suggested brawlers in the grid of the game (`service/GridMarks`). */
     val markGrid: Boolean = false,
-    /** Dim the grid only while suggestions are marked. */
-    val dimGrid: Boolean = false,
+    val markStyle: MarkStyle = MarkStyle.BANNER,
+    /** The grid gets darker around the marked brawlers. */
+    val markDim: Boolean = false,
     /** A notice over Brawl Stars when Live is off (`service/LiveReminderService`). */
     val liveReminder: Boolean = false,
     /** For slow phones: the floating window and its pictures in the app change at once, without transitions. */
@@ -462,6 +469,8 @@ data class OverlayHudState(
     val captureProblem: com.slesdrafts.slengine.service.CaptureWatch.Problem = com.slesdrafts.slengine.service.CaptureWatch.Problem.NONE,
     /** Live sees a draft whose map is not read yet. */
     val readingMap: Boolean = false,
+    /** The map name was read several times without a result; most likely the game is not in English. */
+    val mapUnreadable: Boolean = false,
     val snapshot: DraftSnapshot? = null,
     val evaluation: SlengineEvaluation? = null,
     val pickHistory: List<PickHistoryEntry> = emptyList(),

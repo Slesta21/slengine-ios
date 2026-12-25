@@ -33,6 +33,30 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      # Maven Central answers shared runners with HTTP 429 now and then. Robolectric gives up at once,
+      # so its Android image is kept in a cache and otherwise fetched here with retries (curl respects Retry-After).
+      - name: Keep the Android image for the unit tests
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-14-10818077-i7
+
+      - name: Fetch the Android image for the unit tests
+        run: |
+          V=14-robolectric-10818077-i7
+          D=~/.m2/repository/org/robolectric/android-all-instrumented/$V
+          F=android-all-instrumented-$V
+          mkdir -p "$D"
+          for E in pom jar; do
+            if [ ! -s "$D/$F.$E" ]; then
+              U=https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$V/$F.$E
+              curl -fsSL --retry 8 --retry-all-errors --retry-max-time 600 -o "$D/$F.$E.part" "$U"
+              SUM=$(curl -fsSL --retry 8 --retry-all-errors --retry-max-time 600 "$U.sha512" | cut -c1-128)
+              echo "$SUM  $D/$F.$E.part" | sha512sum -c -
+              mv "$D/$F.$E.part" "$D/$F.$E"
+            fi
+          done
+
       - name: Run JVM unit tests
         working-directory: android-app
         run: gradle :app:testReleaseUnitTest testDebugUnitTest --no-daemon --stacktrace

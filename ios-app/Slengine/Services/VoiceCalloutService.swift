@@ -15,7 +15,7 @@ final class VoiceCalloutService {
 
     func announceNewDraft(mapName: String, enabled: Bool, english: Bool) {
         guard enabled, !mapName.isEmpty else { return }
-        let phrase = english ? "New draft, \(mapName)" : "Neuer Draft, \(mapName)"
+        let phrase = english ? L("New draft, \(mapName)") : "Neuer Draft, \(mapName)"
         speak(phrase, dedupeKey: "map|\(mapName)", english: english)
     }
 
@@ -23,9 +23,9 @@ final class VoiceCalloutService {
         guard enabled, !name.isEmpty else { return }
         let phrase: String
         if isBan {
-            phrase = english ? "Ban \(name)" : "Ban \(name)"
+            phrase = english ? L("Ban \(name)") : "Ban \(name)"
         } else if let pct = winPercent {
-            phrase = english ? "Pick \(name), \(pct) percent" : "Pick \(name), \(pct) Prozent"
+            phrase = english ? L("Pick \(name), \(pct) percent") : "Pick \(name), \(pct) Prozent"
         } else {
             phrase = "Pick \(name)"
         }
@@ -34,8 +34,14 @@ final class VoiceCalloutService {
 
     func announceDanger(counterName: String, enabled: Bool, english: Bool) {
         guard enabled, !counterName.isEmpty else { return }
-        let phrase = english ? "Counter risk \(counterName)" : "Achtung Konter \(counterName)"
+        let phrase = english ? L("Counter risk \(counterName)") : "Achtung Konter \(counterName)"
         speak(phrase, dedupeKey: "danger|\(counterName)", english: english)
+    }
+
+    private static func voice(english: Bool) -> AVSpeechSynthesisVoice? {
+        guard english else { return AVSpeechSynthesisVoice(language: "de-DE") }
+        let regions = ["es": "es-ES", "pt": "pt-BR", "pl": "pl-PL", "fr": "fr-FR", "it": "it-IT", "uk": "uk-UA", "ja": "ja-JP", "tr": "tr-TR", "ar": "ar-SA"]
+        return regions[SlesLang.current].flatMap { AVSpeechSynthesisVoice(language: $0) } ?? AVSpeechSynthesisVoice(language: "en-US")
     }
 
     private func speak(_ text: String, dedupeKey: String, english: Bool) {
@@ -50,7 +56,7 @@ final class VoiceCalloutService {
             synthesizer.stopSpeaking(at: .immediate)
         }
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: english ? "en-US" : "de-DE")
+        utterance.voice = Self.voice(english: english)
         utterance.rate = 0.54
         utterance.volume = 0.85
         synthesizer.speak(utterance)

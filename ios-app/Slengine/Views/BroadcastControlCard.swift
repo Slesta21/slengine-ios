@@ -68,464 +68,126 @@ final class BroadcastPickerContainerView: UIView {
     }
 }
 
-struct BroadcastControlCard: View {
+/// On the draft page: the real floating window as a small picture, one tap away from its page.
+/// The picture has to stay on the screen: iOS only allows picture in picture from a visible layer.
+struct OverlayRow: View {
     @EnvironmentObject private var viewModel: SlengineViewModel
     @ObservedObject var pipController: FloatingPiPController
-    @ObservedObject var screenshotWatcher: BackgroundScreenshotWatcher
-    @ObservedObject var wifiRelay: WiFiStreamRelayServer
+    @Environment(\.slesEnglish) private var en
+    let onOpen: () -> Void
 
-    @State private var copiedRelayURL: Bool = false
-    @State private var copiedOBSURL: Bool = false
-    @State private var revealRelayIP: Bool = false
-
-    private var english: Bool { viewModel.settings.english }
-
-    private var isLiveAnyMode: Bool {
-        viewModel.isSlengineBroadcastActive || viewModel.isDiscordModeEnabled
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let inner = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        HStack(spacing: 14) {
+            Button(action: onOpen) {
+                HStack(spacing: 14) {
+                    PiPDisplayLayerHostView(displayLayer: pipController.displayLayer)
+                        .frame(width: 132, height: 74)
+                        .clipShape(inner)
+                        .overlay(inner.strokeBorder(SlesdraftsTheme.hairline, lineWidth: 1))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(en ? L("Overlay in the game") : "Overlay im Spiel").font(.sles(13)).foregroundStyle(SlesdraftsTheme.textSecondary)
+                        Text(viewModel.settings.overlay.style.name(english: en)).font(.sles(16, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button { pipController.togglePiP() } label: { SquareLabel(glyph: pipController.isPiPActive ? .close : .window) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(pipController.isPiPActive ? (en ? L("Close window") : "Fenster schließen") : (en ? L("Open over the game") : "Über dem Spiel öffnen"))
+        }
+        .padding(10)
+        .overlay(shape.strokeBorder(SlesdraftsTheme.hairline, lineWidth: 1))
     }
+}
+
+/// The app reads the screen, a browser on the PC shows it.
+struct RelayCard: View {
+    @EnvironmentObject private var viewModel: SlengineViewModel
+    @ObservedObject var wifiRelay: WiFiStreamRelayServer
+    @Environment(\.slesEnglish) private var en
+
+    @State private var copied = ""
+    @State private var revealRelayIP = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(isLiveAnyMode ? SlesdraftsTheme.green : SlesdraftsTheme.textMuted)
-                    .frame(width: 8, height: 8)
+            SwitchLine(
+                title: en ? L("Mirror to PC") : "Auf den PC spiegeln",
+                text: en ? L("Stays live and shows your screen in the PC browser, for Discord or OBS.") : "Bleibt live und zeigt dein Bild im PC-Browser, für Discord oder OBS.",
+                isOn: Binding(get: { viewModel.isWiFiRelayEnabled }, set: { viewModel.setWiFiRelay($0) })
+            )
+            if viewModel.isWiFiRelayEnabled { details }
+        }
+        .slesCard(cornerRadius: 20, padding: 14)
+    }
 
-                Text(statusHeaderText)
-                    .font(.system(size: 11, weight: .bold))
-                    .tracking(0.9)
-                    .foregroundStyle(isLiveAnyMode ? SlesdraftsTheme.green : SlesdraftsTheme.textSecondary)
-
-                Spacer()
-
-                Text("\(viewModel.referenceCount) \(english ? "refs" : "Muster")")
-                    .font(.system(size: 11, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(SlesdraftsTheme.textMuted)
-            }
-
-            // 1-Tap Broadcast Trigger Button + Floating PiP Window Button
-            HStack(spacing: 10) {
-                ZStack {
-                    HStack(spacing: 8) {
-                        Image(systemName: viewModel.isSlengineBroadcastActive ? "record.circle.fill" : "dot.radiowaves.left.and.right")
-                            .font(.system(size: 16, weight: .bold))
-                        Text(viewModel.isSlengineBroadcastActive
-                             ? (english ? "Stop Live" : "Live stoppen")
-                             : (english ? "Start Live" : "Live starten"))
-                            .font(.system(size: 15, weight: .bold))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(viewModel.isSlengineBroadcastActive ? SlesdraftsTheme.textPrimary : Color.black)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 50)
-                    .background(viewModel.isSlengineBroadcastActive ? SlesdraftsTheme.surfaceElevated : SlesdraftsTheme.textPrimary)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(viewModel.isSlengineBroadcastActive ? SlesdraftsTheme.green.opacity(0.6) : Color.clear, lineWidth: 1)
-                    )
-
-                    ReplayKitBroadcastButtonOverlay(preferredExtension: viewModel.broadcastExtensionBundleID)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 50)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-
-                Button {
-                    pipController.togglePiP()
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: pipController.isPiPActive ? "pip.exit" : "pip.enter")
-                            .font(.system(size: 15, weight: .bold))
-                        Text(pipController.isPiPActive
-                             ? (english ? "Close PiP" : "Schließen")
-                             : (english ? "Floating" : "Schwebend"))
-                            .font(.system(size: 15, weight: .bold))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(pipController.isPiPActive ? Color.black : SlesdraftsTheme.textPrimary)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 50)
-                    .background(pipController.isPiPActive ? SlesdraftsTheme.green : SlesdraftsTheme.surfaceElevated)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(pipController.isPiPActive ? Color.clear : SlesdraftsTheme.hairlineStrong, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-
-            // Standard vs Compact PiP Layout Toggle
-            HStack(spacing: 8) {
-                Text(english ? "OVERLAY SIZE" : "OVERLAY-GRÖSSE")
-                    .font(.system(size: 10, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundStyle(SlesdraftsTheme.textMuted)
-                Spacer()
-                HStack(spacing: 2) {
-                    pipSizePill(title: english ? "Full" : "Voll", selected: !pipController.isCompactMode) {
-                        pipController.isCompactMode = false
-                    }
-                    pipSizePill(title: english ? "Compact" : "Kompakt", selected: pipController.isCompactMode) {
-                        pipController.isCompactMode = true
-                    }
-                }
-                .padding(2)
-                .background(SlesdraftsTheme.surfaceElevated)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(SlesdraftsTheme.hairline, lineWidth: 1))
-            }
-
-            // Live Mini-HUD Preview (800×540 Full or 800×310 Compact + required on-screen host for AVPictureInPictureController)
-            PiPDisplayLayerHostView(displayLayer: pipController.displayLayer)
-                .aspectRatio(pipController.isCompactMode ? (800.0 / 310.0) : (800.0 / 540.0), contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .frame(maxHeight: pipController.isCompactMode ? 155 : 245)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(SlesdraftsTheme.hairline, lineWidth: 1)
-                )
-                .animation(.easeOut(duration: 0.2), value: pipController.isCompactMode)
-
-            if let liveStatus = viewModel.liveBridgeStatus, !liveStatus.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "waveform.path.ecg")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(SlesdraftsTheme.green)
-                        Text(liveStatus)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(SlesdraftsTheme.textSecondary)
-                            .lineLimit(1)
-                    }
-                    if let diag = viewModel.liveDiagnosticText, !diag.isEmpty {
-                        Text(diag)
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(SlesdraftsTheme.textMuted)
-                            .lineLimit(1)
-                    }
-                }
-            } else {
-                Text(english
-                     ? "1. Tap \"Start Live\" · 2. Tap \"Floating\" — works over your own Brawl Stars AND while watching a friend's Discord stream (landscape & portrait)."
-                     : "1. „Live starten“ → Übertragung starten · 2. „Schwebend“ tippen — erkennt dein eigenes Brawl Stars UND fremde Discord-Streams (Quer- & Hochformat).")
-                    .font(.system(size: 12))
-                    .foregroundStyle(SlesdraftsTheme.textSecondary)
+    @ViewBuilder private var details: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(displayedRelayAddress).font(.sles(13, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).lineLimit(1).minimumScaleFactor(0.7)
+                Text(relayStatusLine)
+                    .font(.sles(12))
+                    .foregroundStyle(wifiRelay.isReceivingFrames ? SlesdraftsTheme.green : SlesdraftsTheme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
-            Divider()
-                .background(SlesdraftsTheme.hairline)
-
-            // ── DISCORD STREAM COMPATIBILITY MODES ──
-            VStack(alignment: .leading, spacing: 10) {
-                Text(english ? "DISCORD STREAM COMPATIBILITY" : "GLEICHZEITIG MIT DISCORD STREAMEN")
-                    .font(.system(size: 10, weight: .bold))
-                    .tracking(0.9)
-                    .foregroundStyle(SlesdraftsTheme.textMuted)
-
-                // Mode 1: iPad Discord Mode (No PC needed — Discord owns ReplayKit, Slengine watches screenshots in background)
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle(isOn: Binding(
-                        get: { viewModel.isDiscordModeEnabled },
-                        set: { viewModel.setDiscordMode($0) }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(english ? "iPad Discord Mode (Auto-Screenshot)" : "iPad Discord-Modus (Auto-Screenshot)")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(SlesdraftsTheme.textPrimary)
-                            Text(english
-                                 ? "Stream via Discord on iPad + keep PiP open. Take 1 quick screenshot per pick."
-                                 : "Discord streamt normal auf dem iPad + PiP bleibt offen. Pro Zug 1 Screenshot.")
-                                .font(.system(size: 11))
-                                .foregroundStyle(SlesdraftsTheme.textSecondary)
-                        }
-                    }
-                    .tint(SlesdraftsTheme.green)
-
-                    if viewModel.isDiscordModeEnabled {
-                        if screenshotWatcher.authStatus == .denied || screenshotWatcher.authStatus == .restricted {
-                            HStack(spacing: 8) {
-                                Text(english
-                                     ? "Allow Photos access in Settings for automatic screenshot detection."
-                                     : "Bitte Foto-Zugriff in den iPad-Einstellungen erlauben.")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(SlesdraftsTheme.yellow)
-                                Spacer()
-                                Button(english ? "Settings" : "Öffnen") {
-                                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                                        UIApplication.shared.open(url)
-                                    }
-                                }
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(Color.black)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(SlesdraftsTheme.textPrimary)
-                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            }
-                        } else {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(SlesdraftsTheme.green)
-                                    .frame(width: 6, height: 6)
-                                Text(english
-                                     ? "Active · Tip: Use AssistiveTouch 1-Tap or Apple Pencil corner swipe for instant screenshots."
-                                     : "Aktiv · Tipp: AssistiveTouch 1-Tap oder Apple Pencil aus der Ecke für 1-Sek-Screenshots.")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(SlesdraftsTheme.green)
-                            }
-                        }
-                    }
-                }
-                .padding(10)
-                .background(SlesdraftsTheme.surfaceElevated)
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(viewModel.isDiscordModeEnabled ? SlesdraftsTheme.green.opacity(0.45) : SlesdraftsTheme.hairline, lineWidth: 1)
-                )
-
-                // Mode 2: PC Wi-Fi Stream Relay (100% live without screenshots — stream iPad to PC Browser -> Discord on PC)
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle(isOn: Binding(
-                        get: { viewModel.isWiFiRelayEnabled },
-                        set: { viewModel.setWiFiRelay($0) }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(english ? "PC Wi-Fi Stream Relay (100% Live)" : "PC WLAN-Stream-Relay (100% Live)")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(SlesdraftsTheme.textPrimary)
-                            Text(english
-                                 ? "Slengine stays 100% live on iPad and sends your screen to a PC browser tab for Discord."
-                                 : "Slengine bleibt 100% live & sendet dein iPad-Bild an den PC-Browser für Discord.")
-                                .font(.system(size: 11))
-                                .foregroundStyle(SlesdraftsTheme.textSecondary)
-                        }
-                    }
-                    .tint(SlesdraftsTheme.blue)
-
-                    if viewModel.isWiFiRelayEnabled {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(wifiRelay.isRunning ? SlesdraftsTheme.green : SlesdraftsTheme.yellow)
-                                    .frame(width: 7, height: 7)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(displayedRelayAddress)
-                                        .font(.system(size: 12, weight: .heavy, design: .monospaced))
-                                        .foregroundStyle(SlesdraftsTheme.blue)
-                                        .lineLimit(1)
-
-                                    Text(relayStatusLine)
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .foregroundStyle(wifiRelay.isReceivingFrames ? SlesdraftsTheme.green : SlesdraftsTheme.textMuted)
-                                }
-
-                                Spacer(minLength: 4)
-
-                                if wifiRelay.streamURLString != nil {
-                                    Button {
-                                        revealRelayIP.toggle()
-                                    } label: {
-                                        Image(systemName: revealRelayIP ? "eye.slash" : "eye")
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .foregroundStyle(SlesdraftsTheme.textSecondary)
-                                            .frame(width: 28, height: 28)
-                                            .background(SlesdraftsTheme.surface)
-                                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-
-                                if let directURL = wifiRelay.streamURLString {
-                                    Button {
-                                        UIPasteboard.general.string = directURL
-                                        copiedRelayURL = true
-                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                                            copiedRelayURL = false
-                                        }
-                                    } label: {
-                                        Text(copiedRelayURL ? (english ? "Copied" : "Kopiert") : (english ? "Copy Link" : "Link kopieren"))
-                                            .font(.system(size: 11.5, weight: .bold))
-                                            .foregroundStyle(Color.black)
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 6)
-                                            .background(SlesdraftsTheme.textPrimary)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-
-                            // Quality profile (`30 FPS Flüssig` vs `HD Scharf`) + 1-Tap `/obs` link (zero UI/URL bar!)
-                            HStack(spacing: 6) {
-                                ForEach(RelayQualityProfile.allCases) { prof in
-                                    let isSel = wifiRelay.qualityProfile == prof
-                                    Button {
-                                        wifiRelay.qualityProfile = prof
-                                    } label: {
-                                        Text(prof.title(english: english))
-                                            .font(.system(size: 10.5, weight: .bold))
-                                            .foregroundStyle(isSel ? Color.black : SlesdraftsTheme.textSecondary)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(isSel ? SlesdraftsTheme.textPrimary : SlesdraftsTheme.surface)
-                                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-
-                                Spacer(minLength: 4)
-
-                                if let obsURL = wifiRelay.obsURLString {
-                                    Button {
-                                        UIPasteboard.general.string = obsURL
-                                        copiedOBSURL = true
-                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                                            copiedOBSURL = false
-                                        }
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Text(copiedOBSURL ? "OBS" : "OBS-Link")
-                                            if copiedOBSURL {
-                                                KlarGlyphIcon(glyph: .check, size: 9, color: SlesdraftsTheme.green)
-                                            }
-                                        }
-                                            .font(.system(size: 10.5, weight: .bold))
-                                            .foregroundStyle(SlesdraftsTheme.textPrimary)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(SlesdraftsTheme.surface)
-                                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                    .stroke(SlesdraftsTheme.hairline, lineWidth: 1)
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-
-                            if let err = wifiRelay.lastErrorMessage, !err.isEmpty {
-                                HStack(spacing: 8) {
-                                    Text(err)
-                                        .font(.system(size: 10.5, weight: .medium))
-                                        .foregroundStyle(SlesdraftsTheme.yellow)
-                                        .lineLimit(2)
-                                    Spacer()
-                                    Button(english ? "Restart" : "Neu starten") {
-                                        wifiRelay.restart()
-                                    }
-                                    .font(.system(size: 10.5, weight: .bold))
-                                    .foregroundStyle(Color.black)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(SlesdraftsTheme.yellow)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                        .padding(.top, 2)
-                    }
-                }
-                .padding(10)
-                .background(SlesdraftsTheme.surfaceElevated)
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(viewModel.isWiFiRelayEnabled ? SlesdraftsTheme.blue.opacity(0.45) : SlesdraftsTheme.hairline, lineWidth: 1)
-                )
-            }
-
-            if viewModel.notificationStatus == .denied {
-                HStack(spacing: 10) {
-                    Image(systemName: "bell.slash.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(SlesdraftsTheme.yellow)
-
-                    Text(english
-                         ? "Notifications disabled – enable in Settings for optional banners."
-                         : "Mitteilungen deaktiviert – optional für zusätzliche Banner in den Einstellungen aktivieren.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(SlesdraftsTheme.textPrimary)
-
-                    Spacer(minLength: 4)
-
-                    Button(english ? "Open" : "Öffnen") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    }
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(Color.black)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(SlesdraftsTheme.textPrimary)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .padding(10)
-                .background(SlesdraftsTheme.surfaceElevated)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(SlesdraftsTheme.yellow.opacity(0.35), lineWidth: 1)
-                )
+            Spacer(minLength: 0)
+            if wifiRelay.streamURLString != nil {
+                small(revealRelayIP ? (en ? L("Hide") : "Verbergen") : (en ? L("Show") : "Zeigen")) { revealRelayIP.toggle() }
             }
         }
-        .slesCard()
+        HStack(spacing: 8) {
+            if let url = wifiRelay.streamURLString { copyButton(en ? L("Copy link") : "Link kopieren", url) }
+            if let url = wifiRelay.obsURLString { copyButton("OBS-Link", url) }
+        }
+        SlesSegmented(
+            options: RelayQualityProfile.allCases.map { $0.title(english: en) },
+            selected: RelayQualityProfile.allCases.firstIndex(of: wifiRelay.qualityProfile) ?? 0,
+            height: 38
+        ) { wifiRelay.qualityProfile = RelayQualityProfile.allCases[$0] }
+        if let err = wifiRelay.lastErrorMessage, !err.isEmpty {
+            HStack(spacing: 8) {
+                GlyphIcon(glyph: .warn, size: 14, color: SlesdraftsTheme.yellow)
+                Text(err).font(.sles(12.5)).foregroundStyle(SlesdraftsTheme.textSecondary).lineLimit(2)
+                Spacer(minLength: 0)
+                small(en ? L("Restart") : "Neu starten") { wifiRelay.restart() }
+            }
+        }
     }
 
-    private var displayedRelayAddress: String {
-        guard let raw = wifiRelay.streamURLString else {
-            return english ? "Connect iPad to Wi-Fi …" : "iPad mit WLAN verbinden …"
-        }
-        if revealRelayIP { return raw }
-        return "http://•••.•••.•••.•••:\(LiveBridgeConfig.relayPort)"
+    private func small(_ text: String, _ action: @escaping () -> Void) -> some View {
+        Button(text, action: action).font(.sles(13, .bold)).foregroundStyle(SlesdraftsTheme.textPrimary).buttonStyle(.plain)
     }
 
-    private var relayStatusLine: String {
-        if !wifiRelay.isRunning {
-            return english ? "Starting server on port \(LiveBridgeConfig.relayPort) …" : "Starte Server auf Port \(LiveBridgeConfig.relayPort) …"
-        }
-        if wifiRelay.viewerCount > 0 && wifiRelay.isReceivingFrames {
-            let fpsTxt = wifiRelay.currentFPS > 0 ? " · \(wifiRelay.currentFPS) FPS" : ""
-            return english ? "Live streaming to \(wifiRelay.viewerCount) PC\(fpsTxt)" : "Überträgt live an \(wifiRelay.viewerCount) PC\(fpsTxt)"
-        }
-        if wifiRelay.isReceivingFrames {
-            let fpsTxt = wifiRelay.currentFPS > 0 ? " (\(wifiRelay.currentFPS) FPS)" : ""
-            return english ? "Stream ready\(fpsTxt) · Open copied link on PC" : "Stream bereit\(fpsTxt) · Link im PC-Browser öffnen"
-        }
-        if wifiRelay.viewerCount > 0 {
-            return english ? "PC connected · Tap \"Start Live\" on iPad" : "PC verbunden · Jetzt „Live starten“ tippen"
-        }
-        return english ? "Server ready (Port \(LiveBridgeConfig.relayPort)) · Same Wi-Fi required" : "Server bereit (Port \(LiveBridgeConfig.relayPort)) · Selbes WLAN nötig"
-    }
-
-    private func pipSizePill(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(selected ? Color.black : SlesdraftsTheme.textSecondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(selected ? SlesdraftsTheme.textPrimary : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    private func copyButton(_ title: String, _ url: String) -> some View {
+        Button {
+            UIPasteboard.general.string = url
+            copied = url
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { if copied == url { copied = "" } }
+        } label: {
+            ActionLabel(text: copied == url ? (en ? L("Copied") : "Kopiert") : title, glyph: copied == url ? .check : nil, height: 40)
         }
         .buttonStyle(.plain)
     }
 
-    private var statusHeaderText: String {
-        if viewModel.isSlengineBroadcastActive {
-            return english ? "LIVE RECOGNITION ACTIVE" : "LIVE-ERKENNUNG AKTIV"
+    private var displayedRelayAddress: String {
+        guard let raw = wifiRelay.streamURLString else { return en ? L("Connect to Wi-Fi") : "Mit WLAN verbinden" }
+        return revealRelayIP ? raw : "http://•••.•••.•••.•••:\(LiveBridgeConfig.relayPort)"
+    }
+
+    private var relayStatusLine: String {
+        if !wifiRelay.isRunning { return en ? L("Starting …") : "Startet …" }
+        let fps = wifiRelay.currentFPS > 0 ? " · \(wifiRelay.currentFPS) FPS" : ""
+        if wifiRelay.viewerCount > 0 && wifiRelay.isReceivingFrames {
+            return en ? L("Sending to \(wifiRelay.viewerCount) PC\(fps)") : "Sendet an \(wifiRelay.viewerCount) PC\(fps)"
         }
-        if viewModel.isDiscordModeEnabled {
-            return english ? "IPAD DISCORD MODE ACTIVE" : "IPAD DISCORD-MODUS AKTIV"
-        }
-        return english ? "LIVE RECOGNITION & FLOATING WINDOW" : "LIVE-ERKENNUNG & SCHWEBENDES FENSTER"
+        if wifiRelay.isReceivingFrames { return (en ? L("Ready, open the link on the PC") : "Bereit, Link am PC öffnen") + fps }
+        if wifiRelay.viewerCount > 0 { return en ? L("PC connected · now start live") : "PC verbunden · jetzt „Live starten“" }
+        return en ? L("Ready · same Wi-Fi needed") : "Bereit · gleiches WLAN nötig"
     }
 }

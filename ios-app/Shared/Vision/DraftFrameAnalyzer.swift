@@ -1,65 +1,12 @@
 import CoreGraphics
 import Foundation
 
-/// Game rectangle detected inside the video/screenshot frame (in frame pixel coordinates).
-struct GameRect {
-    let x: Double
-    let y: Double
-    let w: Double
-    let h: Double
-    let isWidePhone: Bool
-    let isExactRedBlock: Bool
-
-    func normalized(frameWidth: Int, frameHeight: Int) -> CGRect {
-        let fw = max(1.0, Double(frameWidth))
-        let fh = max(1.0, Double(frameHeight))
-        return CGRect(x: x / fw, y: y / fh, width: w / fw, height: h / fh)
-    }
-}
-
 /// Anchor refinement computed from the 3 red opponent boxes (`anker` in `live-kern.js`).
 struct DraftAnchor {
     let ax: Double
     let bx: Double
     let ay: Double
     let by: Double
-}
-
-struct SlotReading {
-    let isEmpty: Bool
-    let isLocked: Bool
-    let teamColorRatio: Double
-    let greenRatio: Double
-    let matchedKey: String?
-    let matchScore: Float
-    let centerVector: [Float]
-}
-
-struct BanReading {
-    let isEmpty: Bool
-    let isLocked: Bool
-    let redBadgeRatio: Double
-    let matchedKey: String?
-    let matchScore: Float
-    let centerVector: [Float]
-}
-
-struct FrameAnalysisResult {
-    let gameRect: GameRect?
-    let isDraftScreen: Bool
-    let isBanPhase: Bool
-    let isPickPhase: Bool
-    let picks: [SlotReading]               // 0..2 = Blue (own team), 3..5 = Red (opponent)
-    let bans: [BanReading]                 // 0..2 = Blue bans, 3..5 = Red bans
-    let detectedFirstPick: TeamColor?      // From banZiffer, pickZiffer, or 1st locked pick
-    let detectedTurnTeam: TeamColor?       // Who is currently picking
-    let modeColorHint: String?             // From lvModusFarbe on the map header box
-    let mapHeaderNormalizedRect: CGRect?   // Top-left 0...1 rect in the full frame for Vision OCR
-    var blueNameNormalizedRects: [CGRect] = [] // 3 Blue-row player-name strips for automatic own-slot OCR!
-    var mapTextVectors: [[Float]] = []     // 480-dim `schrift()` map-title vectors for instant `bs-live-muster` m/m2 match
-    var mapNameMatch: ReferenceMatch?      // Map name read letter by letter (`MapNameMatcher`), nil = uncertain
-    var diagnosticSummary: String = ""
-    var isTransientFlash: Bool = false   // True during ~1s bright whiteout/transition flashes -> freeze state cleanly!
 }
 
 /// Exact Swift port of `quelle/ld/live-kern.js` (Build 658) + `lvModusFarbe` (Build 651).
@@ -558,16 +505,20 @@ final class DraftFrameAnalyzer {
         let ratio = h / w
 
         guard abs(ratio - ar) < 0.10 * ar else { return nil }
-        let rh = min(h, w * ar)
+        // The game scales by width; on flat screens the lower part is cut off, never squeezed.
+        let rh = w * ar
         let px = frame.pixels
         var matchedTotal = 0
         var matchedBlue = 0
         var matchedRed = 0
+        var visible = 0, visibleBlue = 0, visibleRed = 0
 
         for p in Self.proben {
             let x = Int((p.0 / Self.refW * w).rounded())
             let y = Int((p.1 / Self.refH * rh).rounded())
             guard x >= 0 && y >= 0 && x < frame.width && y < frame.height else { continue }
+            visible += 1
+            if p.2 == "b" { visibleBlue += 1 } else if p.2 == "r" { visibleRed += 1 }
             if Self.probeMatches(px, w: frame.width, x: x, y: y, expected: p.2) {
                 matchedTotal += 1
                 if p.2 == "b" { matchedBlue += 1 }
@@ -575,7 +526,10 @@ final class DraftFrameAnalyzer {
             }
         }
 
-        if matchedTotal >= 5 && matchedBlue >= 2 && matchedRed >= 2 {
+        // A window over the lower blue rows leaves one blue probe: then every visible red and black one must fit.
+        let windowOverBlue = matchedBlue >= 1 && visibleRed >= 3
+            && matchedTotal - matchedBlue == visible - visibleBlue
+        if (matchedTotal >= 5 && matchedBlue >= 2 && matchedRed >= 2) || windowOverBlue {
             return GameRect(x: 0, y: 0, w: w, h: rh, isWidePhone: false, isExactRedBlock: false)
         }
         return nil
@@ -1344,6 +1298,7 @@ final class DraftFrameAnalyzer {
 
             let banDetail = slotColorStdDev(frame: frame, x0: X(r0.0 + 6), y0: Y(r0.1 + 6), x1: X(r0.2 - 6), y1: Y(r0.3 - 6))
             var isEmpty = !hasSym
+            var isPlainField = false
             // In Pick Phase, only read bans with a confirmed 🚫 badge (`live-kern.js` line 366: `f.leer = !f.sym`)
             // so empty red ban slots never turn into ghost Nita bans!
             if !hasSym && isBanPhase {
@@ -1368,6 +1323,7 @@ final class DraftFrameAnalyzer {
                 }
                 let iconRatio = t > 0 ? Double(c) / Double(t) : 0
                 let hasIcon = iconRatio > 0.34 && banDetail >= 23.0
+                isPlainField = t > 0 && iconRatio <= 0.34
                 isEmpty = !hasIcon
             }
 
@@ -1427,7 +1383,8 @@ final class DraftFrameAnalyzer {
                     redBadgeRatio: syRatio,
                     matchedKey: matchedKey,
                     matchScore: matchScore,
-                    centerVector: centerVec
+                    centerVector: centerVec,
+                    isPlainField: isPlainField
                 )
             )
         }
@@ -1464,7 +1421,8 @@ final class DraftFrameAnalyzer {
                 blueNameNormalizedRects: blueNameRects,
                 mapTextVectors: mapTextVectors,
                 mapNameMatch: mapNameMatch,
-                diagnosticSummary: "\(layoutTag) \(w)×\(h) · Ban-Phase · Bans:\(banMatchedCount)/6 · R:\(rotN) B:\(blauN)"
+                diagnosticSummary: "\(layoutTag) \(w)×\(h) · Ban-Phase · Bans:\(banMatchedCount)/6 · R:\(rotN) B:\(blauN)",
+                hasBanHeader: banKopf
             )
         }
 
@@ -1906,6 +1864,7 @@ final class DraftFrameAnalyzer {
         let ys = max(0, Int(Y(32).rounded())), ye = min(h, Int(Y(100).rounded()))
         let xs = max(0, Int(X(12).rounded())), xe = min(w, Int(X(560).rounded()))
         var t = 0, ge = 0, sc = 0
+        var yellowAt = Set<Int>()
         var y = ys
         while y < ye {
             var x = xs
@@ -1915,6 +1874,7 @@ final class DraftFrameAnalyzer {
                 t += 1
                 if r0 > 200 && g0 > 150 && b0 < 90 && r0 - b0 > 130 {
                     ge += 1
+                    yellowAt.insert((x - xs) * 11 / max(1, xe - xs))
                 } else if min(r0, min(g0, b0)) > 215 || (r0 > 200 && g0 < 90 && b0 < 90) {
                     sc += 1
                 }
@@ -1923,7 +1883,8 @@ final class DraftFrameAnalyzer {
             y += 2
         }
         guard t > 0 else { return (0, 0) }
-        return (Double(ge) / Double(t), Double(sc) / Double(t))
+        // "BAN A BRAWLER" is long; a yellow emoji in the name of a player is not.
+        return (yellowAt.count >= 4 ? Double(ge) / Double(t) : 0, Double(sc) / Double(t))
     }
 
     /// Exact port of `banZiffer` (Build 639) for First Pick detection during Ban Phase.

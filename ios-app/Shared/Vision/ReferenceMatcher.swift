@@ -20,12 +20,6 @@ private struct ReferenceMatrix {
     }
 }
 
-struct ReferenceMatch {
-    let key: String
-    let score: Float
-    let secondScore: Float
-}
-
 private struct SleRefJSON: Decodable {
     let v: Int
     let p: [SleRefEntry]

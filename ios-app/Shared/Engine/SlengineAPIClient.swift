@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking // Linux, for the tests
+#endif
 
 enum SlengineAPIError: LocalizedError {
     case invalidURL
@@ -32,6 +35,9 @@ final class SlengineAPIClient {
     private static let engineEndpoint = URL(string: "https://slesdrafts.com/.netlify/functions/bs-slengine")!
     private static let skeletonURL = URL(string: "https://slesdrafts.com/.netlify/functions/bs-slengine?skelett=1")!
     private static let banPlansURL = URL(string: "https://slesdrafts.com/assets/ban-plaene.json")!
+    /// Fresher weekly ban plans from the server (same source as the website); static file is the fallback.
+    private static let serverBanPlansURL = URL(string: "https://slesdrafts.com/.netlify/functions/bs-live-muster?banplan=1")!
+    private struct ServerBanPlans: Decodable { let plan: BanPlansFile? }
 
     private let session: URLSession
     private let lock = NSLock()
@@ -48,7 +54,9 @@ final class SlengineAPIClient {
         config.timeoutIntervalForResource = 10
         config.httpMaximumConnectionsPerHost = 4
         config.httpShouldUsePipelining = true
+        #if !os(Linux)
         config.waitsForConnectivity = false
+        #endif
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         self.session = URLSession(configuration: config)
@@ -96,14 +104,18 @@ final class SlengineAPIClient {
     func loadBanPlansIfNeeded() async {
         if isBanPlansFresh() { return }
 
-        do {
-            let (data, response) = try await session.data(for: SlesdraftsApp.request(Self.banPlansURL))
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return }
-            let decoded = try JSONDecoder().decode(BanPlansFile.self, from: data)
-            storeBanPlans(decoded.p)
-        } catch {
-            // Non-fatal
-        }
+        // As on the website: the plan on the server and the one of the last build, the newer one counts.
+        async let onServer = fetchBanPlans(URLRequest(url: Self.serverBanPlansURL))
+        async let inBuild = fetchBanPlans(SlesdraftsApp.request(Self.banPlansURL))
+        let files = await [onServer, inBuild].compactMap { $0 }.filter { !$0.p.isEmpty }
+        if let newest = files.max(by: { ($0.erstellt ?? "") < ($1.erstellt ?? "") }) { storeBanPlans(newest.p) }
+    }
+
+    /// The server wraps the file in "plan".
+    private func fetchBanPlans(_ request: URLRequest) async -> BanPlansFile? {
+        guard let (data, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+        return (try? JSONDecoder().decode(ServerBanPlans.self, from: data))?.plan ?? (try? JSONDecoder().decode(BanPlansFile.self, from: data))
     }
 
     private func banRecommendations(for draft: DraftSnapshot, english: Bool) -> [BanRecommendation] {
@@ -115,7 +127,7 @@ final class SlengineAPIClient {
         let sidePlan = (draft.firstPick == .blue) ? entry.a : entry.b
         guard let sidePlan else { return [] }
 
-        let alreadyBanned = Set(draft.bans)
+        let alreadyBanned = Set(draft.bans.map { BrawlerCatalog.canonicalKey($0) })
         var results: [BanRecommendation] = []
         let combined = sidePlan.plan + (sidePlan.einz ?? [])
         var seen = Set<String>()
@@ -150,7 +162,8 @@ final class SlengineAPIClient {
         p11Keys: Set<String> = [],
         favoriteKeys: Set<String> = []
     ) async throws -> SlengineEvaluation {
-        let cacheKey = evalCacheKey(draft: draft, settings: settings, p11Keys: p11Keys, favoriteKeys: favoriteKeys)
+        let pool = PickPool.applies(to: draft) ? PickPool.of(settings, p11Keys: p11Keys, favoriteKeys: favoriteKeys) : nil
+        let cacheKey = evalCacheKey(draft: draft, settings: settings, pool: pool)
         if let cached = lookupEvalCache(key: cacheKey) {
             return cached
         }
@@ -164,7 +177,27 @@ final class SlengineAPIClient {
         let activeTeam = draft.currentTurnTeam
         let activeSide: String = (activeTeam == .red) ? "b" : "a"
         // POST is reserved for slesdrafts.com (origin check since Build 745), so the apps use the open GET API.
-        let json = try await fetchEngine(draft: draft, settings: settings, side: activeSide, limit: 40, full: true)
+        let json = try await fetchEngine(draft: draft, settings: settings, side: activeSide, limit: 40, full: true, alsoRate: pool?.askFor ?? [])
+        let evaluation = parse(
+            json: json, draft: draft, settings: settings, p11Keys: p11Keys, favoriteKeys: favoriteKeys,
+            latencyMs: Int((Date().timeIntervalSince(start) * 1000.0).rounded())
+        )
+        // Without the ban plans (no connection for a moment) the answer is not kept: the next look asks again.
+        if draft.phase != .ban || !evaluation.banRecommendations.isEmpty { storeEvalCache(key: cacheKey, evaluation: evaluation) }
+        return evaluation
+    }
+
+    /// Turns one server answer into an evaluation, without any network access.
+    func parse(
+        json: [String: Any],
+        draft: DraftSnapshot,
+        settings: SlengineSettings = SlengineSettings(),
+        p11Keys: Set<String> = [],
+        favoriteKeys: Set<String> = [],
+        latencyMs: Int = 0
+    ) -> SlengineEvaluation {
+        let activeTeam = draft.currentTurnTeam
+        let activeSide: String = (activeTeam == .red) ? "b" : "a"
         let blueWinChance = Self.number(json["chance"]) ?? 0.5
         let confidence = extractConfidence(json["sicher"].map { ["v": $0] })
         let zuegeEntry: [String: Any]? = draft.totalPicks < 6 ? ["v": json["vorschlaege"] ?? [Any]()] : nil
@@ -176,11 +209,13 @@ final class SlengineAPIClient {
             var picks: [PickRecommendation] = []
             var p11LostPoints: Double?
             var p11SkippedBest: String?
+            let pool = PickPool.applies(to: draft) ? PickPool.of(settings, p11Keys: p11Keys, favoriteKeys: favoriteKeys) : nil
+            var poolMissed = false
             if let zEntry = zuegeEntry {
                 let usedKeys = Set((draft.bluePicks + draft.redPicks + draft.bans).map { BrawlerCatalog.canonicalKey($0) })
                 let extracted = extractRecommendations(
                     from: zEntry,
-                    limit: 60,
+                    limit: 100,
                     activeSide: activeSide,
                     isDoublePick: draft.isDoublePickTurn,
                     usedKeys: usedKeys
@@ -188,37 +223,21 @@ final class SlengineAPIClient {
                 let fullMetaExtracted = extracted.recs
                 var allExtracted = fullMetaExtracted
 
-                // Turn-aware personal pool filtering (`Nur P11` and/or `Favoriten`):
-                // - When `myBlueSlot` is recognized via connected account name OCR (or set manually),
-                //   ONLY filter when it's ACTUALLY YOUR OWN pick turn (teammates & enemies stay full Meta!).
-                // - When `myBlueSlot == nil`, apply on Blue turns (backwards-compatible for manual drafting).
-                let wantP11 = settings.onlyPower11 && !p11Keys.isEmpty
-                let wantFav = settings.onlyFavorites && !favoriteKeys.isEmpty
-                let isPersonalTurn = (activeTeam == .blue) && (draft.myBlueSlot == nil || draft.isMyOwnPickTurn)
-
-                if (wantP11 || wantFav) && isPersonalTurn {
-                    let allowedPool: Set<String>
-                    if wantP11 && wantFav {
-                        let inter = p11Keys.intersection(favoriteKeys)
-                        allowedPool = inter.isEmpty ? favoriteKeys : inter
-                    } else if wantFav {
-                        allowedPool = favoriteKeys
-                    } else {
-                        allowedPool = p11Keys
-                    }
-
-                    let overallBest = fullMetaExtracted.first
-                    let filteredOnly = fullMetaExtracted.filter { allowedPool.contains(BrawlerCatalog.canonicalKey($0.key)) }
-                    if let bestAny = overallBest, let bestFiltered = filteredOnly.first, bestAny.key != bestFiltered.key {
-                        let diff = max(0.0, (bestAny.winChance - bestFiltered.winChance) * 100.0)
-                        if diff >= 0.3 {
-                            p11LostPoints = diff
-                            p11SkippedBest = bestAny.displayName
+                if let pool {
+                    let own = fullMetaExtracted.filter { pool.keys.contains(BrawlerCatalog.canonicalKey($0.key)) }
+                    if let first = own.first {
+                        allExtracted = own
+                        if let best = fullMetaExtracted.first, best.key != first.key {
+                            let diff = max(0.0, (best.shownChance - first.shownChance) * 100.0)
+                            if diff >= 0.3 {
+                                p11LostPoints = diff
+                                p11SkippedBest = best.displayName
+                            }
                         }
+                    } else {
+                        // Nothing in the window would leave the player alone while the timer runs: best of all, clearly marked.
+                        poolMissed = !fullMetaExtracted.isEmpty
                     }
-                    // Strictly suggest ONLY brawlers from the player's chosen P11 / Favorites pool for YOUR pick,
-                    // never silently fall back to the full meta (that showed non-P11 brawlers under "P11").
-                    allExtracted = filteredOnly
                 }
 
                 // Official `lvPaare` Duo-Pick deduplication & partner pairing for Picks 2+3 and Picks 4+5!
@@ -227,7 +246,7 @@ final class SlengineAPIClient {
                 if draft.isDoublePickTurn, let turnTeam = activeTeam {
                     let teamPicks = (turnTeam == .blue) ? draft.bluePicks : draft.redPicks
                     let isFPTeam = (turnTeam == draft.firstPick)
-                    let partnerPool = (isPersonalTurn && (wantP11 || wantFav) && draft.myBlueSlot != nil)
+                    let partnerPool = (pool != nil && draft.myBlueSlot != nil)
                         ? fullMetaExtracted
                         : allExtracted
                     allExtracted = Self.buildDuoPairs(
@@ -248,13 +267,11 @@ final class SlengineAPIClient {
                 matchups = nil
             }
 
-            // Reasons, counters and last-pick danger came from POST-only calls; the GET API does not offer them.
             let topAdvantage: AdvantageBreakdown? = nil
 
             let banRecs = draft.phase == .ban ? banRecommendations(for: draft, english: settings.english) : []
-            let ms = Int((Date().timeIntervalSince(start) * 1000.0).rounded())
 
-            let evaluation = SlengineEvaluation(
+            return SlengineEvaluation(
                 mapKey: draft.mapKey,
                 mapName: draft.mapName,
                 modeKey: draft.modeKey,
@@ -267,25 +284,24 @@ final class SlengineAPIClient {
                 banRecommendations: banRecs,
                 topAdvantage: topAdvantage,
                 matchups: matchups,
-                latencyMs: ms,
+                latencyMs: latencyMs,
                 p11LostWinPoints: p11LostPoints,
-                p11SkippedBestName: p11SkippedBest
+                p11SkippedBestName: p11SkippedBest,
+                pool: pool,
+                poolMissed: poolMissed
             )
-            storeEvalCache(key: cacheKey, evaluation: evaluation)
-            return evaluation
         }
     }
 
     private func evalCacheKey(
         draft: DraftSnapshot,
         settings: SlengineSettings,
-        p11Keys: Set<String>,
-        favoriteKeys: Set<String>
+        pool: PickPool?
     ) -> String {
         let fak = "\(settings.factors.map ? 1 : 0)\(settings.factors.con ? 1 : 0)\(settings.factors.syn ? 1 : 0)\(settings.factors.pick ? 1 : 0)\(settings.factors.ban ? 1 : 0)\(settings.factors.risk ? 1 : 0)"
-        let p11Sig = settings.onlyPower11 ? "\(p11Keys.count)" : "0"
-        let favSig = settings.onlyFavorites ? favoriteKeys.sorted().joined(separator: ",") : "0"
-        return "\(draft.changeSignature)|\(settings.model.rawValue)|\(settings.style.rawValue)|\(fak)|\(settings.rankBlue):\(settings.rankRed)|\(settings.english ? "en" : "de")|\(p11Sig)|\(favSig)"
+        // The list itself is part of the key: with its size alone, a newly upgraded brawler kept the old answer.
+        let poolSig = pool.map { "\($0.tag):\($0.keys.sorted().joined(separator: ","))" } ?? "-"
+        return "\(draft.changeSignature)|\(draft.myBlueSlot ?? -1)|\(settings.model.rawValue)|\(settings.style.rawValue)|\(fak)|\(settings.rankBlue):\(settings.rankRed)|\(settings.language)|\(poolSig)"
     }
 
     private func lookupEvalCache(key: String) -> SlengineEvaluation? {
@@ -391,7 +407,8 @@ final class SlengineAPIClient {
         settings: SlengineSettings,
         side: String,
         limit: Int,
-        full: Bool
+        full: Bool,
+        alsoRate: [String] = []
     ) async throws -> [String: Any] {
         guard var components = URLComponents(url: Self.engineEndpoint, resolvingAgainstBaseURL: false) else {
             throw SlengineAPIError.invalidURL
@@ -405,11 +422,13 @@ final class SlengineAPIClient {
             URLQueryItem(name: "n", value: String(max(1, min(40, limit)))),
             URLQueryItem(name: "modell", value: settings.model.rawValue),
             URLQueryItem(name: "stil", value: settings.style.rawValue),
-            URLQueryItem(name: "fak", value: fak)
+            URLQueryItem(name: "fak", value: fak),
+            URLQueryItem(name: "lang", value: settings.english ? "en" : "de")
         ]
         if settings.rankBlue > 0 { items.append(URLQueryItem(name: "ra", value: String(settings.rankBlue))) }
         if settings.rankRed > 0 { items.append(URLQueryItem(name: "rb", value: String(settings.rankRed))) }
         if full { items.append(URLQueryItem(name: "voll", value: "1")) }
+        if !alsoRate.isEmpty { items.append(URLQueryItem(name: "auch", value: alsoRate.joined(separator: ","))) }
         if !draft.bluePicks.isEmpty { items.append(URLQueryItem(name: "a", value: draft.bluePicks.joined(separator: ","))) }
         if !draft.redPicks.isEmpty { items.append(URLQueryItem(name: "b", value: draft.redPicks.joined(separator: ","))) }
         if !draft.bans.isEmpty { items.append(URLQueryItem(name: "bans", value: draft.bans.joined(separator: ","))) }
@@ -491,6 +510,18 @@ final class SlengineAPIClient {
                 partner = firstStep.key
             }
 
+            // Fields since website build 885; older answers fall back to `sieg`.
+            let after = Self.number(item[partner != nil ? "nachP" : "nach"])
+            let reasons: [PickReason] = ((item["gr"] as? [[String: Any]]) ?? []).compactMap { g in
+                guard let text = g["x"] as? String, (Self.number(g["p"]) ?? 0) == 1 else { return nil }
+                return PickReason(type: (g["t"] as? String) ?? "map", value: 0.01, text: text)
+            }
+            var danger: LastPickDanger?
+            if let g = item["gefahr"] as? [String: Any], let k = g["k"] as? String, let cost = Self.number(g["p"]) {
+                let counter = BrawlerCatalog.canonicalKey(k)
+                danger = LastPickDanger(counterKey: counter, counterName: BrawlerCatalog.displayName(for: counter), cost: cost)
+            }
+
             out.append(
                 PickRecommendation(
                     key: key,
@@ -499,10 +530,11 @@ final class SlengineAPIClient {
                     instantChance: min(0.99, max(0.01, jetzt)),
                     expectedLine: lineSteps,
                     gamesCount: n,
-                    reasons: [],
+                    reasons: reasons,
                     partnerKey: partner,
-                    counterRankGain: 0,
-                    lastPickDanger: nil
+                    counterRankGain: Int(Self.number(item["kt"]) ?? 0),
+                    lastPickDanger: danger,
+                    chanceAfter: after.map { min(0.99, max(0.01, $0)) }
                 )
             )
         }
@@ -559,6 +591,11 @@ final class SlengineAPIClient {
             if (counts[candidate.key] ?? 0) >= 2 || (counts[validPartner] ?? 0) >= 2 { continue }
             if result.isEmpty && teamHasThrower && isThrower(candidate.key) { continue }
 
+            // The server counted its own partner; with another one its number and line no longer fit.
+            if validPartner != rec.partnerKey {
+                candidate.chanceAfter = nil
+                candidate.expectedLine = []
+            }
             candidate.partnerKey = validPartner
             seenPairs.insert(pairSig)
             counts[candidate.key, default: 0] += 1
@@ -631,6 +668,7 @@ private struct SkeletonMap: Decodable {
 }
 
 private struct BanPlansFile: Decodable {
+    let erstellt: String?
     let p: [String: BanPlanMapEntry]
 }
 

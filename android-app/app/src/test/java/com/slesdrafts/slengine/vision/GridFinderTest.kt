@@ -19,7 +19,7 @@ class GridFinderTest {
     private fun areas(f: ArgbFrameBuffer) = DraftFrameAnalyzer().analyze(RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) }).areas!!
 
     /** Checked by eye against the portraits. In the pick phase only those that are not darkened. */
-    private val visible = mapOf(
+    internal val visible = mapOf(
         "ipad-pick-brawlball-centerstage-shellyban" to "8BIT ASH BARLEY BEA BELLE BIBI BO BONNIE BROCK BULL CARL COLETTE COLT DARRYL DYNAMIKE EDGAR ELPRIMO EMZ FRANK GALE GRIFF GROM GUS HANK JACKY JESSIE LARRYLAWRIE LOLA MAISIE MANDY MEEPLE NANI NITA PAM PEARL PENNY PIPER POCO RICO ROSA SAM SHADE STU TICK",
         "phone-wide-pick-brawlball-centerstage" to "BONNIE BUZZ EDGAR ELPRIMO EMZ FRANK GUS JANET LOU LUMI MAX MELODIE MICO MINA MORTIS SHADE SPIKE STARRNOVA",
         "tablet-pick-gemgrab-undermine" to "BIBI DRACO ELPRIMO",
@@ -40,6 +40,37 @@ class GridFinderTest {
             assertEquals(name, emptySet<String>(), out.map { it.key }.toSet() - there)
             assertTrue("$name: only ${out.size} of ${there.size}", out.size >= there.size * 0.9)
         }
+    }
+
+    /** The grid moved without us noticing: the mark lies on another brawler and has to go, whoever that is. */
+    @Test fun aMarkOnTheWrongBrawlerGoes() {
+        for ((name, names) in visible) {
+            val f = TestAssets.liveFrame("$name.jpg")
+            val a = areas(f)
+            val there = names.split(" ")
+            val finder = GridFinder(json)
+            repeat(4) { finder.find(f, a, there, emptyList()) }
+            val found = finder.find(f, a, there, emptyList())
+            val gone = all.filter { it !in there }
+            for ((i, x) in found.withIndex()) {
+                val wrong = gone[i * 7 % gone.size]
+                // The finder followed [x] and is told that its mark is the one of a brawler who is not there.
+                val g = GridFinder(json).also { g -> repeat(4) { g.find(f, a, there + wrong, emptyList()) } }
+                val out = g.find(f, a, listOf(wrong), emptyList(), marks = mapOf(wrong to x.cell))
+                assertTrue("$name: $wrong on ${x.key}", out.none { kotlin.math.abs(it.cell.x - x.cell.x) < x.cell.width / 2 && kotlin.math.abs(it.cell.y - x.cell.y) < x.cell.height / 2 })
+            }
+        }
+    }
+
+    /** The emulator test marks this one: all of the ban picture is tinted. */
+    @Test fun findsTheBestBanOfTheTintedPicture() {
+        val f = TestAssets.liveFrame("ipad-ban-empty-gemgrab-hardrockmine.jpg")
+        val a = areas(f)
+        val finder = GridFinder(json)
+        repeat(4) { finder.find(f, a, all, emptyList()) }
+        val out = finder.find(f, a, all, emptyList())
+        println("BANPIC " + out.map { it.key + " " + it.score })
+        assertTrue(out.any { it.key == "RICO" })
     }
 
     @Test fun findsNothingOnTheOpenMap() {

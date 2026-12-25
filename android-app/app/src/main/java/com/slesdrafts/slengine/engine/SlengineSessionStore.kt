@@ -203,8 +203,8 @@ object SlengineSessionStore {
         if (_state.value.notice != notice) _state.update { it.copy(notice = notice) }
     }
 
-    fun updateLiveStatus(statusText: String, diagnostic: String = "", readingMap: Boolean = false) {
-        _state.update { it.copy(statusText = statusText, diagnosticText = diagnostic, readingMap = readingMap) }
+    fun updateLiveStatus(statusText: String, diagnostic: String = "", readingMap: Boolean = false, mapUnreadable: Boolean = false) {
+        _state.update { it.copy(statusText = statusText, diagnosticText = diagnostic, readingMap = readingMap, mapUnreadable = mapUnreadable) }
     }
 
     fun setCaptureProblem(problem: com.slesdrafts.slengine.service.CaptureWatch.Problem) {
@@ -659,7 +659,8 @@ object SlengineSessionStore {
             put("glass", s.glass)
             put("seeThrough", s.seeThrough)
             put("markGrid", s.markGrid)
-            put("dimGrid", s.dimGrid)
+            put("markStyle", s.markStyle.id)
+            put("markDim", s.markDim)
             put("liveReminder", s.liveReminder)
             put("reduceMotion", s.reduceMotion)
             put("overlayStyle", s.overlayStyle.id)
@@ -699,7 +700,8 @@ object SlengineSessionStore {
                 glass = o.optInt("glass", 0).coerceIn(0, SlengineSettings.MAX_GLASS),
                 seeThrough = o.optBoolean("seeThrough", false),
                 markGrid = o.optBoolean("markGrid", false),
-                dimGrid = o.optBoolean("dimGrid", false),
+                markStyle = com.slesdrafts.slengine.model.MarkStyle.of(o.optString("markStyle", "")),
+                markDim = o.optBoolean("markDim", false),
                 liveReminder = o.optBoolean("liveReminder", false),
                 reduceMotion = o.optBoolean("reduceMotion", false),
                 overlayStyle = com.slesdrafts.slengine.model.OverlayStyle.of(o.optString("overlayStyle", ""))

@@ -252,21 +252,14 @@ final class MapNameMatcher {
         let pool = sameMode.isEmpty ? references : sameMode
         let cols = Self.columns(of: mask)
 
-        var bestKey: String?
-        var s1: Float = -2, s2: Float = -2
-        for ref in pool {
+        let games = Dictionary(MapCatalog.shared.maps.map { ($0.key, $0.gamesCount) }, uniquingKeysWith: max)
+        let scores = pool.map { ref -> (key: String, score: Float, games: Int) in
             let q = Float(min(cols.count, ref.columns.count)) / Float(max(cols.count, ref.columns.count))
             let score = q < 0.7 ? 0.3 * q : Self.warp(cols, ref.columns) * (0.7 + 0.3 * q)
-            if score > s1 {
-                s2 = s1
-                s1 = score
-                bestKey = ref.key
-            } else if score > s2 {
-                s2 = score
-            }
+            return (ref.key, score, games[ref.key] ?? 0)
         }
-        guard let key = bestKey else { return nil }
-        let second = max(0, s2), gap = s1 - second
+        guard let (key, s1, second) = MapNameChoice.pick(scores) else { return nil }
+        let gap = s1 - second
         // Without a safe mode color all maps compete: only the strict threshold counts then
         let isClear = s1 > 0.87 && gap > 0.05
         let isNarrow = !sameMode.isEmpty && s1 > 0.83 && gap > 0.028

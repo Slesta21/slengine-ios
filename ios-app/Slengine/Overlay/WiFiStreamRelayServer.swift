@@ -18,8 +18,8 @@ enum RelayQualityProfile: String, Codable, CaseIterable, Identifiable {
 
     func title(english: Bool) -> String {
         switch self {
-        case .smooth30: return english ? "30 FPS Smooth" : "30 FPS Flüssig"
-        case .sharpHD: return english ? "HD Sharp" : "HD Scharf"
+        case .smooth30: return english ? L("30 FPS Smooth") : "30 FPS Flüssig"
+        case .sharpHD: return english ? L("HD Sharp") : "HD Scharf"
         }
     }
 }
