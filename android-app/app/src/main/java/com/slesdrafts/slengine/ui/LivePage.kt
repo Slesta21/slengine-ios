@@ -99,8 +99,7 @@ private fun LivePreview(state: OverlayHudState, onOverlay: () -> Unit, onBoard: 
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOverlay).padding(bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(if (live == null) previewLabel else t("Live läuft", "Live is on"),
-                fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (live == null) SlesColors.TextSecondary else SlesColors.Green)
+            if (live == null) Text(previewLabel, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = SlesColors.TextSecondary)
             Text(styleName, fontSize = if (compactTitle) 26.sp else 36.sp, lineHeight = if (compactTitle) 30.sp else 40.sp,
                 letterSpacing = (-1).sp, fontWeight = FontWeight.ExtraBold)
         }

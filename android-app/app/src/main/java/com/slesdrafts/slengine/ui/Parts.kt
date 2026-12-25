@@ -80,7 +80,6 @@ import com.slesdrafts.slengine.model.PickGrade
 enum class Glyph(val d: String, val filled: Boolean = false) {
     Camera("M4 8.5A2 2 0 0 1 6 6.5H8L9.5 4.5H14.5L16 6.5H18A2 2 0 0 1 20 8.5V17A2 2 0 0 1 18 19H6A2 2 0 0 1 4 17ZM12 9.4A3.1 3.1 0 1 0 12 15.6A3.1 3.1 0 1 0 12 9.4Z"),
     Play("M8 5.5L18 12L8 18.5Z", true),
-    Stop("M7 7H17V17H7Z", true),
     Reload("M19 12A7 7 0 1 1 16.6 6.7M17 3.6V7.2H13.4"),
     Undo("M8.5 5L4.5 9L8.5 13M4.5 9H14A5 5 0 0 1 14 19H9"),
     History("M12 7.5V12L15 14M4.5 12A7.5 7.5 0 1 0 7 6.4M4.5 4.5V8H8"),

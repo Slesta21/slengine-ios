@@ -169,7 +169,7 @@ class MainScreenShotTest {
         rule.onNodeWithText("Il tuo pick").assertIsSelected().assertHeightIsAtLeast(48.dp)
         picture("live-large-it")
         state = state.copy(isLiveActive = true)
-        rule.onNodeWithText("Ferma live").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithText("Interrompi").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         rule.onNodeWithText("Mostra overlay").assertIsDisplayed()
         picture("live-large-on-it")
     }
@@ -216,7 +216,9 @@ class MainScreenShotTest {
         state = state.copy(snapshot = draft(2, 2), captureProblem = com.slesdrafts.slengine.service.CaptureWatch.Problem.NONE)
         tap("Open Brawl Stars")
         tap("Show overlay")
-        tap("Stop live")
+        tap("Stop")
+        state = state.copy(isLiveActive = false)
+        assertTrue(rule.onAllNodesWithText("Stop").fetchSemanticsNodes().isEmpty())
         assertEquals(listOf("permission", "start", "game", "show", "stop"), calls)
     }
 

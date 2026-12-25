@@ -272,23 +272,24 @@ private fun picks(s: DraftSnapshot, team: TeamColor) = if (team == TeamColor.BLU
 @Composable
 private fun Header(state: OverlayHudState, actions: MainActions, openMe: () -> Unit) {
     val width = LocalConfiguration.current.screenWidthDp
-    val compact = width / LocalDensity.current.fontScale < if (state.isLiveActive) 360 else 300
+    val textWidth = width / LocalDensity.current.fontScale
+    val compact = textWidth < if (state.isLiveActive) 480 else 300
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Logo(32.dp)
-        if (state.isLiveActive && (width < 500 || compact)) Spacer(Modifier.weight(1f))
-        else Text(
+        if (!state.isLiveActive || textWidth >= 280) Logo(32.dp)
+        if (state.isLiveActive) {
+            Text(t("Live läuft", "Live is on"), Modifier.weight(1f), color = SlesColors.Green,
+                fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            val stopLabel = t("Live stoppen", "Stop live")
+            Box(Modifier.widthIn(min = 48.dp, max = (width * .42f).dp)
+                .heightIn(min = 48.dp).clickable(role = Role.Button, onClick = actions.onStopLive)
+                .semantics { contentDescription = stopLabel }.padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center) {
+                Text(t("Stoppen", "Stop"), color = SlesColors.Red, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+        } else Text(
             buildAnnotatedString { append("Sles"); withStyle(SpanStyle(color = SlesColors.TextSecondary)) { append("drafts") } },
             fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, maxLines = 1, modifier = Modifier.weight(1f)
         )
-        if (state.isLiveActive) Row(
-            Modifier.widthIn(max = (width - 128).coerceAtLeast(120).dp).heightIn(min = 48.dp).clip(CircleShape).background(SlesColors.SurfaceElevated).border(1.dp, SlesColors.HairlineStrong, CircleShape)
-                .clickable(role = Role.Button, onClick = actions.onStopLive).padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(SlesColors.Green))
-            Text(t("Live stoppen", "Stop live"), Modifier.weight(1f, fill = false), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            GlyphIcon(Glyph.Stop, 15.dp, SlesColors.TextSecondary)
-        }
         val a = state.account
         val rank = RankedRank.of(a?.rankedElo)
         if (compact) {
