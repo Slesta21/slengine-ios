@@ -167,7 +167,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         val enemy = eval!!.activeTeam == TeamColor.RED
         val before = if (enemy) 1.0 - eval.blueWinChance else eval.blueWinChance
         val duo = snap!!.isDoublePickTurn
-        val moves = eval.picks.take(3).map {
+        val moves = eval.picks.take(if (style == OverlayStyle.STRATEGE) 4 else 3).map {
             val v = com.slesdrafts.slengine.model.pointsOf(eval.picks, it, before)
             val alt = it !== eval.picks.first()
             val g = hud.formatPoints(v)
@@ -212,6 +212,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         OverlayStyle.INSEL -> 352f to blockH()
         OverlayStyle.FUGE -> 178f to 319f
         OverlayStyle.KARTEN -> 300f to 200f
+        OverlayStyle.STRATEGE -> 368f to 212f
         else -> 565f to (if (interlude) 288f else if (model().mode == HudModel.Mode.DONE) 304f else 124f)
     }
 
@@ -230,6 +231,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         OverlayStyle.INSEL -> blockW().let { listOf(RectF(it, barY(), 352f, barY() + barH()), RectF(0f, 0f, it, blockH())) }
         OverlayStyle.FUGE -> listOf(RectF(41f, 44f, 178f, 132f), RectF(0f, 0f, 41f, 319f))
         OverlayStyle.KARTEN -> listOf(RectF(0f, 0f, 300f, 200f))
+        OverlayStyle.STRATEGE -> listOf(RectF(0f, 0f, 368f, 212f))
         OverlayStyle.SPIEL -> inGame(w, h).map { it.r }
         else -> if (interlude) listOf(RectF(0f, 150f, 565f, 288f), RectF(10f, 0f, 226f, 150f))
             else if (model().mode == HudModel.Mode.DONE) listOf(RectF(0f, 0f, 565f, 304f))
@@ -270,6 +272,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             OverlayStyle.SOCKEL, OverlayStyle.INSEL -> block()
             OverlayStyle.FUGE -> rail()
             OverlayStyle.KARTEN -> cards()
+            OverlayStyle.STRATEGE -> plan()
             OverlayStyle.SPIEL -> inGame(w, h).forEach { it.draw() }
             else -> if (interlude) interlude(fresh!!) else if (model().mode == HudModel.Mode.DONE) endScreen() else band()
         }
@@ -843,6 +846,126 @@ internal class HudStyles(private val hud: FloatingHudView) {
     }
 
     // ── Cards: three views in one small window ──
+
+    /** One place of the pick order. [sure]: picked or suggested now; otherwise only expected. */
+    private class Step(val key: String?, val team: TeamColor, val sure: Boolean, val now: Boolean)
+
+    /** The whole draft in its order: what was picked, the suggestion, and what most likely follows. */
+    private fun steps(m: HudModel): List<Step> {
+        val snap = hud.state.snapshot ?: return emptyList()
+        val teams = mapOf(TeamColor.BLUE to ArrayDeque(snap.bluePicks), TeamColor.RED to ArrayDeque(snap.redPicks))
+        val pick = m.mode == HudModel.Mode.PICK
+        val offer = ArrayDeque(if (pick) m.top.keys else emptyList())
+        val used = HashSet((snap.bluePicks + snap.redPicks + snap.bans + offer).map(BrawlerCatalog::canonicalKey))
+        val eval = hud.state.evaluation
+        val next = (if (pick) eval?.picks?.firstOrNull()?.takeIf { it.key == m.top.key }?.nextPicks.orEmpty() else emptyList())
+            .filter { used.add(BrawlerCatalog.canonicalKey(it.first)) }.toMutableList()
+        return snap.pickOrder.map { team ->
+            teams.getValue(team).removeFirstOrNull()?.let { return@map Step(it, team, true, false) }
+            offer.removeFirstOrNull()?.let { return@map Step(it, team, true, true) }
+            val i = next.indexOfFirst { it.second == (team == eval?.activeTeam) }
+            Step(if (i < 0) null else next.removeAt(i).first, team, false, false)
+        }
+    }
+
+    private fun drawSteps(m: HudModel, cy: Float) = steps(m).forEachIndexed { i, s ->
+        val x = 42f + i * 56.8f
+        val r = square(x, cy, 34f)
+        if (s.key != null) icon(s.key, r, 7f, if (s.now) white else 0, if (s.sure) 255 else 120)
+        else box(r, 7f, el, line)
+        val team = if (s.team == TeamColor.BLUE) blue else red
+        box(RectF(r.left - 5f, r.top - 4f, r.left + 8f, r.top + 9f), 4f, team)
+        text("${i + 1}", r.left + 1.5f, r.top + 2.5f, 9f, ink, Paint.Align.CENTER)
+        if (named && s.key != null) text(BrawlerCatalog.displayName(s.key), x, r.bottom + 9f, 10f, if (s.sure) white else muted, Paint.Align.CENTER, 54f, .8f, bold)
+    }
+
+    /** Looks ahead: the suggestion with the chance at the end of the draft, the expected order, and what the others cost. */
+    private fun plan() {
+        val m = shown()
+        box(RectF(0f, 0f, 368f, 212f), 14f, bg, line)
+        fun across(y: Float) { fill.color = line; c.drawRect(12f, y - .5f, 356f, y + .5f, fill) }
+        val snap = hud.state.snapshot
+        if (m.mode == HudModel.Mode.WAIT) {
+            glyph(Glyph.Scan, 184f, 74f, 34f, if (m.calculating) green else muted)
+            text(m.title, 184f, 116f, 16f, if (m.calculating) green else white, Paint.Align.CENTER, 330f)
+            text(m.sub, 184f, 138f, 11.5f, if (hud.state.evaluationError != null) red else muted, Paint.Align.CENTER, 330f, face = bold)
+        } else {
+            val head = if (m.mode == HudModel.Mode.BAN) "${m.title} · ${m.sub}" else if (m.mode == HudModel.Mode.DONE) tx("Draft fertig", "Draft done") else m.title
+            text(snap?.let { com.slesdrafts.slengine.model.MapCatalog.displayName(it.mapKey, it.mapName) }.orEmpty(), 12f, 14f, 10.5f, muted, room = 160f, face = bold)
+            text(head, 336f, 14f, 10.5f, if (m.enemy || m.mode == HudModel.Mode.BAN) red else white, Paint.Align.RIGHT, 150f, face = bold)
+            when (m.mode) {
+                HudModel.Mode.DONE -> {
+                    text(m.title, 12f, 53f, 21f, white, room = 210f)
+                    percent(blueOf(m), 356f, 48f, 38f, if (m.blue >= 50) green else red, Paint.Align.RIGHT)
+                    text(tx("Satz gewinnen", "Win the set"), 356f, 74f, 10.5f, muted, Paint.Align.RIGHT, 130f, face = bold)
+                    across(86f); drawSteps(m, 113f); across(151f)
+                    outcomes().forEachIndexed { i, (score, p) ->
+                        val x = 55f + i * 86f
+                        text("$p%", x, 173f, 17f, outcomeColor(i), Paint.Align.CENTER)
+                        text(score, x, 193f, 11f, muted, Paint.Align.CENTER, face = bold)
+                    }
+                }
+                HudModel.Mode.BAN -> {
+                    val t = m.top
+                    icon(t.key, RectF(12f, 26f, 68f, 82f), 12f)
+                    text(tx("Bester Ban", "Best ban"), 78f, 34f, 10.5f, red, room = 270f, face = bold)
+                    text(t.name, 78f, 53f, 23f, white, room = 270f)
+                    text(t.reason, 78f, 74f, 11.5f, muted, room = 270f, face = bold)
+                    across(91f)
+                    m.moves.drop(1).forEachIndexed { i, v ->
+                        val y = 113f + i * 33f
+                        icon(v.key, square(26f, y, 27f))
+                        text(v.name, 48f, y - 6f, 13f, white, room = 180f)
+                        text(v.reason, 48f, y + 8f, 10.5f, muted, room = 180f, face = bold)
+                    }
+                    rule(240f, 99f, 160f)
+                    banned(254f, 103f, 24f, 6f, true)
+                    across(168f)
+                    text(tx("Reihenfolge", "Pick order"), 12f, 190f, 11f, muted, room = 90f, face = bold)
+                    snap?.pickOrder?.forEachIndexed { i, team -> box(square(124f + i * 40f, 190f, 24f), 7f, if (team == TeamColor.BLUE) blue else red); text("${i + 1}", 124f + i * 40f, 190f, 12f, ink, Paint.Align.CENTER) }
+                }
+                else -> {
+                    val t = m.top
+                    val eval = hud.state.evaluation!!
+                    val best = eval.picks.first()
+                    icon(t.key, RectF(12f, 26f, 68f, 82f), 12f)
+                    text(t.names.joinToString(" + "), 78f, 45f, 22f, white, room = 190f, low = .6f)
+                    text(t.reason, 78f, 68f, 11.5f, muted, room = 190f, face = bold)
+                    if (t.chance != null) {
+                        val w = if (m.enemy) 1 - best.winChance else best.winChance
+                        percent(hud.motion.roll("plan", Math.round(w * 100).toInt()), 356f, 45f, 31f, if (w >= .5) green else red, Paint.Align.RIGHT)
+                        text(tx("am Draft-Ende", "at draft end"), 356f, 70f, 10.5f, muted, Paint.Align.RIGHT, 86f, face = bold)
+                    } else text(t.gain, 356f, 48f, 27f, t.color, Paint.Align.RIGHT)
+                    across(91f); drawSteps(m, 118f); across(155f)
+                    val others = m.moves.drop(1).take(3)
+                    val cell = 344f / others.size.coerceAtLeast(1)
+                    others.forEachIndexed { i, v ->
+                        val x = 12f + i * cell
+                        val gap = ((eval.picks.firstOrNull { it.key == v.key && (v.partner == null || it.partnerKey == v.partner) }?.winChance ?: best.winChance) - best.winChance) * 100
+                        val cost = if (v.key == best.key && v.partner == best.partnerKey?.takeIf { duo }) "Top" else if (kotlin.math.abs(gap) < .1) tx("gleich", "even") else hud.formatPoints(gap / 100)
+                        val left = if (v.partner == null) 34f else 50f
+                        if (v.partner == null) icon(v.key, RectF(x, 169f, x + 28f, 197f), 7f) else pair(v, x + 22f, 183f, 24f)
+                        text(v.names.joinToString(" + "), x + left, 176f, 12f, white, room = cell - left - 8f, low = .75f)
+                        val cw = text(cost, x + left, 192f, 12f, if (gap <= -3) red else if (cost == "Top") green else muted, room = 40f)
+                        // Who the other team most likely takes then.
+                        v.replies.forEachIndexed { n, k ->
+                            val at = x + left + cw + 24f + n * 18f
+                            if (n == 0) text("\u2192", at - 14f, 192f, 11f, muted, Paint.Align.CENTER, face = bold)
+                            if (at + 8f <= x + cell - 4f) icon(k, square(at, 192f, 15f), 4f)
+                        }
+                    }
+                }
+            }
+        }
+        dots(352f, 14f)
+        val msg = fresh?.takeIf { m.mode != HudModel.Mode.DONE }
+        val low = RectF(5f, 160f, 363f, 207f)
+        when {
+            menuOpen -> menu(low, 11f)
+            notice != null -> drawNotice(low, notice!!, 11f)
+            msg != null -> { box(low, 11f, el, line); message(low, msg, true) }
+        }
+    }
 
     private fun cards() {
         val m = model()

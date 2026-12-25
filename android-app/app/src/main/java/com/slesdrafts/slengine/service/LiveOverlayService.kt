@@ -980,7 +980,7 @@ class LiveOverlayService : Service() {
         if (!hudPrefs.contains(posKey("x"))) {
             val m = dp(HUD_MARGIN_DP)
             return when (SlengineSessionStore.state.value.settings.overlayStyle) {
-                OverlayStyle.KLASSISCH, OverlayStyle.INSEL -> max(0, freeX - m) to min(freeY, m)
+                OverlayStyle.KLASSISCH, OverlayStyle.INSEL, OverlayStyle.STRATEGE -> max(0, freeX - m) to min(freeY, m)
                 OverlayStyle.UEBERTRAGUNG -> freeX to freeY
                 // The gap between the picks and the list of brawlers
                 OverlayStyle.FUGE -> min(freeX, (s.y * 0.762f).roundToInt()) to (freeY * 0.9f).roundToInt()

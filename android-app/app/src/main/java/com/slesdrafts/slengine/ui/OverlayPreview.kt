@@ -83,7 +83,7 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
             style == OverlayStyle.SPIEL -> 0f to 0f
             // Over the picks: that is what this one is about.
             scene == PreviewScene.Scan && w < W * .8f -> 20f to (H - h) / 2
-            style == OverlayStyle.INSEL || style == OverlayStyle.KLASSISCH -> W - w - edge to edge
+            style == OverlayStyle.INSEL || style == OverlayStyle.KLASSISCH || style == OverlayStyle.STRATEGE -> W - w - edge to edge
             style == OverlayStyle.FUGE -> 304f to (H - h) * .9f
             style == OverlayStyle.KARTEN -> W - w - edge to H - h - edge
             style == OverlayStyle.SOCKEL -> W - w - edge to H - h

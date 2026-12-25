@@ -147,7 +147,7 @@ class HudStylesTest {
         val pic = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         BitmapFactory.decodeFile(System.getenv("SLES_BACKDROP") ?: File(TestAssets.screensDir, screen).path)?.let { Canvas(pic).drawBitmap(it, null, Rect(0, 0, w, h), null) }
         val (x, y) = when (v.state.settings.overlayStyle) {
-            OverlayStyle.INSEL, OverlayStyle.KLASSISCH -> w - bmp.width - 24 to 24
+            OverlayStyle.INSEL, OverlayStyle.KLASSISCH, OverlayStyle.STRATEGE -> w - bmp.width - 24 to 24
             OverlayStyle.FUGE -> 608 to ((h - bmp.height) * .9f).toInt()
             OverlayStyle.KARTEN -> w - bmp.width - 24 to h - bmp.height - 24
             OverlayStyle.SOCKEL -> w - bmp.width - 24 to h - bmp.height
@@ -262,6 +262,8 @@ class HudStylesTest {
     @Test fun chaosRail() = chaos(OverlayStyle.FUGE, 6)
     @Test fun chaosInGame() = chaos(OverlayStyle.SPIEL, 7)
 
+    @Test fun chaosStrategist() = chaos(OverlayStyle.STRATEGE, 8)
+    @Test fun strategist() = all(OverlayStyle.STRATEGE)
     @Test fun broadcast() = all(OverlayStyle.UEBERTRAGUNG)
     @Test fun dock() = all(OverlayStyle.SOCKEL)
     @Test fun island() = all(OverlayStyle.INSEL)

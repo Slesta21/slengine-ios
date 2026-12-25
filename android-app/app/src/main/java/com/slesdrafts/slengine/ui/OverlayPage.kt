@@ -332,6 +332,7 @@ private fun purpose(s: OverlayStyle) = when (s) {
     OverlayStyle.SOCKEL -> t("Ganz flach", "Very flat")
     OverlayStyle.FUGE -> t("Schmal", "Narrow")
     OverlayStyle.SPIEL -> t("Direkt am Pick", "Right at the pick")
+    OverlayStyle.STRATEGE -> t("Denkt voraus", "Thinks ahead")
 }
 
 /** On the start page: which look is on, one tap away from another one. */
