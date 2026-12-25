@@ -1331,8 +1331,9 @@ class LiveOverlayService : Service() {
         p.width = w
         p.height = h
         moveAnimator?.cancel()
-        // Places found in the old format are wrong in the new one.
+        // Places found in the old format are wrong in the new one, also those of a picture that is still being read.
         followed.clear()
+        scroll.reset()
         clearMarks()
         draftAreas = null
         val (startX, startY) = startPosition(w, h)
