@@ -205,6 +205,22 @@ def screen(image, wait):
     alive()
 
 
+def game_fills_screen():
+    """The game hides the status bar. When Android shows it for a moment (after a wake or a swipe) it lies above the overlay
+    and takes taps meant for the lock, so wait until it is gone. If it stays, start the picture again."""
+    for i in range(20):
+        block = re.search(r"Window #\d+ Window\{\S+ \S+ StatusBar\}.*?(?=\n\s*Window #|\Z)", sh("dumpsys window windows"), re.S)
+        if not block or "isVisible=false" in block.group(0):
+            return
+        if i == 8:
+            sh("cmd statusbar collapse", check=False)
+        if i == 12:
+            sh("am start -S -n com.slesdrafts.testscreen/.ScreenActivity --es image phone-pick-gemgrab-gemfort-hover.jpg >/dev/null")
+            time.sleep(6)
+        time.sleep(1)
+    print("  the status bar stays above the game")
+
+
 sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0")
 sh("settings put secure immersive_mode_confirmations confirmed", check=False)
 sh("wm size 923x2000; wm density 370")
@@ -726,6 +742,7 @@ def _():
         a = overlay_rect()
         k = (a[2] - a[0]) / 448
         sh(f"input tap {int(a[2] - 40 * k)} {int(a[1] + 68 * k)}"); time.sleep(2)
+    game_fills_screen()
     shot("tap-through")
     x0, y0, x1, y1 = overlay_rect()
     x, y = x0 + (x1 - x0) // 4, y0 + (y1 - y0) * 2 // 3
