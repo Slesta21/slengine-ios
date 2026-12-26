@@ -37,7 +37,7 @@ class MapTextTest {
                 assertEquals(name, MapCatalog.shownName("SNEAKYFIELDS", "Sneaky Fields"))
                 assertEquals("Sneaky Fields", MapCatalog.displayName("SNEAKYFIELDS", "Sneaky Fields"))
             }
-            for (lang in listOf("de", "es", "fr", "it", "tr", "pt", "pl", "ru", "ja")) {
+            for (lang in listOf("de", "es", "fr", "it", "tr", "pt", "pl", "ru", "ja", "ko")) {
                 com.slesdrafts.slengine.model.SlesLang.set(lang)
                 assertEquals("$lang: two maps with one name", 32, MapCatalog.defaultMaps.map { MapCatalog.shownName(it.key, it.name) }.toSet().size)
             }
