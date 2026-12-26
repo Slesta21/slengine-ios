@@ -1,6 +1,7 @@
 package com.slesdrafts.slengine.engine
 
 import com.slesdrafts.slengine.model.BrawlerCatalog
+import com.slesdrafts.slengine.model.DraftPhase
 import com.slesdrafts.slengine.model.DraftSnapshot
 import com.slesdrafts.slengine.model.SlengineSettings
 import com.slesdrafts.slengine.model.TeamColor
@@ -22,7 +23,8 @@ data class PickPool(val keys: Set<String>, val power11: Boolean, val favorites: 
         }
 
         /** Teammates and the other team always see everything; without a known slot every blue pick counts as yours. */
-        fun appliesTo(draft: DraftSnapshot, turn: TeamColor?) = turn == TeamColor.BLUE && (draft.myBlueSlot == null || draft.isMyOwnPickTurn)
+        fun appliesTo(draft: DraftSnapshot, turn: TeamColor?) = turn == TeamColor.BLUE &&
+            (draft.myBlueSlot == null || draft.isMyOwnPickTurn || (draft.phase == DraftPhase.BAN && draft.myPickNumber == 1))
     }
 
     /**

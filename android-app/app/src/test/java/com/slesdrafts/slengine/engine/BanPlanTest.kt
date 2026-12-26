@@ -2,8 +2,16 @@ package com.slesdrafts.slengine.engine
 
 import com.slesdrafts.slengine.model.DraftPhase
 import com.slesdrafts.slengine.model.DraftSnapshot
+import com.slesdrafts.slengine.model.OverlayHudState
+import com.slesdrafts.slengine.model.OverlayStyle
+import com.slesdrafts.slengine.model.SlengineSettings
 import com.slesdrafts.slengine.model.TeamColor
+import com.slesdrafts.slengine.service.PipChoice
+import com.slesdrafts.slengine.service.gridTips
+import com.slesdrafts.slengine.service.pipChoice
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class BanPlanTest {
@@ -11,6 +19,65 @@ class BanPlanTest {
 
     private fun draft(first: TeamColor, bans: List<String> = emptyList(), map: String = "HIDEOUT") =
         DraftSnapshot(map, map, "BOUNTY", DraftPhase.BAN, first, emptyList(), emptyList(), bans)
+
+    private val plan = """{"p":{"HIDEOUT":{
+        "a":{"plan":[{"k":"Piper"},{"k":"GUS"},{"k":"MEG"}],
+             "einz":[{"k":"PIPER"},{"k":"RICO"},{"k":"LOU"},{"k":"BO"}]},
+        "b":{"plan":[{"k":"PIPER"},{"k":"COLT"}]}}}}"""
+    private val ranking = """{"vorschlaege":[{"k":"PIPER","sieg":0.61},{"k":"GUS","sieg":0.58}]}"""
+
+    private fun evaluate(d: DraftSnapshot, favorites: Set<String> = emptySet(), response: String = ranking) =
+        SlengineApiClient.parseGetResponse(JSONObject(response), d, d.currentTurnTeam,
+            SlengineSettings(onlyFavorites = favorites.isNotEmpty()), favoriteKeys = favorites)
+
+    @Test fun shootingStarOnlyProtectsPiperWhenSheBecomesTheBestPick() {
+        val d = draft(TeamColor.BLUE, map = "SHOOTINGSTAR")
+        val bans = """{"p":{"SHOOTINGSTAR":{"a":{"plan":[{"k":"PIPER"},{"k":"MANDY"},{"k":"NAJIA"}]}}}}"""
+        SlengineApiClient.bansFrom(listOf(bans), d)
+        val initial = evaluate(d, response = """{"vorschlaege":[{"k":"VINCE"},{"k":"MANDY"},{"k":"ANGELO"},{"k":"PIPER"}]}""")
+        assertEquals("PIPER", initial.bans.first().key)
+        val next = evaluate(d.copy(bans = listOf("VINCE", "ANGELO", "MANDY")),
+            response = """{"vorschlaege":[{"k":"PIPER"},{"k":"MELODIE"},{"k":"NAJIA"}]}""")
+        assertEquals("PIPER", next.picks.first().key)
+        assertEquals("NAJIA", next.bans.single().key)
+    }
+
+    @Test fun preserveOurOpenerButAllowBanningTheirs() {
+        val first = draft(TeamColor.BLUE)
+        SlengineApiClient.bansFrom(listOf(plan), first)
+        val e = evaluate(first)
+        assertEquals("PIPER", e.picks.first().key)
+        assertEquals(listOf("GUS", "MEG", "RICO", "LOU", "BO"), e.bans.map { it.key })
+        val hud = OverlayHudState(snapshot = first, evaluation = e, settings = SlengineSettings(overlayStyle = OverlayStyle.PIP, markGrid = true))
+        assertEquals(listOf("GUS", "MEG", "RICO"), gridTips(hud).keys.toList())
+        assertEquals(PipChoice("GUS", true), pipChoice(hud))
+
+        val last = first.copy(firstPick = TeamColor.RED)
+        val other = evaluate(last)
+        assertEquals(listOf("PIPER", "COLT"), other.bans.map { it.key })
+        assertEquals(PipChoice("PIPER", true), pipChoice(hud.copy(snapshot = last, evaluation = other)))
+    }
+
+    @Test fun reserveTheNextAvailableOpenerAndKeepThePlanWithoutARanking() {
+        val first = draft(TeamColor.BLUE)
+        SlengineApiClient.bansFrom(listOf(plan), first)
+        assertEquals(listOf("MEG", "RICO", "LOU", "BO"), evaluate(first.copy(bans = listOf("PIPER"))).bans.map { it.key })
+        assertEquals("PIPER", evaluate(first, response = "{}").bans.first().key)
+        SlengineApiClient.bansFrom(listOf("""{"p":{"HIDEOUT":{"a":{"plan":[{"k":"PIPER"}]}}}}"""), first)
+        assertEquals(emptyList<String>(), evaluate(first).bans.map { it.key })
+    }
+
+    @Test fun reserveTheSamePickAsOnTheOpeningTurnWithoutFilteringTeammates() {
+        val first = draft(TeamColor.BLUE)
+        SlengineApiClient.bansFrom(listOf(plan), first)
+        for (slot in listOf(null, 0, 1, 2)) {
+            val d = first.copy(myBlueSlot = slot)
+            val fav = setOf("GUS")
+            val opener = evaluate(d.copy(phase = DraftPhase.PICK), fav).picks.first().key
+            assertEquals(if (slot == null || slot == 0) "GUS" else "PIPER", opener)
+            assertFalse(evaluate(d, fav).bans.any { it.key == opener })
+        }
+    }
 
     @Test fun readsBothForms() {
         for (body in listOf(file, """{"plan":$file}""")) {

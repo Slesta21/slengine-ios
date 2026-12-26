@@ -140,15 +140,16 @@ object SlengineApiClient {
         return out
     }
 
-    private fun banRecommendations(draft: DraftSnapshot, english: Boolean): List<BanRecommendation> {
+    private fun banRecommendations(draft: DraftSnapshot, english: Boolean, openingPick: String? = null): List<BanRecommendation> {
         val entry = cachedBanPlans[draft.mapKey] ?: return emptyList()
         val sidePlan = (if (draft.firstPick == TeamColor.BLUE) entry.a else entry.b) ?: return emptyList()
-        val alreadyBanned = draft.bans.map { BrawlerCatalog.canonicalKey(it) }.toSet()
-        val seen = HashSet<String>()
+        val excluded = draft.bans.mapTo(HashSet(), BrawlerCatalog::canonicalKey)
+        // The map's ban plan is independent of the live ranking. Keep our opener, not the enemy's.
+        if (draft.firstPick == TeamColor.BLUE && openingPick != null) excluded.add(openingPick)
         val results = mutableListOf<BanRecommendation>()
         for (item in sidePlan.plan + sidePlan.einz) {
             val k = BrawlerCatalog.canonicalKey(item.key)
-            if (k in alreadyBanned || !seen.add(k)) continue
+            if (!excluded.add(k)) continue
             val pp = item.roh * 100.0
             val ratePct = Math.round(item.pg * 100.0).toInt()
             val reason = if (english) {
@@ -303,7 +304,7 @@ object SlengineApiClient {
 
         val mu = root.optJSONObject("matchups")
         val bans = if (draft.phase == DraftPhase.BAN || draft.totalPicks == 0) {
-            banRecommendations(draft, settings.english)
+            banRecommendations(draft, settings.english, picks.firstOrNull()?.key)
         } else emptyList()
 
         return SlengineEvaluation(
