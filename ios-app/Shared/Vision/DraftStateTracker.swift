@@ -512,7 +512,7 @@ final class DraftStateTracker {
 
             // Another brawler is selected, but which one cannot be read: the last one must not stay with its rating
             // (one bad frame while the portrait slides in is normal), nor be locked in its place.
-            if !immediate, !r.isLocked, prev.status == .hovering, r.matchedKey == nil || r.matchScore < 0.60 {
+            if !immediate, prev.status == .hovering, r.matchedKey == nil || (!r.isLocked && r.matchScore < 0.60) {
                 staleSelection[i] += 1
                 if staleSelection[i] >= 3 {
                     staleSelection[i] = 0
@@ -523,8 +523,9 @@ final class DraftStateTracker {
             }
 
             let newStatus: SlotStatus = r.isLocked ? .locked : .hovering
-            // If newly locked without fresh match, carry over previous hovered key only if confident
-            let key = r.matchedKey ?? (newStatus == .locked && prev.confidence >= 0.68 ? prev.brawlerKey : nil)
+            // A pick that cannot be read stays open. The brawler selected before may be another one (Mina tapped,
+            // Sprout locked), and an unreadable frame must never confirm a frame that still showed it.
+            let key = r.matchedKey
 
             if immediate {
                 slots[i] = DraftSlotState(status: newStatus, brawlerKey: key, confidence: r.matchScore)

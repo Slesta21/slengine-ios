@@ -337,6 +337,8 @@ final class ReferenceMatcher {
     /// Amber's ban icon → BROCK …). Drop every `p2`/`b2` vector that is near-identical (≥ 0.90) to a curated
     /// standard / sle-ref vector of a DIFFERENT brawler while clearly less similar (≥ 0.08) to any curated vector
     /// of its own label. Brawlers the curated sets do not know yet (new ones like Thunder Frogs) are kept.
+    /// `p2` is stricter: a different brawler from 0.80, and at least 0.45 to its own. Many show an empty slot, a menu
+    /// or a sliding portrait (6 of 10 "MINA"); now 10 instead of 77 such pictures get a name.
     /// Checked offline against the community set of 15.12.2026: drops 31 of 761 `p2` and 5 of 3651 `b2`.
     private func refreshCommunityFilter() {
         lock.lock()
@@ -345,7 +347,7 @@ final class ReferenceMatcher {
         let pickRefs = [standardPickMatrix, redMatrix, blueMatrix]
         let banRefs = [standardBanMatrix]
         lock.unlock()
-        let picks = Self.pruneContradicting(rawPicks, against: pickRefs)
+        let picks = Self.pruneContradicting(rawPicks, against: pickRefs, threshold: 0.80, minSame: 0.45)
         // Bans twice: whole icon, then only its lower part – on the red side the pick portrait hides the top, and
         // e.g. a community "BROCK" that really shows Amber (0.98 vs. 0.61) stands out only there.
         let bans = Self.pruneContradicting(
@@ -365,7 +367,8 @@ final class ReferenceMatcher {
         against refSets: [ReferenceMatrix],
         lowerPartOnly: Bool = false,
         threshold: Float = 0.90,
-        margin: Float = 0.08
+        margin: Float = 0.08,
+        minSame: Float = -2
     ) -> ReferenceMatrix {
         let dim = comm.dim
         let refs = refSets.filter { !$0.isEmpty && $0.dim == dim && $0.data.count == $0.count * dim }
@@ -416,7 +419,7 @@ final class ReferenceMatcher {
             }
         }
         return comm.rows((0..<comm.count).filter { i in
-            !(knownKeys.contains(comm.keys[i]) && otherBest[i] >= threshold && otherBest[i] - sameBest[i] >= margin)
+            !(knownKeys.contains(comm.keys[i]) && ((otherBest[i] >= threshold && otherBest[i] - sameBest[i] >= margin) || sameBest[i] < minSame))
         })
     }
 

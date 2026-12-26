@@ -40,6 +40,24 @@ class SelectionTest {
         repeat(3) { assertEquals(emptyList<String>(), sees(0 to locked("X").copy(matchedKey = null)).bluePicks) }
     }
 
+    /** Mina was tapped, Sprout is locked and cannot be read: it must not stand there as Mina. */
+    @Test fun anUnreadableLockedPickIsNotTheLastSelectedOne() {
+        repeat(3) { sees(0 to selected("MINA", .95f)) }
+        repeat(3) { sees(0 to locked("X").copy(matchedKey = null, matchScore = 0f)) }
+        val s = sees(0 to locked("X").copy(matchedKey = null, matchScore = 0f))
+        assertNull(s.hoveringBlue)
+        assertEquals(emptyList<String>(), s.bluePicks)
+        repeat(2) { sees(0 to locked("SPROUT")) }
+        assertEquals(listOf("SPROUT"), sees(0 to locked("SPROUT")).bluePicks)
+    }
+
+    /** One frame still shows the old portrait next to the new checkmark: unreadable frames do not confirm it. */
+    @Test fun unreadableFramesDoNotConfirmAPick() {
+        repeat(3) { sees(0 to selected("MINA", .95f)) }
+        sees(0 to locked("MINA"))
+        repeat(3) { assertEquals(emptyList<String>(), sees(0 to locked("X").copy(matchedKey = null, matchScore = 0f)).bluePicks) }
+    }
+
     @Test fun twoTeammatesSelectAtOnce() {
         sees(1 to selected("COLT"), 2 to selected("MAX"))
         assertEquals("EDGAR", sees(1 to selected("COLT"), 2 to selected("EDGAR")).hoveringBlue)

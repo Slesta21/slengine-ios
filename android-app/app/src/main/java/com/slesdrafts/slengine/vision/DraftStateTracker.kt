@@ -495,7 +495,7 @@ class DraftStateTracker {
 
             // Another brawler is selected, but which one cannot be read: the last one must not stay with its rating
             // (one bad frame while the portrait slides in is normal), nor be locked in its place.
-            if (!immediate && !r.isLocked && prev.status == SlotStatus.HOVERING && (r.matchedKey == null || r.matchScore < 0.60f)) {
+            if (!immediate && prev.status == SlotStatus.HOVERING && (r.matchedKey == null || (!r.isLocked && r.matchScore < 0.60f))) {
                 if (++staleSelection[i] >= 3) {
                     staleSelection[i] = 0
                     slots[i] = SlotState()
@@ -505,8 +505,9 @@ class DraftStateTracker {
             }
 
             val newStatus = if (r.isLocked) SlotStatus.LOCKED else SlotStatus.HOVERING
-            // Newly locked without a fresh match: carry over the hovered key only if confident.
-            val key = r.matchedKey ?: (if (newStatus == SlotStatus.LOCKED && prev.confidence >= 0.68f) prev.brawlerKey else null)
+            // A pick that cannot be read stays open. The brawler selected before may be another one (Mina tapped,
+            // Sprout locked), and an unreadable frame must never confirm a frame that still showed it.
+            val key = r.matchedKey
 
             if (immediate) {
                 slots[i] = SlotState(newStatus, key, r.matchScore)

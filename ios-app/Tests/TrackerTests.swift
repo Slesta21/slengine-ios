@@ -94,6 +94,20 @@ func runTrackerTests() {
         for _ in 0..<3 { g.bans(safeZone) }
         expect(g.bans(safeZone)?.totalPicks, 0)
     }
+    test("an unreadable locked pick is not the brawler selected before") {
+        let g = Game()
+        for _ in 0..<3 { g.sees([0: selected("MINA", 0.95)]) }
+        for _ in 0..<3 { g.sees([0: locked(nil, 0)]) }
+        expect(g.sees([0: locked(nil, 0)])?.hoveringBlue, nil)
+        for _ in 0..<2 { g.sees([0: locked("SPROUT")]) }
+        expect(g.sees([0: locked("SPROUT")])?.bluePicks, ["SPROUT"])
+    }
+    test("unreadable frames do not confirm a pick") {
+        let g = Game()
+        for _ in 0..<3 { g.sees([0: selected("MINA", 0.95)]) }
+        g.sees([0: locked("MINA")])
+        for _ in 0..<3 { expect(g.sees([0: locked(nil, 0)])?.bluePicks, []) }
+    }
     test("the final preparation keeps the result") {
         let g = Game()
         g.finish()

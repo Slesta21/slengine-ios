@@ -164,17 +164,25 @@ class ReferenceEngine {
      * iOS 258c75f `refreshCommunityFilter`: drop mislabeled community vectors. p2 is checked against
      * standard.p + sle-ref (red, blue), b2 against standard.b. A vector goes when its key is known there,
      * its best match to a DIFFERENT key is ≥ 0.90 and beats its best match to its own key by ≥ 0.08.
+     * p2 is stricter: a different key from 0.80, and at least 0.45 to its own key. Many p2 vectors show an empty
+     * slot, a menu or a sliding portrait (6 of 10 "MINA"); now 10 instead of 77 such pictures get a name.
      * Unknown keys (new brawlers) stay. Call with `lock` held.
      */
     private fun refreshCommunityFilterLocked() {
-        communityPickMatrix = filterMislabeled(rawCommunityPickMatrix, listOf(standardPickMatrix, redMatrix, blueMatrix))
+        communityPickMatrix = filterMislabeled(rawCommunityPickMatrix, listOf(standardPickMatrix, redMatrix, blueMatrix), otherLimit = 0.80f, minSame = 0.45f)
         val bans = filterMislabeled(rawCommunityBanMatrix, listOf(standardBanMatrix))
         // iOS 5cb40cf: red bans compare only the lower 70 %, where a "BROCK" vector showed Amber (0.98 vs 0.61).
         communityBanMatrix = if (bans.dim != 300 || standardBanMatrix.dim != 300) bans
         else filterMislabeled(bans, listOf(standardBanMatrix), ::lowerPart)
     }
 
-    private fun filterMislabeled(comm: ReferenceMatrix, refs: List<ReferenceMatrix>, view: (ReferenceMatrix) -> ReferenceMatrix = { it }): ReferenceMatrix {
+    private fun filterMislabeled(
+        comm: ReferenceMatrix,
+        refs: List<ReferenceMatrix>,
+        view: (ReferenceMatrix) -> ReferenceMatrix = { it },
+        otherLimit: Float = 0.90f,
+        minSame: Float = -2f,
+    ): ReferenceMatrix {
         if (comm.isEmpty) return comm
         val dim = comm.dim
         val usable = refs.filter { !it.isEmpty && it.dim == dim }.map(view)
@@ -199,7 +207,7 @@ class ReferenceEngine {
                         if (m.keys[j] == key) { if (d > same) same = d } else if (d > other) other = d
                     }
                 }
-                drop = other >= 0.90f && other - same >= 0.08f
+                drop = (other >= otherLimit && other - same >= 0.08f) || same < minSame
             }
             if (!drop) {
                 keepKeys.add(key)
