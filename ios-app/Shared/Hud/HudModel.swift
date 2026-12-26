@@ -124,6 +124,12 @@ struct HudModel: Equatable {
         func points(_ v: Int) -> String { SlengineAnalytics.formatPoints(Double(v) / 100 - before, english: english) }
         m.mode = .pick
         m.enemy = enemy
+        if p.isEvaluating && p.topPickWinPercent == nil && !enemy {
+            m.title = tx("Plan B", "Plan B")
+            m.tag = m.title
+            m.moves = [HudMove(key: key, name: name, gain: "…", color: HudColor.white, reason: reason)]
+            return m
+        }
         m.title = enemy ? tx("Gegner am Zug", "Enemy turn") : mate ? tx("Mate am Zug", "Teammate's turn") : p.filterMissed != true ? p.pool?.title(english: english) ?? tx("Du bist dran", "Your turn") : tx("Du bist dran", "Your turn")
         m.tag = enemy ? tx("Gegner", "Enemy") : mate ? "Mate" : p.filterMissed == true ? tx("Alle", "All") : p.pool?.tag ?? tx("Du", "YOU")
         m.tagColor = enemy ? HudColor.red : mate ? HudColor.blue : HudColor.white

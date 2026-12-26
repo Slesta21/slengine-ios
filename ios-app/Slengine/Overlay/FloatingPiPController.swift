@@ -793,6 +793,9 @@ final class FloatingPiPController: NSObject, ObservableObject {
             if payload.topPickIsBan {
                 eyebrowText = eng ? L("#1 BEST BAN") : "#1 BESTER BAN"
                 eyebrowColor = cYellow
+            } else if payload.isEvaluating && payload.topPickWinPercent == nil && !isEnemyTurn {
+                eyebrowText = eng ? L("Plan B") : "Plan B"
+                eyebrowColor = cYellow
             } else if isEnemyTurn {
                 eyebrowText = hasPartner
                     ? (eng ? L("ENEMY DOUBLE PICK") : "GEGNER DOPPEL-PICK")

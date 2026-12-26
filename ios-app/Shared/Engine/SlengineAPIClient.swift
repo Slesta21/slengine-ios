@@ -118,7 +118,7 @@ final class SlengineAPIClient {
         return (try? JSONDecoder().decode(ServerBanPlans.self, from: data))?.plan ?? (try? JSONDecoder().decode(BanPlansFile.self, from: data))
     }
 
-    private func banRecommendations(for draft: DraftSnapshot, english: Bool) -> [BanRecommendation] {
+    private func banRecommendations(for draft: DraftSnapshot, english: Bool, excluded: Set<String>) -> [BanRecommendation] {
         lock.lock()
         let entry = cachedBanPlans[draft.mapKey]
         lock.unlock()
@@ -127,15 +127,13 @@ final class SlengineAPIClient {
         let sidePlan = (draft.firstPick == .blue) ? entry.a : entry.b
         guard let sidePlan else { return [] }
 
-        let alreadyBanned = Set(draft.bans.map { BrawlerCatalog.canonicalKey($0) })
         var results: [BanRecommendation] = []
         let combined = sidePlan.plan + (sidePlan.einz ?? [])
-        var seen = Set<String>()
+        var seen = excluded
 
         for item in combined {
             let key = BrawlerCatalog.canonicalKey(item.k)
-            guard !alreadyBanned.contains(key), !seen.contains(key) else { continue }
-            seen.insert(key)
+            guard !key.isEmpty, seen.insert(key).inserted else { continue }
             let ppVal = item.roh * 100.0
             let ratePct = Int((item.pg * 100.0).rounded())
             let reason = english
@@ -154,6 +152,29 @@ final class SlengineAPIClient {
         return results
     }
 
+    private func counterMatchups(for draft: DraftSnapshot, settings: SlengineSettings) async -> [String: Any]? {
+        guard draft.phase == .ban, draft.totalPicks == 0, draft.bans.count < 6,
+              let planned = settings.plannedPick, !draft.bans.contains(planned) else { return nil }
+        var trial = draft
+        trial.bluePicks = [planned]
+        let response = try? await fetchEngine(draft: trial, settings: settings, side: "a", limit: 1, full: true, optional: true)
+        return response?["matchups"] as? [String: Any]
+    }
+
+    private func counterBan(_ matchups: [String: Any]?, planned: String?, excluded: Set<String>, english: Bool) -> BanRecommendation? {
+        guard let planned, let matchups, let own = matchups["wir"] as? [String], own == [planned],
+              let rows = matchups["schlecht"] as? [[[Any]]], let row = rows.first else { return nil }
+        let scale = Self.number(matchups["tau"]) ?? 1
+        for entry in row {
+            guard entry.count >= 2, let raw = entry[0] as? String, let counter = BrawlerCatalog.info(for: raw),
+                  !excluded.contains(counter.key), let value = Self.number(entry[1]), value < 0, scale > 0 else { continue }
+            let name = BrawlerCatalog.displayName(for: planned)
+            let reason = english ? L("\(counter.displayName) counters \(name)") : "\(counter.displayName) kontert \(name)"
+            return BanRecommendation(key: counter.key, displayName: counter.displayName, score: -value * scale / 4, reason: reason)
+        }
+        return nil
+    }
+
     // MARK: - Main Draft Evaluation (`GET /.netlify/functions/bs-slengine`)
 
     func evaluate(
@@ -169,6 +190,7 @@ final class SlengineAPIClient {
         }
 
         let start = Date()
+        async let matchup = counterMatchups(for: draft, settings: settings)
 
         if draft.phase == .ban {
             await loadBanPlansIfNeeded()
@@ -178,8 +200,9 @@ final class SlengineAPIClient {
         let activeSide: String = (activeTeam == .red) ? "b" : "a"
         // POST is reserved for slesdrafts.com (origin check since Build 745), so the apps use the open GET API.
         let json = try await fetchEngine(draft: draft, settings: settings, side: activeSide, limit: 40, full: true, alsoRate: pool?.askFor ?? [])
-        let evaluation = parse(
+        let evaluation = await parse(
             json: json, draft: draft, settings: settings, p11Keys: p11Keys, favoriteKeys: favoriteKeys,
+            counterMatchups: matchup,
             latencyMs: Int((Date().timeIntervalSince(start) * 1000.0).rounded())
         )
         // Without the ban plans (no connection for a moment) the answer is not kept: the next look asks again.
@@ -194,6 +217,7 @@ final class SlengineAPIClient {
         settings: SlengineSettings = SlengineSettings(),
         p11Keys: Set<String> = [],
         favoriteKeys: Set<String> = [],
+        counterMatchups: [String: Any]? = nil,
         latencyMs: Int = 0
     ) -> SlengineEvaluation {
         let activeTeam = draft.currentTurnTeam
@@ -269,7 +293,15 @@ final class SlengineAPIClient {
 
             let topAdvantage: AdvantageBreakdown? = nil
 
-            let banRecs = draft.phase == .ban ? banRecommendations(for: draft, english: settings.english) : []
+            var banRecs: [BanRecommendation] = []
+            if draft.phase == .ban {
+                var excluded = draft.protectedBans(opener: picks.first?.key, planned: settings.plannedPick)
+                if let counter = counterBan(counterMatchups, planned: settings.plannedPick, excluded: excluded, english: settings.english) {
+                    banRecs.append(counter)
+                    excluded.insert(counter.key)
+                }
+                banRecs += banRecommendations(for: draft, english: settings.english, excluded: excluded).prefix(5 - banRecs.count)
+            }
 
             return SlengineEvaluation(
                 mapKey: draft.mapKey,
@@ -301,7 +333,8 @@ final class SlengineAPIClient {
         let fak = "\(settings.factors.map ? 1 : 0)\(settings.factors.con ? 1 : 0)\(settings.factors.syn ? 1 : 0)\(settings.factors.pick ? 1 : 0)\(settings.factors.ban ? 1 : 0)\(settings.factors.risk ? 1 : 0)"
         // The list itself is part of the key: with its size alone, a newly upgraded brawler kept the old answer.
         let poolSig = pool.map { "\($0.tag):\($0.keys.sorted().joined(separator: ","))" } ?? "-"
-        return "\(draft.changeSignature)|\(draft.myBlueSlot ?? -1)|\(settings.model.rawValue)|\(settings.style.rawValue)|\(fak)|\(settings.rankBlue):\(settings.rankRed)|\(settings.language)|\(poolSig)"
+        let planned = draft.phase == .ban ? settings.plannedPick ?? "" : ""
+        return "\(draft.changeSignature)|\(draft.myBlueSlot ?? -1)|\(settings.model.rawValue)|\(settings.style.rawValue)|\(fak)|\(settings.rankBlue):\(settings.rankRed)|\(settings.language)|\(poolSig)|\(planned)"
     }
 
     private func lookupEvalCache(key: String) -> SlengineEvaluation? {
@@ -408,7 +441,8 @@ final class SlengineAPIClient {
         side: String,
         limit: Int,
         full: Bool,
-        alsoRate: [String] = []
+        alsoRate: [String] = [],
+        optional: Bool = false
     ) async throws -> [String: Any] {
         guard var components = URLComponents(url: Self.engineEndpoint, resolvingAgainstBaseURL: false) else {
             throw SlengineAPIError.invalidURL
@@ -438,9 +472,12 @@ final class SlengineAPIClient {
         // 1 automatic retry on a transient Wi-Fi / server hiccup so live drafts never drop recommendations
         if SlesdraftsApp.isPaused { throw SlengineAPIError.paused }
         var lastError: Error = SlengineAPIError.decodingFailed
-        for attempt in 0..<2 {
+        var request = SlesdraftsApp.request(url)
+        if optional { request.timeoutInterval = 1.2 }
+        for attempt in 0..<(optional ? 1 : 2) {
             do {
-                let (data, response) = try await session.data(for: SlesdraftsApp.request(url))
+                try Task.checkCancellation()
+                let (data, response) = try await session.data(for: request)
                 if SlesdraftsApp.checkPaused(response: response, data: data) { throw SlengineAPIError.paused }
                 guard let http = response as? HTTPURLResponse else { throw SlengineAPIError.decodingFailed }
                 guard (200..<300).contains(http.statusCode) else { throw SlengineAPIError.httpError(http.statusCode) }
@@ -457,7 +494,7 @@ final class SlengineAPIClient {
                 throw SlengineAPIError.httpError(code)
             } catch {
                 lastError = error
-                if attempt == 0 { try? await Task.sleep(nanoseconds: 300_000_000) }
+                if !optional && attempt == 0 { try await Task.sleep(nanoseconds: 300_000_000) }
             }
         }
         throw lastError

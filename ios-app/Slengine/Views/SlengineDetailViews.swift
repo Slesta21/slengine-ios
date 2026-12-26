@@ -46,6 +46,7 @@ struct FavoriteBrawlersSheet: View {
     var ownedP11Keys: Set<String> = []
     var mostPlayed: [String] = []
     var english: Bool = false
+    var singleChoice = false
 
     @State private var query: String = ""
 
@@ -78,7 +79,7 @@ struct FavoriteBrawlersSheet: View {
                                 selectedKeys = mostPlayed.sorted()
                             }
                         }
-                        if !ownedP11Keys.isEmpty {
+                        if !singleChoice && !ownedP11Keys.isEmpty {
                             SlesPill(text: english ? L("All Power 11 (\(ownedP11Keys.count))") : "Alle Power 11 (\(ownedP11Keys.count))", selected: false) {
                                 selectedKeys = Array(ownedP11Keys).sorted()
                             }
@@ -137,6 +138,10 @@ struct FavoriteBrawlersSheet: View {
     private func toggle(_ key: String) {
         let canon = BrawlerCatalog.canonicalKey(key)
         var current = selectedSet
+        if singleChoice {
+            selectedKeys = current.contains(canon) ? [] : [canon]
+            return
+        }
         if current.contains(canon) {
             current.remove(canon)
         } else {
@@ -160,7 +165,7 @@ struct MePage: View {
     @State private var refreshFailed = false
 
     private enum Choice: Int, Identifiable {
-        case favorites, comfort
+        case favorites, comfort, planned
         var id: Int { rawValue }
     }
 
@@ -190,6 +195,10 @@ struct MePage: View {
             }
             poolCard
             VStack(spacing: 0) {
+                brawlerRow(english ? L("Planned pick") : "Geplanter Pick",
+                           english ? L("Suggests banning the strongest counter to your pick.") : "Schlägt einen Ban gegen seinen stärksten Counter vor.",
+                           [viewModel.settings.plannedPick].compactMap { $0 }) { choosing = .planned }
+                Hairline()
                 brawlerRow(english ? L("Favorites") : "Favoriten", english ? L("For “Only favorites”") : "Für „Nur Favoriten“", viewModel.settings.favoriteBrawlerKeys) { choosing = .favorites }
                 Hairline()
                 brawlerRow(english ? L("Comfort brawlers") : "Komfort-Brawler", english ? L("Graded more gently") : "Zählen bei der Pick-Note milder", archiveStore.comfortBrawlerKeys.sorted()) { choosing = .comfort }
@@ -209,7 +218,17 @@ struct MePage: View {
             }
         }
         .sheet(item: $choosing) { which in
-            if which == .favorites {
+            if which == .planned {
+                FavoriteBrawlersSheet(
+                    title: english ? L("Planned pick") : "Geplanter Pick",
+                    selectedKeys: Binding(get: { [viewModel.settings.plannedPick].compactMap { $0 } }, set: {
+                        viewModel.settings.plannedPick = $0.first
+                        viewModel.applySettings()
+                        choosing = nil
+                    }),
+                    ownedP11Keys: viewModel.ownedP11Keys, english: english, singleChoice: true
+                )
+            } else if which == .favorites {
                 FavoriteBrawlersSheet(
                     title: english ? L("Favorites") : "Favoriten",
                     selectedKeys: Binding(get: { viewModel.settings.favoriteBrawlerKeys }, set: { viewModel.settings.favoriteBrawlerKeys = $0; viewModel.applySettings() }),
@@ -271,6 +290,10 @@ struct MePage: View {
         let first = (pool?.keys ?? []).sorted { (cups[$0] ?? 0) != (cups[$1] ?? 0) ? (cups[$0] ?? 0) > (cups[$1] ?? 0) : $0 < $1 }.prefix(5)
         return VStack(alignment: .leading, spacing: 14) {
             GroupTitle(text: english ? L("Suggestions for your pick") : "Vorschläge für deinen Pick")
+            SwitchLine(title: english ? L("Sound only on my turn") : "Ton nur bei meinem Zug", isOn: Binding(
+                get: { viewModel.settings.soundOnlyOnMyTurn },
+                set: { viewModel.settings.soundOnlyOnMyTurn = $0; viewModel.saveNotificationSettings() }
+            ))
             if !p11.isEmpty {
                 SwitchLine(title: english ? L("Only Power 11") : "Nur Power 11", isOn: Binding(get: { viewModel.settings.onlyPower11 }, set: { _ in viewModel.toggleOnlyPower11() }))
                 if viewModel.settings.onlyPower11, accountService.activeAccount?.brawlerBuffies?.isEmpty == false {
