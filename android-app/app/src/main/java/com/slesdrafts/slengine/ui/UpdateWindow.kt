@@ -1,5 +1,11 @@
 package com.slesdrafts.slengine.ui
 
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.SweepGradientShader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.animation.core.LinearEasing
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -61,8 +67,8 @@ import kotlin.math.roundToInt
 private const val DONE_MS = 2_600L
 
 /**
- * Big and once per version: one button, "Later". A tap next to it does nothing. While it loads a ring closes around the logo;
- * the new version opens with the closed ring and a tick, and the window leaves by itself.
+ * Big and once per version: one button, "Later". A tap next to it does nothing. While it loads the ring of the logo closes;
+ * the new version opens with the full logo and a tick, and the window leaves by itself.
  */
 @Composable
 internal fun UpdateWindow(u: AppUpdate, moves: Boolean, actions: MainActions) {
@@ -123,43 +129,85 @@ internal fun UpdateWindow(u: AppUpdate, moves: Boolean, actions: MainActions) {
     }
 }
 
-/** The logo; a white ring closes around it, at the end the logo makes room for a tick. */
+/**
+ * The coloured ring of the logo is the progress: it closes from the top, its colours travel, and it changes between rounded
+ * square and circle all the time. In the new version it settles into the logo again and a tick pops up.
+ */
 @Composable
 private fun Ring(u: AppUpdate, part: () -> Float, moves: Boolean) {
     val done = u.step == AppUpdate.Step.DONE
-    val ring = u.busy || done
-    val shown by animateFloatAsState(if (ring) 1f else 0f, if (moves) spring(stiffness = Spring.StiffnessMediumLow) else snap(), label = "track")
+    // 0 = the plain logo, 1 = the ring at work. The new version starts where the old one ended.
+    val work = remember { Animatable(if (moves && done) 1f else 0f) }
+    LaunchedEffect(u.busy) {
+        val to = if (u.busy) 1f else 0f
+        if (moves) work.animateTo(to, if (done) spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessLow) else spring(stiffness = Spring.StiffnessMediumLow)) else work.snapTo(to)
+    }
     val tick = remember { Animatable(if (moves) 0f else 1f) }
-    val pop = remember { Animatable(1f) }
+    val pop = remember { Animatable(if (moves) 0f else 1f) }
     val haptic = LocalHapticFeedback.current
     if (done) LaunchedEffect(Unit) {
         if (!moves) return@LaunchedEffect
-        delay(200)
-        tick.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
+        delay(450)
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        pop.animateTo(1.1f, tween(110))
-        pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium))
+        launch { pop.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium)) }
+        delay(120)
+        tick.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
     }
-    // Nobody knows how long Android takes: the logo breathes, so it is clear that something happens.
-    val breath = if (moves && u.step == AppUpdate.Step.INSTALLING) {
-        rememberInfiniteTransition(label = "breath").animateFloat(1f, 0.86f, infiniteRepeatable(tween(650, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "breath")
-    } else null
-    Box(Modifier.size(104.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            if (shown <= 0f) return@Canvas
-            val w = 5.dp.toPx()
-            val box = Size(size.width - w, size.height - w)
-            val at = Offset(w / 2, w / 2)
-            drawArc(SlesColors.HairlineStrong, 0f, 360f, false, at, box, shown.coerceIn(0f, 1f), Stroke(w))
-            val p = part()
-            if (p > 0f) drawArc(SlesColors.TextPrimary, -90f, 360f * p, false, at, box, shown.coerceIn(0f, 1f), Stroke(w, cap = StrokeCap.Round))
+    val run = if (moves && (u.busy || work.isRunning)) rememberInfiniteTransition(label = "ring") else null
+    val circle = run?.animateFloat(0f, 1f, infiniteRepeatable(tween(900, delayMillis = 150, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "form")
+    val turn = run?.animateFloat(0f, 360f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "colours")
+    Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(92.dp)) {
+            val on = work.value
+            val form = if (done) on else (circle?.value ?: 0f) * on
+            val w = (1.8f + 4.2f * on.coerceIn(0f, 1f)).dp.toPx()
+            val side = size.minDimension - w
+            val path = ringPath(Offset(w / 2, w / 2), side, side * (LOGO_CORNER + (0.5f - LOGO_CORNER) * form).coerceIn(0.1f, 0.5f))
+            drawPath(path, Color.Black)
+            // Times "on": the colours come to rest where the logo has them, without a jump.
+            val colours = object : ShaderBrush() {
+                override fun createShader(size: Size) = SweepGradientShader(center, LogoColors).apply {
+                    setLocalMatrix(android.graphics.Matrix().apply { setRotate((turn?.value ?: 0f) * on, center.x, center.y) })
+                }
+            }
+            val closed = if (done || !u.busy) 1f else part()
+            if (closed >= 0.999f) drawPath(path, colours, style = Stroke(w))
+            else {
+                drawPath(path, SlesColors.HairlineStrong, style = Stroke(w))
+                val m = PathMeasure().apply { setPath(path, false) }
+                val now = Path().also { m.getSegment(0f, m.length * closed, it, true) }
+                if (closed > 0f) drawPath(now, colours, style = Stroke(w, cap = StrokeCap.Round))
+            }
         }
-        if (!done) Box(Modifier.graphicsLayer { val s = (1f - 0.3f * shown) * (breath?.value ?: 1f); scaleX = s; scaleY = s }) { Logo(76.dp) }
-        else Canvas(Modifier.size(46.dp)) {
-            val all = Path().apply { moveTo(size.width * 0.1f, size.height * 0.54f); lineTo(size.width * 0.4f, size.height * 0.82f); lineTo(size.width * 0.92f, size.height * 0.22f) }
-            val m = PathMeasure().apply { setPath(all, false) }
-            val now = Path().also { m.getSegment(0f, m.length * tick.value, it, true) }
-            if (tick.value > 0f) drawPath(now, SlesColors.TextPrimary, style = Stroke(6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        SMark(64.dp, false)
+        if (done) Box(
+            Modifier.align(Alignment.BottomEnd).size(32.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.clip(CircleShape).background(SlesColors.TextPrimary),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(Modifier.size(17.dp)) {
+                val all = Path().apply { moveTo(size.width * 0.1f, size.height * 0.54f); lineTo(size.width * 0.4f, size.height * 0.82f); lineTo(size.width * 0.92f, size.height * 0.22f) }
+                val m = PathMeasure().apply { setPath(all, false) }
+                val now = Path().also { m.getSegment(0f, m.length * tick.value, it, true) }
+                if (tick.value > 0f) drawPath(now, Color.Black, style = Stroke(3.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
         }
     }
+}
+
+private const val LOGO_CORNER = 0.28f
+
+/** Square with round corners that starts in the middle of its top edge and runs clockwise; with r = side / 2 it is a circle. */
+private fun ringPath(at: Offset, side: Float, r: Float) = Path().apply {
+    val (x, y) = at
+    val d = 2 * r
+    moveTo(x + side / 2, y)
+    lineTo(x + side - r, y)
+    arcTo(Rect(x + side - d, y, x + side, y + d), -90f, 90f, false)
+    lineTo(x + side, y + side - r)
+    arcTo(Rect(x + side - d, y + side - d, x + side, y + side), 0f, 90f, false)
+    lineTo(x + r, y + side)
+    arcTo(Rect(x, y + side - d, x + d, y + side), 90f, 90f, false)
+    lineTo(x, y + r)
+    arcTo(Rect(x, y, x + d, y + d), 180f, 90f, false)
+    close()
 }
