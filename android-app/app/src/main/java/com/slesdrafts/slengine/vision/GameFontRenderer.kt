@@ -18,7 +18,11 @@ class GameFontRenderer(context: Context) : (String) -> SoftText? {
         typeface = ResourcesCompat.getFont(context, R.font.lilita_one)
     }
 
+    /** The game's Cyrillic letters are not in its Latin font; this one comes very close. */
+    private val cyrillic = Paint(paint).apply { typeface = ResourcesCompat.getFont(context, R.font.inter_800) }
+
     override fun invoke(text: String): SoftText? {
+        val paint = if (text.any { it in 'Ѐ'..'ӿ' }) cyrillic else paint
         val w = ceil(paint.measureText(text)).toInt() + 20
         val h = 102
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -27,7 +31,7 @@ class GameFontRenderer(context: Context) : (String) -> SoftText? {
             Canvas(bmp).drawText(text, 10f, h / 2f - (fm.ascent + fm.descent) / 2f, paint)
             val px = IntArray(w * h)
             bmp.getPixels(px, 0, w, 0, 0, w, h)
-            SoftText.fromAlpha(FloatArray(px.size) { (px[it] ushr 24) / 255f }, w, h)
+            SoftText.reference(FloatArray(px.size) { (px[it] ushr 24) / 255f }, w, h)
         } finally {
             bmp.recycle()
         }

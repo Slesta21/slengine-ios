@@ -82,7 +82,7 @@ object TestAssets {
         val int = Int::class.javaPrimitiveType
         val float = Float::class.javaPrimitiveType
         val fontClass = Class.forName("java.awt.Font")
-        val base = fontClass.getMethod("createFont", int, File::class.java).invoke(null, 0, File("src/main/res/font/lilita_one.ttf"))
+        val base = fontClass.getMethod("createFont", int, File::class.java).invoke(null, 0, File(if (text.any { it in 'Ѐ'..'ӿ' }) "src/main/res/font/inter_800.ttf" else "src/main/res/font/lilita_one.ttf"))
         val font = fontClass.getMethod("deriveFont", float).invoke(base, 64f)
         val w = 60 * text.length + 40
         val h = 102
@@ -104,7 +104,7 @@ object TestAssets {
             val small = boxScale(IntArray(argb.size) { val a = argb[it] ushr 24; (a shl 16) or (a shl 8) or a }, w, h, sw, sh)
             return com.slesdrafts.slengine.vision.core.SoftText.fromAlpha(FloatArray(sw * sh) { (small[it] and 255) / 255f }, sw, sh)
         }
-        return com.slesdrafts.slengine.vision.core.SoftText.fromAlpha(FloatArray(argb.size) { (argb[it] ushr 24) / 255f }, w, h)
+        return com.slesdrafts.slengine.vision.core.SoftText.reference(FloatArray(argb.size) { (argb[it] ushr 24) / 255f }, w, h)
     }
 
     /**

@@ -62,4 +62,12 @@ class MatchHidingTest {
         repeat(2) { m.picture(true, false, 26_000L + it * 200L, true, named = true) }
         assertFalse(m.hidden)
     }
+
+    @Test fun anUnreadableMapNameDoesNotHideTheWholeNextDraft() {
+        run(draft = true, complete = false, from = 0, until = 5)
+        run(draft = false, complete = false, from = 5, until = 15)
+        assertTrue(m.hidden)
+        for (i in 0..16) m.picture(true, false, 15_000L + i * 1_000L, true, named = false)
+        assertFalse(m.hidden)
+    }
 }

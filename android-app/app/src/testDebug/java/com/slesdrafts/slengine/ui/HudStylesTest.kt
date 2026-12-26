@@ -4,15 +4,25 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Point
 import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ApplicationProvider
 import coil.Coil
 import coil.ImageLoader
 import coil.map.Mapper
 import com.slesdrafts.slengine.service.GridMark
+import com.slesdrafts.slengine.service.GridMarks
+import com.slesdrafts.slengine.model.MarkStyle
+import com.slesdrafts.slengine.service.FollowedMarks
+import com.slesdrafts.slengine.service.PipChoice
+import com.slesdrafts.slengine.service.gridTips
+import com.slesdrafts.slengine.service.GridShade
 import com.slesdrafts.slengine.service.Pictures
 import com.slesdrafts.slengine.engine.PickPool
 import com.slesdrafts.slengine.engine.SlengineApiClient
@@ -31,10 +41,13 @@ import com.slesdrafts.slengine.model.SlengineSettings
 import com.slesdrafts.slengine.model.SlesLang
 import com.slesdrafts.slengine.model.TeamColor
 import com.slesdrafts.slengine.service.FloatingHudView
+import com.slesdrafts.slengine.service.HudDeparture
+import com.slesdrafts.slengine.service.HudLock
 import com.slesdrafts.slengine.service.HudNotice
 import com.slesdrafts.slengine.service.HudPart
 import com.slesdrafts.slengine.vision.TestAssets
 import com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer
+import com.slesdrafts.slengine.vision.core.NormRect
 import com.slesdrafts.slengine.vision.core.RgbaFrame
 import kotlinx.coroutines.Dispatchers
 import org.json.JSONObject
@@ -139,6 +152,16 @@ class HudStylesTest {
         return out
     }
 
+    private fun position(style: OverlayStyle, bmp: Bitmap, w: Int, h: Int) =
+        when (style) {
+            OverlayStyle.INSEL, OverlayStyle.KLASSISCH, OverlayStyle.STRATEGE -> w - bmp.width - 24 to 24
+            OverlayStyle.FUGE -> 608 to ((h - bmp.height) * .9f).toInt()
+            OverlayStyle.KARTEN -> w - bmp.width - 24 to h - bmp.height - 24
+            OverlayStyle.SOCKEL -> w - bmp.width - 24 to h - bmp.height
+            OverlayStyle.PIP -> (w * .285f).toInt() - bmp.width to (h - bmp.height) / 2
+            else -> w - bmp.width to h - bmp.height
+        }
+
     private fun shot(name: String, v: FloatingHudView) {
         val bmp = windows(v)
         val dir = System.getenv("SLES_SHOTS") ?: return
@@ -146,15 +169,101 @@ class HudStylesTest {
         val h = 798
         val pic = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         BitmapFactory.decodeFile(System.getenv("SLES_BACKDROP") ?: File(TestAssets.screensDir, screen).path)?.let { Canvas(pic).drawBitmap(it, null, Rect(0, 0, w, h), null) }
-        val (x, y) = when (v.state.settings.overlayStyle) {
-            OverlayStyle.INSEL, OverlayStyle.KLASSISCH, OverlayStyle.STRATEGE -> w - bmp.width - 24 to 24
-            OverlayStyle.FUGE -> 608 to ((h - bmp.height) * .9f).toInt()
-            OverlayStyle.KARTEN -> w - bmp.width - 24 to h - bmp.height - 24
-            OverlayStyle.SOCKEL -> w - bmp.width - 24 to h - bmp.height
-            else -> w - bmp.width to h - bmp.height
-        }
+        val (x, y) = position(v.state.settings.overlayStyle, bmp, w, h)
         Canvas(pic).drawBitmap(bmp, x.toFloat(), y.toFloat(), null)
         File(dir, "stil-$name.png").outputStream().use { pic.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun departure() {
+        SlesLang.load(File("src/main/assets/sprachen.json").readText())
+        SlesLang.set("it")
+        try {
+            departureFrames()
+        } finally {
+            SlesLang.set("de")
+        }
+    }
+
+    private fun departureFrames() {
+        val finished = states.first { it.first == "fertig" }.second.copy(settings = SlengineSettings().withLanguage("it"))
+        val size = Point(1730, 798)
+        val blank = Bitmap.createBitmap(size.x, size.y, Bitmap.Config.ARGB_8888)
+        val actual = blank.copy(blank.config!!, true)
+        for (style in OverlayStyle.entries) {
+            val v = view(style, finished)
+            val original = windows(v)
+            val (x, y) = position(style, original, size.x, size.y)
+            val parent = FrameLayout(v.context)
+            (v.context as ComponentActivity).setContentView(parent)
+            val views = v.parts().mapIndexed { i, r ->
+                val part = if (i == 0) v else HudPart(v, i)
+                parent.addView(part)
+                part.layout(x + r.left, y + r.top, x + r.right, y + r.bottom)
+                part
+            }
+            val exit = HudDeparture.capture(views, size)
+            fun frame(t: Float) {
+                actual.eraseColor(0)
+                exit.drawAt(Canvas(actual), t)
+            }
+            frame(0f)
+            assertTrue(style.id, !actual.sameAs(blank))
+            val start = actual.copy(actual.config!!, false)
+            frame(.42f)
+            assertTrue(style.id, !actual.sameAs(start) && !actual.sameAs(blank))
+            frame(.76f)
+            assertTrue(style.id, !actual.sameAs(start) && !actual.sameAs(blank))
+            frame(1f)
+            assertTrue(style.id, actual.sameAs(blank))
+            v.motion.enter()
+            assertTrue(views.all { it.alpha == 1f && it.translationX == 0f && it.translationY == 0f })
+            System.getenv("SLES_EXIT_FRAMES")?.let { dir ->
+                val frames = (HudDeparture.DURATION_MS * 60 / 1000).toInt()
+                for (i in 0..frames) {
+                    frame(i.toFloat() / frames)
+                    File(dir, "${style.id}-$i.png").outputStream().use { actual.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                }
+            }
+        }
+    }
+
+    @Test fun interruptDepartureAndKeepTheOriginalWindows() {
+        assertTrue(!HudDeparture.allowed(reduceMotion = true, hot = false))
+        assertTrue(!HudDeparture.allowed(reduceMotion = false, hot = true))
+        val v = view(OverlayStyle.INSEL, states.first { it.first == "fertig" }.second)
+        val activity = v.context as ComponentActivity
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        val parts = v.parts().mapIndexed { i, r ->
+            val part = if (i == 0) v else HudPart(v, i)
+            parent.addView(part)
+            part.layout(r.left + 100, r.top, r.right + 100, r.bottom)
+            part
+        }
+        val lock = HudLock(v)
+        parent.addView(lock)
+        lock.layout(0, 0, 48, 48)
+        val size = Point(1730, 798)
+        val exit = HudDeparture.capture(parts + lock, size)
+        val image = Bitmap.createBitmap(size.x, size.y, Bitmap.Config.ARGB_8888)
+        exit.drawAt(Canvas(image), 0f)
+        val location = IntArray(2)
+        for (part in parts + lock) {
+            part.getLocationOnScreen(location)
+            assertTrue(image.getPixel(location[0] + part.width / 2, location[1] + part.height / 2) != 0)
+        }
+        var finished = false
+        val wm = activity.windowManager
+        val base = WindowManager.LayoutParams()
+        exit.play(wm, base, .8f) { finished = true }
+        val params = exit.layoutParams as WindowManager.LayoutParams
+        assertTrue(params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
+        assertTrue(params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0)
+        assertTrue(params.alpha == .8f && base.alpha == 1f)
+        exit.dismiss(wm)
+        ShadowLooper.idleMainLooper(HudDeparture.DURATION_MS + 200, TimeUnit.MILLISECONDS)
+        assertTrue(!finished && exit.parent == null)
+        assertTrue((parts + lock).all { it.parent == parent })
     }
 
     private fun all(style: OverlayStyle) {
@@ -170,6 +279,26 @@ class HudStylesTest {
             val e = SlengineApiClient.parseGetResponse(JSONObject(javaClass.getResource("/ui/pick.json")!!.readText()), d, d.currentTurnTeam, s, emptySet(), favs.toSet())
             assertEquals(name == "filter-leer", e.poolMissed)
             for (style in OverlayStyle.entries) shot("${style.id}-$name", view(style, base(d, "pick").copy(evaluation = e, settings = s)))
+        }
+    }
+
+    @Test fun readyPickKeepsItsPlaceDuringGrade() {
+        val next = base(draft(2, 2), "pick")
+        val before = base(draft(1, 2), "duo")
+        for (style in listOf(OverlayStyle.INSEL, OverlayStyle.SOCKEL, OverlayStyle.FUGE, OverlayStyle.UEBERTRAGUNG)) {
+            val v = view(style, next, before)
+            assertEquals(next.pickHistory.last(), v.freshGrade)
+            val graded = windows(v)
+            val area = when (style) {
+                OverlayStyle.FUGE, OverlayStyle.UEBERTRAGUNG -> v.parts().first()
+                else -> v.parts().last()
+            }
+            v.endMessage()
+            val plain = windows(v)
+            assertEquals(v.desiredSizePx(), graded.width to graded.height)
+            fun lead(b: Bitmap) = Bitmap.createBitmap(b, area.left, area.top, area.width(), area.height())
+            assertTrue("$style hid the next pick", lead(graded).sameAs(lead(plain)))
+            assertTrue("$style lost the grade", !graded.sameAs(plain))
         }
     }
 
@@ -263,6 +392,8 @@ class HudStylesTest {
     @Test fun chaosInGame() = chaos(OverlayStyle.SPIEL, 7)
 
     @Test fun chaosStrategist() = chaos(OverlayStyle.STRATEGE, 8)
+    @Test fun chaosPip() = chaos(OverlayStyle.PIP, 9)
+    @Test fun pip() = all(OverlayStyle.PIP)
     @Test fun strategist() = all(OverlayStyle.STRATEGE)
     @Test fun glass() {
         for (style in OverlayStyle.entries) for (i in listOf(0, 3)) shot("${style.id}-glas-${states[i].first}", view(style, states[i].second.copy(settings = states[i].second.settings.copy(glass = SlengineSettings.MAX_GLASS))))
@@ -316,7 +447,7 @@ class HudStylesTest {
             val v = view(OverlayStyle.SPIEL, s, before)
             val (w, h) = v.desiredSizePx()
             val n = com.slesdrafts.slengine.service.OverlayPlacement.notice(
-                v.parts().map { com.slesdrafts.slengine.vision.core.NormRect(it.left / w.toDouble(), it.top / h.toDouble(), it.width() / w.toDouble(), it.height() / h.toDouble()) },
+                v.screenRects(0, 0, w, h),
                 areas!!, com.slesdrafts.slengine.vision.DraftStateTracker.Open((0..5).toSet(), (0..5).toSet(), true))
             assertEquals(name, null, n)
         }
@@ -403,7 +534,10 @@ class HudStylesTest {
         for (style in OverlayStyle.entries.filter { it != OverlayStyle.SPIEL }) {
             val activity = Robolectric.setupActivity(ComponentActivity::class.java)
             val v = FloatingHudView(activity, { _, _ -> }, { _, _ -> }, {}, {}, {}, {})
-            fun set(i: Int) = v.updateState(states[i].second.let { s -> s.copy(settings = s.settings.copy(overlayStyle = style, pickMessage = false)) })
+            // Test the suggestion transition alone. The own pick also gets a landing ring on confirmation (ownPickClicksIntoPlace).
+            fun set(i: Int) = v.updateState(states[i].second.let { s ->
+                s.copy(snapshot = s.snapshot?.copy(myBlueSlot = 0), settings = s.settings.copy(overlayStyle = style, pickMessage = false))
+            })
             set(0)
             activity.setContentView(v)
             assertTrue(v.isAttachedToWindow)
@@ -425,7 +559,7 @@ class HudStylesTest {
             assertTrue("$style in between", far(a, frames[2]) > way * .02 && far(b, frames[2]) > way * .02)
             assertEquals("$style is there after half a second", 0.0, far(b, frames.last()), way * .02)
             assertTrue("$style ends at the new picture: ${far(b, frames.last())} of $way", far(b, frames.last()) < way * .2)
-            // What is the same before and after stands still; only a suggestion on its way to another place passes over it.
+            // What is the same before and after stands still; the cards may move as a group.
             for ((n, f) in frames.withIndex()) {
                 var same = 0
                 var moved = 0
@@ -531,6 +665,149 @@ class HudStylesTest {
         assertEquals(1f, v.scale)
     }
 
+    @Test fun pipCordUsesStationaryNonTouchableWindows() {
+        assertEquals(9, OverlayStyle.entries.size)
+        val hud = view(OverlayStyle.PIP, states.first().second)
+        val windows = mutableMapOf<View, WindowManager.LayoutParams>()
+        val wm = object : WindowManager by (hud.context as ComponentActivity).windowManager {
+            override fun addView(view: View, params: ViewGroup.LayoutParams) {
+                windows[view] = params as WindowManager.LayoutParams
+            }
+            override fun removeViewImmediate(view: View) { windows.remove(view) }
+        }
+        val marks = GridMarks(hud.context, wm, .8f)
+        val grid = NormRect(.36, .12, .64, .88)
+        val tips = gridTips(hud.state)
+        val key = tips.keys.first()
+        for ((w, h) in listOf(2400 to 1080, 1920 to 1080, 2000 to 1500)) {
+            val pip = hud.screenRects(40, 0, w, h).single()
+            val covered = listOf(pip, NormRect(.55, .65, .2, .15))
+            fun show(hook: String?) = marks.show(mapOf(key to NormRect(.6, .26, .09, .14)), tips,
+                WindowManager.LayoutParams(), w, h, grid, covered, GridShade.OFF, null, MarkStyle.BANNER, hook, pip)
+            assertTrue(show(key))
+            val pieces = windows.keys.toSet()
+            val rects = windows.values.map {
+                assertTrue(it.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
+                assertTrue(it.alpha <= .8f)
+                Rect(it.x, it.y, it.x + it.width, it.y + it.height)
+            }
+            assertTrue(rects.size > 1)
+            assertTrue(rects.any { it.contains(40 + hud.desiredSizePx().first, (pip.height * h * 62 / 88).toInt()) })
+            for ((i, r) in rects.withIndex()) {
+                assertTrue(rects.take(i).none { Rect.intersects(r, it) })
+                assertTrue(covered.none { it.x * w < r.right - .5 && (it.x + it.width) * w > r.left + .5 &&
+                    it.y * h < r.bottom - .5 && (it.y + it.height) * h > r.top + .5 })
+            }
+            assertTrue(show(null))
+            assertEquals(pieces, windows.keys)
+            marks.clear()
+            assertTrue(windows.isEmpty())
+        }
+    }
+
+    @Test fun pipReleasesTheCordBeforeTheOldBorderFades() {
+        val grid = NormRect(.35, .12, .65, .88)
+        val pip = NormRect(.1, .4, .15, .2)
+        val cells = mapOf("MAX" to NormRect(.6, .25, .1, .2))
+        val tips = mapOf("MAX" to com.slesdrafts.slengine.service.GridTip(GridMark.BEST))
+        val v = GridMarks.MarkView(ctxForMarks(), 1000, 500, grid)
+        v.layout(0, 0, 1000, 500)
+        fun render(visible: Boolean): Bitmap {
+            v.update(if (visible) cells else emptyMap(), tips, GridShade.OFF, hook = "MAX", pip = pip,
+                still = false, now = android.os.SystemClock.uptimeMillis() - if (visible) 200 else 20)
+            return Bitmap.createBitmap(1000, 500, Bitmap.Config.ARGB_8888).also { v.draw(Canvas(it)) }
+        }
+        val before = render(true)
+        val after = render(false)
+        fun hasInk(image: Bitmap, x: Int) = (0 until image.height).any { image.getPixel(x, it) != 0 }
+        assertTrue(hasInk(before, 300))
+        assertTrue(!hasInk(after, 300))
+        assertTrue(hasInk(after, 650))
+    }
+
+    @Test fun pipFollowsOnlyTheFirstVisibleRecommendation() {
+        val s = states.first().second.copy(settings = SlengineSettings(overlayStyle = OverlayStyle.PIP, markGrid = true, tapThrough = true))
+        val v = view(OverlayStyle.PIP, s)
+        val tips = gridTips(s)
+        val key = tips.keys.first()
+        val guide = v.pip
+        assertEquals(PipChoice(key, false), guide.choice)
+        assertTrue(v.locked)
+        val grid = NormRect(.35, .12, .65, .88)
+        val cell = NormRect(.45, .26, .09, .14)
+        val tracker = FollowedMarks()
+        tracker.found(mapOf(key to cell, tips.keys.last() to cell.copy(y = .7)), tips.keys, 0, 1000, grid, emptyList())
+        fun locate(scroll: Int, covered: List<NormRect> = emptyList()) =
+            guide.locate(tracker.at(scroll, 0.0, 1000, grid, covered), tips)
+        assertEquals(null, locate(-250))
+        assertEquals(key, locate(0))
+        assertEquals(null, locate(0, listOf(cell)))
+        assertEquals(key, locate(0))
+        assertEquals(null, locate(-250))
+        assertTrue(!guide.found)
+        assertEquals(key, locate(0))
+        guide.onMenuChanged = { locate(0) }
+        v.styles.setMenu(true)
+        assertTrue(!guide.found)
+        v.styles.setMenu(false)
+        assertTrue(guide.found)
+        v.updateState(s.copy(settings = s.settings.copy(markGrid = false)))
+        assertEquals(null, locate(0))
+        assertEquals(key, guide.choice?.key)
+        v.updateState(s.copy(snapshot = s.snapshot!!.copy(myBlueSlot = 0)))
+        assertEquals(null, guide.choice)
+        v.updateState(states[3].second.copy(settings = s.settings))
+        assertEquals(PipChoice("THUNDERFROGS", true), guide.choice)
+        assertEquals(null, locate(0))
+        val bans = gridTips(v.state)
+        assertEquals(null, guide.locate(mapOf("VINCE" to cell), bans))
+        assertEquals("THUNDERFROGS", guide.locate(mapOf("THUNDERFROGS" to cell), bans))
+        v.updateState(s.copy(settings = s.settings.copy(overlayStyle = OverlayStyle.INSEL)))
+        assertEquals(null, guide.choice)
+    }
+
+    @Test fun pipPreviewFindsAndReleases() {
+        SlesLang.load(File("src/main/assets/sprachen.json").readText())
+        SlesLang.set("it")
+        try {
+            assertEquals("Scegli Max!", PipChoice("MAX", false).label(true))
+            assertEquals("Banna Colt!", PipChoice("COLT", true).label(true))
+            assertEquals("Colt", PipChoice("COLT", true).label(false))
+            val s = SlengineSettings(overlayStyle = OverlayStyle.PIP, markGrid = true).withLanguage("it")
+            for (scene in listOf(PreviewScene.Next, PreviewScene.Ban)) {
+                val preview = PreviewView(ctxForMarks(), false, false)
+                preview.layout(0, 0, 1730, 798)
+                fun frame(ms: Long, name: String): Bitmap {
+                    ShadowLooper.idleMainLooper(ms, TimeUnit.MILLISECONDS)
+                    val b = Bitmap.createBitmap(1730, 798, Bitmap.Config.ARGB_8888)
+                    preview.draw(Canvas(b))
+                    System.getenv("SLES_SHOTS")?.let { dir ->
+                        File(dir, "guide-$scene-$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    }
+                    return b
+                }
+                preview.show(s, 1f, scene, true)
+                val flight = frame(200, "flight")
+                val hovering = frame(520, "hover")
+                frame(900, "approach")
+                val locked = frame(300, "lock")
+                val hud = preview.getChildAt(0) as FloatingHudView
+                assertTrue(hud.pip.found)
+                assertTrue(!flight.sameAs(hovering) && !hovering.sameAs(locked))
+                assertTrue(locked.sameAs(frame(700, "still")))
+                frame(1800, "lost")
+                assertTrue(!hud.pip.found)
+                frame(1600, "approachAgain")
+                assertTrue(locked.sameAs(frame(300, "return")))
+                preview.show(s.copy(reduceMotion = true), 1f, scene, true)
+                assertTrue(frame(0, "reduced").sameAs(frame(2400, "reducedLater")))
+                assertTrue(hud.pip.found)
+            }
+        } finally {
+            SlesLang.set("de")
+        }
+    }
+
     /** The marks in the game's grid, placed by the recognition itself. */
     @Test fun gridMarks() {
         com.slesdrafts.slengine.vision.TestAssets.loadReferences()
@@ -546,38 +823,118 @@ class HudStylesTest {
             repeat(3) { find(f) }
             val found = find(f)
             assertEquals(name, tips.keys, found.map { it.key }.toSet())
-            val area = finder.grid(a, f.width, f.height)!!
-            for (style in com.slesdrafts.slengine.model.MarkStyle.entries) for (dim in listOf(false, true)) {
-                val what = "$name $style dark=$dim"
-                fun paint(on: Bitmap) {
-                    fun px(r: com.slesdrafts.slengine.vision.core.NormRect) = android.graphics.RectF((r.x * on.width).toFloat(), (r.y * on.height).toFloat(), ((r.x + r.width) * on.width).toFloat(), ((r.y + r.height) * on.height).toFloat())
-                    val scene = com.slesdrafts.slengine.service.MarkScene(found.map { x ->
-                        val i = tips.keys.indexOf(x.key)
-                        com.slesdrafts.slengine.service.MarkAt(x.key, com.slesdrafts.slengine.service.GridTip(tips.getValue(x.key), 1f - i * .3f, i + 1, "+4.6"), px(x.cell))
-                    }, style, if (dim) px(area) else null)
-                    // Like Android does it with the window: draw all of it, then lay it over the game at 80 %.
-                    val c = Canvas(on)
-                    c.saveLayerAlpha(null, 204)
-                    com.slesdrafts.slengine.service.MarkPainter(ctxForMarks()).draw(c, scene)
-                    c.restore()
-                }
-                System.getenv("SLES_SHOTS")?.let { d ->
-                    val big = BitmapFactory.decodeFile(File(TestAssets.screensDir, "$name.jpg").path).copy(Bitmap.Config.ARGB_8888, true)
-                    paint(big)
-                    File(d, "marks-$name-$style-$dim.png").outputStream().use { big.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                }
-                // The recording shows our marks too: they must not hide the brawlers from the next picture.
-                val small = Bitmap.createBitmap(f.pixels, f.width, f.height, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
-                paint(small)
-                val again = com.slesdrafts.slengine.vision.ArgbFrameBuffer().also { it.width = f.width; it.height = f.height; it.pixels = IntArray(f.width * f.height).also { p -> small.getPixels(p, 0, f.width, 0, 0, f.width, f.height) } }
-                val light = com.slesdrafts.slengine.vision.GridLight(found.associate { it.key to it.cell }, if (dim) 1f - .8f * com.slesdrafts.slengine.service.GridMarks.DIM else 1f)
-                val g = com.slesdrafts.slengine.vision.GridFinder(json)
-                repeat(4) { g.find(again, a, tips.keys, emptyList(), 0, light) }
-                assertEquals(what, tips.keys, g.find(again, a, tips.keys, emptyList(), 0, light).map { it.key }.toSet())
-                // The draft itself is read the same way.
-                fun read(b: com.slesdrafts.slengine.vision.ArgbFrameBuffer) = com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer().analyze(com.slesdrafts.slengine.vision.core.RgbaFrame().also { it.copyFromArgb(b.pixels, b.width, b.height) }).toString().replace(Regex("@[0-9a-f]+"), "")
-                assertEquals(what, read(f), read(again))
+            val suggestions = tips.mapValues { (key, mark) ->
+                val i = tips.keys.indexOf(key)
+                com.slesdrafts.slengine.service.GridTip(mark, 1f - i * (if (mark == GridMark.BAN) .4f else .28f), i + 1, "+4.6")
             }
+            val button = finder.dividerButton(f, a)
+            assertEquals(name, name.startsWith("ipad"), button != null)
+            fun paint(on: Bitmap, shade: GridShade, style: com.slesdrafts.slengine.model.MarkStyle = com.slesdrafts.slengine.model.MarkStyle.BANNER,
+                      pip: NormRect? = null) = Canvas(on).let { c ->
+                val grid = finder.grid(a, on.width, on.height)!!
+                val v = com.slesdrafts.slengine.service.GridMarks.MarkView(ctxForMarks(), on.width, on.height, grid)
+                v.layout(0, 0, on.width, on.height)
+                v.update(found.associate { it.key to it.cell }, suggestions, shade, button, style, pip?.let { tips.keys.first() }, pip)
+                val area = shade.bounds(grid, on.width, on.height)
+                if (pip == null) c.clipRect((area.x * on.width).toInt(), (area.y * on.height).toInt(), on.width, on.height)
+                c.saveLayerAlpha(null, 204)
+                v.draw(c)
+                c.restore()
+            }
+            val first = tips.keys.first()
+            val state = if (tips[first] == GridMark.BAN) states[3].second else states.first().second
+            val hud = view(OverlayStyle.PIP, state.copy(
+                snapshot = state.snapshot!!.let { it.copy(bluePicks = it.bluePicks.map { key -> if (key == first) "VINCE" else key }) },
+                evaluation = state.evaluation!!.copy(
+                    bans = listOf(BanRecommendation(first, first, "")),
+                    picks = listOf(com.slesdrafts.slengine.model.PickRecommendation(first, first, .55))
+                ),
+                settings = state.settings.copy(markGrid = true, reduceMotion = true)
+            ))
+            hud.previewScale(.8f)
+            val cells = found.associate { it.key to it.cell }
+            assertEquals(first, hud.pip.locate(cells, suggestions))
+            val sprite = windows(hud)
+            val (px, py) = position(OverlayStyle.PIP, sprite, f.width, f.height)
+            val pip = hud.screenRects(px, py, f.width, f.height).single()
+            for (style in com.slesdrafts.slengine.model.MarkStyle.entries) {
+                val original = Bitmap.createBitmap(f.width, f.height, Bitmap.Config.ARGB_8888)
+                val hooked = original.copy(Bitmap.Config.ARGB_8888, true)
+                paint(original, GridShade.OFF, style)
+                paint(hooked, GridShade.OFF, style, pip)
+                assertTrue(!original.sameAs(hooked))
+                for (r in found.map { it.cell } + listOfNotNull(button)) {
+                    val x = ((r.x + r.width * .25) * f.width).toInt()
+                    val y = ((r.y + r.height * .25) * f.height).toInt()
+                    val w = (r.width * .5 * f.width).toInt()
+                    val h = (r.height * .5 * f.height).toInt()
+                    assertTrue("$name $style center $r button=${r == button}", Bitmap.createBitmap(original, x, y, w, h)
+                        .sameAs(Bitmap.createBitmap(hooked, x, y, w, h)))
+                }
+                val sample = Bitmap.createBitmap(f.pixels, f.width, f.height, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
+                paint(sample, GridShade.LIGHT, style, pip)
+                Canvas(sample).drawBitmap(sprite, px.toFloat(), py.toFloat(), null)
+                val frame = com.slesdrafts.slengine.vision.ArgbFrameBuffer().also {
+                    it.width = f.width; it.height = f.height
+                    it.pixels = IntArray(f.width * f.height)
+                    sample.getPixels(it.pixels, 0, f.width, 0, 0, f.width, f.height)
+                }
+                System.getenv("SLES_SHOTS")?.let { dir ->
+                    File(dir, "hook-$name-$style.png").outputStream().use { sample.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                }
+                val tracked = finder.find(frame, a, tips.keys, listOf(pip), marks = cells)
+                assertEquals("$name $style with hook", tips.keys, tracked.map { it.key }.toSet())
+            }
+            val white = Bitmap.createBitmap(f.width, f.height, Bitmap.Config.ARGB_8888)
+            for (shade in GridShade.entries) {
+                white.eraseColor(android.graphics.Color.WHITE)
+                paint(white, shade)
+                val plain = android.graphics.Color.WHITE
+                val bottom = f.height - 2
+                val divider = if (name.startsWith("ipad")) .345 else .332
+                val shaded = white.getPixel(f.width - 2, bottom)
+                assertEquals(shade == GridShade.OFF, shaded == plain)
+                assertEquals("strip next to the divider", shaded, white.getPixel((f.width * (divider + .008)).toInt(), bottom))
+                assertEquals("team panel", plain, white.getPixel((f.width * (divider - .008)).toInt(), bottom))
+                assertEquals("header", plain, white.getPixel(f.width / 2, 0))
+                if (button != null) {
+                    val y = (f.height * 162 / 1335)
+                    assertEquals("blue button", plain, white.getPixel(f.width * 786 / 2000, y))
+                    assertEquals("next to button", shaded, white.getPixel(f.width * 800 / 2000, y))
+                }
+                assertEquals("upper team panel", plain, white.getPixel((f.width * divider).toInt(), f.height / 5))
+            }
+            // The recording shows our marks too: they must not hide the brawler from the next picture.
+            val small = Bitmap.createBitmap(f.pixels, f.width, f.height, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
+            paint(small, GridShade.LIGHT)
+            val again = com.slesdrafts.slengine.vision.ArgbFrameBuffer().also { it.width = f.width; it.height = f.height; it.pixels = IntArray(f.width * f.height).also { p -> small.getPixels(p, 0, f.width, 0, 0, f.width, f.height) } }
+            val motion = com.slesdrafts.slengine.vision.GridScroll()
+            val shadedDraft = com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer().analyze(
+                com.slesdrafts.slengine.vision.core.RgbaFrame().also { it.copyFromArgb(again.pixels, again.width, again.height) })
+            assertTrue("$name shaded: ${shadedDraft.diagnosticSummary}", shadedDraft.isDraftScreen)
+            for (frame in listOf(f, again, f)) {
+                motion.next(f.width, f.height, finder.grid(a, f.width, f.height)!!, emptyList()) { x, y ->
+                    val p = frame.pixels[y * f.width + x]
+                    ((p shr 16 and 255) * 2 + (p shr 8 and 255) * 5 + (p and 255)) shr 3
+                }
+                assertEquals("Drawing or removing the marks must not move or lose the grid", listOf(0, 0, 0), listOf(motion.totalX, motion.total, motion.epoch))
+            }
+            System.getenv("SLES_SHOTS")?.let { d ->
+                val big = BitmapFactory.decodeFile(File(TestAssets.screensDir, "$name.jpg").path).copy(Bitmap.Config.ARGB_8888, true)
+                val full = big.copy(Bitmap.Config.ARGB_8888, true)
+                paint(full, GridShade.LIGHT)
+                File(d, "marks-full-$name.png").outputStream().use { full.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                val plain = big.copy(Bitmap.Config.ARGB_8888, true)
+                paint(plain, GridShade.OFF)
+                File(d, "marks-plain-$name.png").outputStream().use { plain.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                val ranks = big.copy(Bitmap.Config.ARGB_8888, true)
+                paint(ranks, GridShade.OFF, com.slesdrafts.slengine.model.MarkStyle.RANK)
+                File(d, "marks-ranks-$name.png").outputStream().use { ranks.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                paint(big, GridShade.DARK)
+                File(d, "marks-$name.png").outputStream().use { big.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            assertEquals("$name with marks", tips.keys, finder.find(again, a, tips.keys, emptyList()).map { it.key }.toSet())
+            assertEquals("$name with marks", tips.keys, com.slesdrafts.slengine.vision.GridFinder(json).let { g -> repeat(3) { g.find(again, a, tips.keys, emptyList()) }; g.find(again, a, tips.keys, emptyList()) }.map { it.key }.toSet())
         }
     }
 
@@ -593,35 +950,34 @@ class HudStylesTest {
             val finder = com.slesdrafts.slengine.vision.GridFinder(json)
             repeat(4) { finder.find(f, a, all, emptyList()) }
             val found = finder.find(f, a, all, emptyList())
-            for (style in com.slesdrafts.slengine.model.MarkStyle.entries) for (mark in GridMark.entries) {
+            for (style in com.slesdrafts.slengine.model.MarkStyle.entries) for (mark in GridMark.entries) for (shade in listOf(GridShade.OFF, GridShade.LIGHT)) {
                 val on = Bitmap.createBitmap(f.pixels, f.width, f.height, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
-                val scene = com.slesdrafts.slengine.service.MarkScene(found.map { x -> com.slesdrafts.slengine.service.MarkAt(x.key, com.slesdrafts.slengine.service.GridTip(mark, 1f, if (mark == GridMark.BEST) 1 else 2, "+4.6"),
-                    android.graphics.RectF((x.cell.x * f.width).toFloat(), (x.cell.y * f.height).toFloat(), ((x.cell.x + x.cell.width) * f.width).toFloat(), ((x.cell.y + x.cell.height) * f.height).toFloat())) }, style, null)
+                val v = com.slesdrafts.slengine.service.GridMarks.MarkView(ctxForMarks(), f.width, f.height, finder.grid(a, f.width, f.height)!!)
+                v.layout(0, 0, f.width, f.height)
+                v.update(found.associate { it.key to it.cell }, found.associate { it.key to com.slesdrafts.slengine.service.GridTip(mark, 1f, if (mark == GridMark.BEST) 1 else 2, "+4.6") }, shade, null, style)
+                assertEquals(found.size, finder.find(f, a, all, emptyList()).size)
                 val c = Canvas(on)
-                c.saveLayerAlpha(null, 204); com.slesdrafts.slengine.service.MarkPainter(ctxForMarks()).draw(c, scene); c.restore()
+                c.saveLayerAlpha(null, 204); v.draw(c); c.restore()
                 val again = com.slesdrafts.slengine.vision.ArgbFrameBuffer().also { it.width = f.width; it.height = f.height; it.pixels = IntArray(f.width * f.height).also { p -> on.getPixels(p, 0, f.width, 0, 0, f.width, f.height) } }
-                val g = finder.find(again, a, all, emptyList(), 0, com.slesdrafts.slengine.vision.GridLight(found.associate { it.key to it.cell }, 1f)).associateBy { it.key }
+                val g = finder.find(again, a, all, emptyList(), marks = found.associate { it.key to it.cell }).associateBy { it.key }
                 for (x in found) {
                     val y = g[x.key]
-                    if (y == null) lost += "$name $style $mark ${x.key}"
-                    else if (Math.abs(y.cell.x - x.cell.x) > x.cell.width * .06 || Math.abs(y.cell.y - x.cell.y) > x.cell.height * .06) lost += "$name $style $mark ${x.key} moved"
+                    if (y == null) lost += "$name $style $mark $shade ${x.key}"
+                    else if (Math.abs(y.cell.x - x.cell.x) > x.cell.width * .06 || Math.abs(y.cell.y - x.cell.y) > x.cell.height * .06) lost += "$name $style $mark $shade ${x.key} moved"
                 }
             }
         }
         assertEquals(emptyList<String>(), lost)
     }
 
-    /** The layer of the marks never lies over our window or over itself: Android would keep the touches from the game. */
-    @Test fun marksLeaveTheWindowOut() {
-        fun r(l: Int, t: Int, right: Int, b: Int) = android.graphics.Rect(l, t, right, b)
-        val area = r(700, 100, 2000, 900)
-        for (windows in listOf(emptyList(), listOf(r(1200, 200, 1600, 500)), listOf(r(600, 0, 900, 300)), listOf(r(0, 0, 300, 90)), listOf(r(1200, 200, 1600, 500), r(1500, 600, 2100, 1000)))) {
-            val parts = com.slesdrafts.slengine.service.GridMarks.freeParts(area, windows)
-            for (y in 100 until 900 step 7) for (x in 700 until 2000 step 7) {
-                val n = if (windows.any { it.contains(x, y) }) 0 else 1
-                assertEquals("$windows at $x,$y", n, parts.count { it.contains(x, y) })
-            }
-        }
+    @Test fun gridScoreMatchesTheHud() {
+        val state = base(draft(2, 2), "pick", true)
+        val evaluation = state.evaluation!!
+        val pick = evaluation.picks.first()
+        val tip = com.slesdrafts.slengine.service.gridTips(state).getValue(pick.key)
+        assertEquals(GridMark.BEST, tip.mark)
+        assertEquals("+6.1", tip.score)
+        assertEquals("+6,1", com.slesdrafts.slengine.service.gridTips(state.copy(settings = state.settings.withLanguage("de"))).getValue(pick.key).score)
     }
 
     private fun ctxForMarks() = ApplicationProvider.getApplicationContext<Application>()

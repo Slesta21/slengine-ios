@@ -9,6 +9,12 @@ data class Release(val code: Long, val name: String, val sha256: String?, val si
     /** 0 = not known. */
     val megabytes: Int get() = if (size <= 0) 0 else ((size + 999_999) / 1_000_000).toInt()
 
+    fun matchesFile(file: File) = (size == 0L || file.length() == size) &&
+        (sha256 == null || Release.sha256(file) == sha256)
+
+    fun matchesPackage(packageName: String, expected: String, version: Long, installed: Long) =
+        packageName == expected && version == code && version > installed
+
     companion object {
         /** Null = nothing newer than [installed], or not readable. */
         fun newer(json: String, installed: Long): Release? = runCatching {
@@ -16,7 +22,8 @@ data class Release(val code: Long, val name: String, val sha256: String?, val si
             val name = o.getString("name")
             // Only in newer files. A sum that is there but broken must not count as "no sum".
             val sum = if (o.has("sha256")) o.getString("sha256").lowercase().also { require(it.matches(Regex("[0-9a-f]{64}"))) } else null
-            Release(o.getLong("code"), name, sum, o.optLong("size"), o.optLong("time")).takeIf { name.isNotBlank() && it.code > installed }
+            val size = if (o.has("size")) o.getLong("size").also { require(it in 1..300_000_000L) } else 0L
+            Release(o.getLong("code"), name, sum, size, o.optLong("time")).takeIf { name.isNotBlank() && it.code > installed }
         }.getOrNull()
 
         fun sha256(f: File): String {

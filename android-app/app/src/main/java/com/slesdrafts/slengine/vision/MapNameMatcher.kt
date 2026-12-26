@@ -6,7 +6,7 @@ import com.slesdrafts.slengine.vision.core.SoftText
 
 /**
  * Port of `lvMapWeich` (website Build 867): compares the map name on screen with every map of the mode, written in
- * the game font. The mode comes from the color of the header box; without it all maps are compared.
+ * the game font. Russian and Ukrainian names are compared too: the text reader knows no Cyrillic letters. The mode comes from the color of the header box; without it all maps are compared.
  * [render] draws a name in the game font (Android canvas in the app, AWT in the tests).
  */
 class MapNameMatcher(private val render: (String) -> SoftText?) {
@@ -17,6 +17,26 @@ class MapNameMatcher(private val render: (String) -> SoftText?) {
 
     fun match(name: SoftText?, modeKey: String?, maps: List<DraftMapInfo> = MapCatalog.maps): Hit? {
         if (name == null || maps.isEmpty()) return null
+        val latin = latin(name, modeKey, maps)
+        if (latin?.sure == true) return latin
+        val cyrillic = cyrillic(name, modeKey, maps)
+        if (cyrillic?.sure == true) return cyrillic
+        // To this comparison "Потайні поля" looks 83 % like "Pinball Dreams". A name that looks even more like a Cyrillic one is no close call.
+        return latin?.takeIf { cyrillic == null || cyrillic.score < it.score }
+    }
+
+    /** The best Cyrillic name. Right ones reach 0.91 and more with 0.11 to the next map; wrong and foreign ones at most 0.86. */
+    private fun cyrillic(name: SoftText, modeKey: String?, maps: List<DraftMapInfo>): Hit? {
+        val names = MapCatalog.cyrillicNames
+        val scores = maps.filter { modeKey == null || it.modeKey == modeKey }.mapNotNull { m ->
+            names[m.key]?.mapNotNull { t -> refs.getOrPut(t) { render(t) }?.let { r -> (r.otherCuts + r).maxOf(name::similarity) } }?.maxOrNull()?.let { m to it }
+        }.sortedByDescending { it.second }
+        val (map, s) = scores.firstOrNull() ?: return null
+        val gap = s - (scores.getOrNull(1)?.second ?: 0.0)
+        return Hit(map, s, gap, s > 0.885 && gap > 0.06 || s > 0.87 && gap > 0.1)
+    }
+
+    private fun latin(name: SoftText, modeKey: String?, maps: List<DraftMapInfo>): Hit? {
         val ofMode = if (modeKey != null) maps.filter { it.modeKey == modeKey } else emptyList()
         var best: DraftMapInfo? = null
         var s1 = -1.0

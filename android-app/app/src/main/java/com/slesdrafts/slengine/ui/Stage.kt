@@ -98,7 +98,7 @@ fun DraftStage(
                 ) {
                     MapThumb(map, 34.dp)
                     Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(MapCatalog.displayName(snap.mapKey, snap.mapName), fontSize = 17.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(MapCatalog.shownName(snap.mapKey, snap.mapName), fontSize = 17.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(map?.modeDisplayName ?: "", color = SlesColors.TextSecondary, fontSize = 13.sp, maxLines = 1)
                     }
                     if (onMap != null) GlyphIcon(Glyph.Down, 16.dp, SlesColors.TextSecondary)
@@ -107,7 +107,9 @@ fun DraftStage(
                     badge, color = SlesColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).border(1.dp, SlesColors.HairlineStrong, CircleShape).padding(horizontal = 11.dp, vertical = 6.dp)
                 )
-                if (onFirstPick != null) Segmented(listOf(t("First", "First"), t("Last", "Last")), if (snap.firstPick == TeamColor.BLUE) 0 else 1, Modifier.width(118.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(13.dp)), 40.dp) {
+                val sides = listOf(t("First", "First"), t("Last", "Last"))
+                // "Первые", "Pierwszy": too long for the narrow one, they broke in the middle of the word.
+                if (onFirstPick != null) Segmented(sides, if (snap.firstPick == TeamColor.BLUE) 0 else 1, Modifier.width(if (sides.any { it.length > 5 }) 164.dp else 118.dp).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(13.dp)), 40.dp) {
                     onFirstPick(if (it == 0) TeamColor.BLUE else TeamColor.RED)
                 }
             }

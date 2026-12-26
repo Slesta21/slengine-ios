@@ -163,6 +163,7 @@ object MapCatalog {
     val maps: List<DraftMapInfo> get() = mapsStorage
 
     fun init(context: Context) {
+        runCatching { loadShownNames(context.assets.open("map-namen.json").use { it.readBytes().toString(Charsets.UTF_8) }) }
         val prefs = context.getSharedPreferences("slengine_maps", Context.MODE_PRIVATE)
         val raw = prefs.getString("cdn_urls", null) ?: return
         try {
@@ -198,6 +199,29 @@ object MapCatalog {
             it.key == norm || BrawlerCatalog.normalizeKey(it.name) == norm
         }
     }
+
+    /** Map names as the game writes them, per app language (`map-namen.json`). Only names seen in the game; the others stay English. */
+    @Volatile
+    private var shownNames: JSONObject? = null
+
+    /** Russian and Ukrainian names per map, to recognize them on the screen. "uk+" = not seen in the game yet, so never shown. */
+    @Volatile
+    var cyrillicNames: Map<String, List<String>> = emptyMap()
+        private set
+
+    fun loadShownNames(json: String) {
+        val all = JSONObject(json)
+        shownNames = all
+        val out = HashMap<String, MutableList<String>>()
+        for (lang in listOf("ru", "uk", "uk+")) all.optJSONObject(lang)?.let { names ->
+            for (key in names.keys()) out.getOrPut(key) { mutableListOf() }.add(names.getString(key))
+        }
+        cyrillicNames = out
+    }
+
+    /** For the player's eyes only, in the app language. Matching and the server keep the English name. */
+    fun shownName(mapKey: String, rawName: String): String =
+        shownNames?.optJSONObject(SlesLang.current)?.optString(BrawlerCatalog.normalizeKey(mapKey))?.takeIf { it.isNotEmpty() } ?: displayName(mapKey, rawName)
 
     /** iOS d92625d `displayMapName`: never show a raw key ("KABOOMCANYON") as the map name. */
     fun displayName(mapKey: String, rawName: String): String {

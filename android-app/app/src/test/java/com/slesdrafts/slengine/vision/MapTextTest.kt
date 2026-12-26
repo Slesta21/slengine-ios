@@ -27,6 +27,23 @@ class MapTextTest {
         assertNull("another mode", read("Erzgrube", "HEIST"))
     }
 
+    /** The window names the map in the app language; reading and the server stay with the English name. */
+    @Test fun theMapIsShownInTheAppLanguage() {
+        MapCatalog.loadShownNames(java.io.File("src/main/assets/map-namen.json").readText())
+        val before = com.slesdrafts.slengine.model.SlesLang.current
+        try {
+            for ((lang, name) in listOf("it" to "Campetto incolto", "de" to "Gewiefte Wiesen", "uk" to "Потайні поля", "en" to "Sneaky Fields", "zh" to "Sneaky Fields")) {
+                com.slesdrafts.slengine.model.SlesLang.set(lang)
+                assertEquals(name, MapCatalog.shownName("SNEAKYFIELDS", "Sneaky Fields"))
+                assertEquals("Sneaky Fields", MapCatalog.displayName("SNEAKYFIELDS", "Sneaky Fields"))
+            }
+            for (lang in listOf("de", "es", "fr", "it", "tr", "pt", "pl", "ru", "ja")) {
+                com.slesdrafts.slengine.model.SlesLang.set(lang)
+                assertEquals("$lang: two maps with one name", 32, MapCatalog.defaultMaps.map { MapCatalog.shownName(it.key, it.name) }.toSet().size)
+            }
+        } finally { com.slesdrafts.slengine.model.SlesLang.set(before) }
+    }
+
     /** Made-up translations; none may turn into an English map that only looks alike. */
     @Test fun otherLanguagesGiveNoWrongMap() {
         for (mode in listOf("GEMGRAB", "BRAWLBALL", "HOTZONE", "HEIST", "BOUNTY", "KNOCKOUT", null)) for (s in listOf(

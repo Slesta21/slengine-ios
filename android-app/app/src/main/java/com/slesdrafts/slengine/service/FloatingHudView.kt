@@ -6,6 +6,7 @@ import coil.request.ImageRequest
 import com.slesdrafts.slengine.model.tx
 import com.slesdrafts.slengine.ui.Glyph
 import com.slesdrafts.slengine.model.L
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
@@ -29,6 +30,7 @@ import com.slesdrafts.slengine.model.OverlayStyle
 import com.slesdrafts.slengine.model.PickGrade
 import com.slesdrafts.slengine.model.PickHistoryEntry
 import com.slesdrafts.slengine.model.TeamColor
+import com.slesdrafts.slengine.vision.core.NormRect
 import java.util.Collections
 import java.util.Locale
 import kotlin.math.abs
@@ -68,6 +70,7 @@ class FloatingHudView(
     internal val actions = Actions(onToggleP11, onToggleFav, onNextStyle, onMoveAside, onToggleTapThrough)
     internal val prefs = context.getSharedPreferences("slengine_hud", Context.MODE_PRIVATE)
     internal val styles by lazy { HudStyles(this) }
+    internal val pip = PipGuide(this)
     private val styled get() = !isMinimized && state.settings.overlayStyle != OverlayStyle.KLASSISCH
     internal fun bitmap(id: String): Bitmap? = bitmapCache.get(id)
 
@@ -116,6 +119,14 @@ class FloatingHudView(
         val k = unit()
         return styles.parts(w / k, h / k).map {
             android.graphics.Rect((it.left * k).toInt(), (it.top * k).toInt(), min(w, Math.ceil((it.right * k).toDouble()).toInt()), min(h, Math.ceil((it.bottom * k).toDouble()).toInt()))
+        }
+    }
+
+    internal fun screenRects(x: Int, y: Int, w: Int, h: Int): List<NormRect> {
+        val sw = w.coerceAtLeast(1).toDouble()
+        val sh = h.coerceAtLeast(1).toDouble()
+        return parts().map { r ->
+            NormRect((x + r.left) / sw, (y + r.top) / sh, r.width() / sw, r.height() / sh)
         }
     }
 
@@ -188,10 +199,11 @@ class FloatingHudView(
 
     /** Fades the message about a pick in and out; returns the current opacity (0…255). */
     internal fun keepFading(): Int {
-        if (state.settings.reduceMotion) return 255
+        if (state.settings.reduceMotion || !ValueAnimator.areAnimatorsEnabled()) return 255
         val t = android.os.SystemClock.uptimeMillis() - freshSince
-        val alpha = minOf(t / 180f, (FRESH_MS - t) / 220f).coerceIn(0f, 1f)
-        if (alpha < 1f) postOnAnimation(redraw) else { removeCallbacks(redraw); postDelayed(redraw, (FRESH_MS - 220L - t).coerceAtLeast(16L)) }
+        val alpha = minOf(.8f + t / 600f, (FRESH_MS - t) / 140f).coerceIn(0f, 1f)
+        removeCallbacks(redraw)
+        if (alpha < 1f) postOnAnimation(redraw) else postDelayed(redraw, (FRESH_MS - 140L - t).coerceAtLeast(16L))
         return (alpha * 255).toInt()
     }
     private val redraw = Runnable { invalidate() }
@@ -228,7 +240,7 @@ class FloatingHudView(
         val eng = state.settings.english
         val snap = state.snapshot
         val eval = state.evaluation
-        val mapName = snap?.let { MapCatalog.displayName(it.mapKey, it.mapName) }?.takeIf { it.isNotEmpty() }
+        val mapName = snap?.let { MapCatalog.shownName(it.mapKey, it.mapName) }?.takeIf { it.isNotEmpty() }
         val calculating = snap != null && mapName != null && state.evaluationError == null
         val paused = com.slesdrafts.slengine.engine.SlesdraftsApp.isPaused
         val title = when {
@@ -475,19 +487,26 @@ class FloatingHudView(
     fun updateState(newState: OverlayHudState) {
         val known = state.pickHistory.map { it.team to it.brawlerKey }.toSet()
         val new = newState.pickHistory.filter { (it.team to it.brawlerKey) !in known }
-        // One or two at a time: a pick of this moment. More: Live started in the middle of a draft.
-        if (!newState.settings.pickMessage) freshGrade = null
-        else if (state.snapshot?.mapKey == newState.snapshot?.mapKey && new.size == 1 && newState.pickHistory.size >= (newState.snapshot?.totalPicks ?: 0)) {
+        val snap = newState.snapshot
+        val showGrade = newState.settings.pickMessage && snap != null && snap.phase != DraftPhase.BAN &&
+            state.snapshot?.mapKey == snap.mapKey && newState.pickHistory.size >= snap.totalPicks
+        if (freshGrade != null && (!showGrade || freshGrade !in newState.pickHistory)) {
+            freshGrade = null
+            removeCallbacks(dropFreshGrade)
+            removeCallbacks(redraw)
+        }
+        if (showGrade && new.size == 1) {
             freshGrade = new.first()
             freshSince = android.os.SystemClock.uptimeMillis()
             removeCallbacks(dropFreshGrade)
             postDelayed(dropFreshGrade, FRESH_MS)
-        } else if (newState.pickHistory.isEmpty()) freshGrade = null
+        }
         val compactChanged = (state.settings.compactOverlay != newState.settings.compactOverlay)
         val styleChanged = state.settings.overlayStyle != newState.settings.overlayStyle
         // The windows themselves carry how much shines through.
         if (state.settings.tapFade != newState.settings.tapFade) { removeCallbacks(touchMode); post(touchMode) }
         state = newState
+        pip.update(newState)
         motion.ownPick = ownPick()
         if (styleChanged) {
             val st = newState.settings.overlayStyle
@@ -844,8 +863,7 @@ class FloatingHudView(
             drawStandardHud(canvas, w, h)
         }
         drawResizeGrip(canvas, w, h)
-        motion.travels = true
-        motion.travellers(canvas, dp(1f), cSurface)
+        motion.landing(canvas, dp(1f))
     }
 
     /** Short arc hugging the bottom-right corner, outside of the cards; the touch zone is larger than the mark. */
@@ -992,7 +1010,7 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.color = cWhite
             textPaint.textSize = dp(13f)
-            val shownMap = MapCatalog.displayName(snap.mapKey, snap.mapName)
+            val shownMap = MapCatalog.shownName(snap.mapKey, snap.mapName)
             say(canvas, ellipsize(shownMap, rx - lx - dp(6f)), lx, pad + dp(12f), textPaint)
 
             // iOS subline: "Mode · Pick n/6 · Blau FP"
@@ -1155,15 +1173,8 @@ class FloatingHudView(
     private val cElevated = Color.parseColor("#FF181818")
 
     /** iOS `SlengineAnalytics.formatPoints`: "+2,3" / "−1,0" / "±0,0" (points = chance × 100). */
-    internal fun formatPoints(value: Double): String {
-        val rounded = Math.round(value * 1000.0) / 10.0
-        val sign = if (rounded > 0.05) "+" else if (rounded < -0.05) "\u2212" else "\u00B1"
-        val absV = kotlin.math.abs(rounded)
-        // iOS `shortPoints`: two or more integer digits without decimals ("+14").
-        if (absV >= 9.95) return sign + Math.round(absV)
-        val txt = String.format(java.util.Locale.US, "%.1f", absV)
-        return sign + if (state.settings.english) txt else txt.replace('.', ',')
-    }
+    internal fun formatPoints(value: Double): String =
+        com.slesdrafts.slengine.model.formatPoints(value, state.settings.english, compact = true)
 
     private fun card(canvas: Canvas, r: RectF, radius: Float, fill: Int, stroke: Int) {
         fillPaint.color = fill

@@ -47,6 +47,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -135,7 +136,7 @@ private class PillMotion(private val scope: CoroutineScope, start: Int, private 
 @Composable
 internal fun BottomBar(tab: Tab, page: GlassSource, still: Boolean, modifier: Modifier, onSelect: (Tab) -> Unit) {
     val tabs = remember { Tab.entries.filter { it.inBar } }
-    val current = tabs.indexOf(if (tab == Tab.Me) Tab.Settings else tab)
+    val current = tabs.indexOf(when (tab) { Tab.Me -> Tab.Settings; Tab.Draft -> Tab.History; else -> tab })
     val now by rememberUpdatedState(current)
     val select by rememberUpdatedState(onSelect)
     val scope = rememberCoroutineScope()
@@ -152,7 +153,7 @@ internal fun BottomBar(tab: Tab, page: GlassSource, still: Boolean, modifier: Mo
 
     Box(modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, bottom = 10.dp)) {
         Box(
-            Modifier.widthIn(max = 440.dp).fillMaxWidth().height(62.dp).onGloballyPositioned { at = it.positionInRoot() }
+            Modifier.widthIn(max = 440.dp).fillMaxWidth().height(barHeight()).onGloballyPositioned { at = it.positionInRoot() }
                 .pointerInput(motion, rtl) {
                     awaitEachGesture {
                         val inset = INSET.toPx()
@@ -219,17 +220,23 @@ internal fun BottomBar(tab: Tab, page: GlassSource, still: Boolean, modifier: Mo
 private val INSET = 4.dp
 
 @Composable
+internal fun barHeight() = with(LocalDensity.current) { maxOf(62.dp, 41.dp + 14.sp.toDp()) }
+
+@Composable
 private fun TabSlot(tab: Tab, color: Color, weight: FontWeight, modifier: Modifier) {
     val narrow = LocalConfiguration.current.screenWidthDp < 360
+    val compact = LocalDensity.current.fontScale > 1.2f
     val (icon, label) = when (tab) {
+        Tab.Live -> Glyph.Scan to t("Live", "Live")
         Tab.Draft -> Glyph.Swords to t("Draften", "Draft")
         Tab.Overlay -> Glyph.Layers to t("Overlay", "Overlay")
-        Tab.History -> Glyph.History to t("Verlauf", "History")
+        Tab.History -> Glyph.History to if (compact) t("Zuletzt", "Recent") else t("Verlauf", "History")
         Tab.Me -> Glyph.Person to t("Ich", "Me")
-        Tab.Settings -> Glyph.Sliders to t("Einstellungen", "Settings")
+        Tab.Settings -> Glyph.Sliders to if (compact) t("Optionen", "Options") else t("Einstellungen", "Settings")
     }
     Column(modifier.fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
         GlyphIcon(icon, 21.dp, color)
-        Text(label, color = color, fontSize = if (narrow) 10.sp else 11.sp, lineHeight = 14.sp, letterSpacing = if (narrow) (-0.3).sp else 0.sp, fontWeight = weight, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, color = color, fontSize = if (narrow) 10.sp else 11.sp, lineHeight = 14.sp, letterSpacing = if (narrow) (-0.3).sp else 0.sp,
+            fontWeight = weight, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

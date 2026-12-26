@@ -299,6 +299,12 @@ def updated(wait):
     return False
 
 
+def later(hours):
+    """Needs adb root."""
+    sh("settings put global auto_time 0")
+    sh(f"date @{int(sh('date +%s').strip()) + hours * 3600}")
+
+
 def update_log():
     return adb("logcat", "-d", "-s", "SlengineUpdate", check=False)[-2500:]
 
@@ -385,6 +391,9 @@ def _():
     if API >= 33:
         sh(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
     sh("input keyevent 3"); time.sleep(3)
+    adb("root", check=False); adb("wait-for-device"); time.sleep(2)
+    # The note is spread over the first day after a release: without this the test fails on every day with a new version.
+    later(26)
     job = f"cmd jobscheduler run -f {PKG} 4711"
     # Without the right it cannot go on alone: one notification, and a tap on it opens the window.
     print(" ", sh(job, check=False).strip()); time.sleep(12)
@@ -402,8 +411,7 @@ def _():
     if "the phone is in use" not in update_log() and "waits for a tap" not in update_log():
         raise SystemExit("Not loaded:\n" + update_log())
     adb("root", check=False); adb("wait-for-device"); time.sleep(2)
-    sh("settings put global auto_time 0")
-    sh(f"date @{int(sh('date +%s').strip()) + 26 * 3600}")  # a day later nobody uses the phone
+    later(26)  # a day later nobody uses the phone
     sh("input keyevent 223"); time.sleep(4)
     print(" ", sh(job, check=False).strip())
     ok = updated(90 if API >= 31 else 20)
@@ -455,7 +463,7 @@ def _():
         shot(tab.lower())
     tap("Language"); tap("Deutsch"); need("Einstellungen"); tap("Sprache"); tap("English")
     tap("Connect"); need("Your profile"); shot("me")
-    tap("Draft")
+    tap("Live")
 
 
 if WANTED and "first start and pages" not in WANTED:
@@ -468,7 +476,7 @@ if WANTED and "first start and pages" not in WANTED:
 @part("draft by hand")
 def _():
     app()
-    tap("Manual"); need("Enter bans")
+    tap("History"); tap("Manual"); need("Enter bans")
     tap("Go to picks")
     for _ in range(15):  # the list of brawlers is further down
         if find("8-Bit", 1):
@@ -516,7 +524,7 @@ def _():
     if not overlay():
         shot("no-overlay")
         raise SystemExit(f"The floating window is missing after Start live. Visible: {texts()}")
-    need("Live|Stop live")
+    need("Stop live")
     shot("live-waiting")
 
 
@@ -556,7 +564,7 @@ def _():
     screen("ipad-pick-knockout-flaringphoenix.jpg", 30)
     shot("live-tablet")
     app()
-    need("Flaring Phoenix", 10)
+    tap("Flaring Phoenix", 10)  # the live map opens the board
     found = [k for k in ("Mandy", "Max", "Barley", "Najia", "Berry") if find(k, 4)]
     shot("live-tablet-app")
     print("read picks:", found)
@@ -626,7 +634,10 @@ def gallery(look):
     """Chooses a look, then opens the examples of it on the next tab: they must not end the app."""
     x, y = to(look, "Style")[:2]
     sh(f"input tap {x} {y}"); time.sleep(1)
-    to("Brawler names", "Display")
+    if look == "Pip":
+        to("With ranks", "Marks")
+    else:
+        to("Brawler names", "Display")
     alive()
 
 
@@ -634,7 +645,7 @@ def gallery(look):
 def _():
     sh("wm size 923x2000; wm density 370")
     lost = []
-    for look in ("Broadcast", "Cards", "Island", "Dock", "Side rail", "In game", "Classic"):
+    for look in ("Broadcast", "Cards", "Island", "Dock", "Side rail", "In game", "Strategist", "Pip", "Classic"):
         app()
         tap("Overlay")
         gallery(look)
@@ -645,14 +656,14 @@ def _():
         if n < 1 or (look in ("Broadcast", "Dock", "Island", "Side rail", "In game") and n < 2):
             lost.append(f"{look} ({n} windows)")
     app()
-    tap("Draft")
+    tap("Live")
     need("Gem Fort", 10)
     memory("after all looks")
     if lost:
         raise SystemExit("Windows missing: " + ", ".join(lost))
 
 
-@part("marks in the game")  # the best pick stands out, the rest is dark, nothing flickers and taps still reach the game
+@part("marks in the game")  # the best pick stands out, with and without the dark rest, nothing flickers and taps still reach the game
 def _():
     def lines(what):
         return [l for l in adb("logcat", "-d", "-s", "SlengineLive", check=False).splitlines() if what in l]
@@ -670,8 +681,8 @@ def _():
     else:
         print("  no heat warning on this device")
     try:
-        for dark in (True, False):
-            if not dark:
+        for dark in (False, True):
+            if dark:
                 sh("wm size 923x2000; wm density 370")
                 app()
                 x, y = to("Darken the rest", "Marks")[:2]
@@ -915,7 +926,7 @@ def _():
 @part("stop live")
 def _():
     app()
-    tap("Live|Stop live", 10)
+    tap("Stop live", 10)
     time.sleep(3)
     if overlay():
         raise SystemExit("The floating window stays after Stop live")
@@ -937,9 +948,7 @@ def _():
     x, y = to("Read through the window", "Behavior")[:2]
     sh(f"input tap {x} {y}"); time.sleep(1)
     shot("through-setting")
-    tap("Draft")
-    if not find("Start live", 3):  # the last draft is still open
-        tap("Close")
+    tap("Live")
     adb("logcat", "-c", check=False)
     tap("Start live")
     time.sleep(3)
@@ -977,6 +986,7 @@ def _():
     if "own window in the picture: false" not in log:
         raise SystemExit("The app did not notice that its window is not in the picture")
     app()
+    tap("Flaring Phoenix", 10)  # the live map opens the board
     found = [k for k in ("Mandy", "Max", "Barley", "Najia", "Berry") if find(k, 4)]
     shot("through-app")
     if len(found) < 5:
