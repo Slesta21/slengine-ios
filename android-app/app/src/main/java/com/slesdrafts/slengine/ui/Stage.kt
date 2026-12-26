@@ -51,7 +51,6 @@ import com.slesdrafts.slengine.model.FigureCatalog
 import com.slesdrafts.slengine.model.MapCatalog
 import com.slesdrafts.slengine.model.PickHistoryEntry
 import com.slesdrafts.slengine.model.TeamColor
-import com.slesdrafts.slengine.model.formatPoints
 
 /** Full-body brawler standing at the bottom centre, all in the same scale. Falls back to the portrait. */
 @Composable
@@ -193,7 +192,7 @@ private fun StageTeam(snap: DraftSnapshot, team: TeamColor, percent: Int?, histo
                 if (graded) Box(Modifier.fillMaxWidth().height(26.dp), contentAlignment = Alignment.BottomCenter) {
                     if (h != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         GradeIcon(h.grade, 16.dp)
-                        Text(formatPoints(h.shownPoints / 100, LocalEnglish.current), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(shownPoints(h.shownPoints / 100, LocalEnglish.current), fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
             }

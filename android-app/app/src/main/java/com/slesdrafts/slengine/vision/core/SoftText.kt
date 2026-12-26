@@ -32,6 +32,11 @@ class SoftText private constructor(val w: Int, private val d: FloatArray) {
     var otherCuts: List<SoftText> = emptyList()
         private set
 
+    private var makePicture: () -> NamePicture? = { null }
+
+    /** The whole word as one picture (only of text on the screen), for names without a font. */
+    val picture: NamePicture? by lazy { makePicture() }
+
     /** 0…1: columns may stretch a little (DTW); the total width counts too. */
     fun similarity(ref: SoftText): Double {
         val q = min(w, ref.w).toDouble() / max(w, ref.w)
@@ -92,7 +97,9 @@ class SoftText private constructor(val w: Int, private val d: FloatArray) {
             val u = base + (white - base) * 0.25f
             val o = base + (white - base) * 0.95f
             for (j in m.indices) m[j] = ((m[j] - u) / (o - u)).coerceIn(0f, 1f)
-            return fromAlpha(m, w, h)
+            fromAlpha(m, w, h)?.let { t -> t.makePicture = { NamePicture.fromMask(m, w, h) }; return t }
+            // "开门营业" is all straight strokes: no line can be cut out, but the word is there. Similar to no written name.
+            return NamePicture.fromMask(m, w, h)?.let { p -> SoftText(0, FloatArray(0)).also { it.makePicture = { p } } }
         }
 
         /** A name written by ourselves, with its [otherCuts]. */

@@ -278,8 +278,11 @@ if os.path.exists("old.apk") and GROUP in ("", "start"):
             if not box or box[0].get("checked") != "true":
                 tap("I have read this and use Slengine at my own risk.")
             tap("Continue")
-        need("Start live|Live starten", 60)
+        need("Slengine is up to date", 60)  # says what is new; "Small fixes" closes by itself
         shot("updated")
+        if find("Continue", 3):
+            tap("Continue")
+        need("Start live|Live starten", 60)
     adb("uninstall", PKG, check=False)
 
 

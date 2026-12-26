@@ -91,6 +91,10 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      - name: What is new in this version
+        working-directory: android-app
+        run: python3 neu.py
+
       - name: Build release APK
         working-directory: android-app
         run: gradle :app:assembleRelease --no-daemon --stacktrace
@@ -148,7 +152,7 @@ jobs:
           # The app compares this file with its own version and offers the update.
           # Sum and size: a half loaded or mixed up file is never installed. Time: devices update by themselves within a day.
           # Emergency stop for a bad version: delete android.json from the release, then no app finds it any more.
-          echo "{\"code\":${{ github.run_number }},\"name\":\"1.1.${{ github.run_number }}\",\"sha256\":\"$(sha256sum Slengine.apk | cut -d' ' -f1)\",\"size\":$(stat -c %s Slengine.apk),\"time\":$(date +%s)}" > android.json
+          echo "{\"code\":${{ github.run_number }},\"name\":\"1.1.${{ github.run_number }}\",\"sha256\":\"$(sha256sum Slengine.apk | cut -d' ' -f1)\",\"size\":$(stat -c %s Slengine.apk),\"time\":$(date +%s),\"news\":$(cat android-app/app/src/main/assets/neu.json)}" > android.json
           python3 -m json.tool android.json
           ls -lh Slengine.apk
 
@@ -250,6 +254,11 @@ jobs:
 
           This app does not come from the Play Store: install and use it at your own risk. Unofficial fan content, not endorsed or approved by Supercell.
           NOTES
+          python3 - >> notes.md <<'NEWS'
+          import json
+          n = json.load(open("android.json")).get("news") or {}
+          print("\n---\n\n**Neu / New:** " + n.get("de", "Kleine Fixes") + " / " + n.get("en", "Small fixes"))
+          NEWS
           if gh release view android-latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload android-latest Slengine.apk android.json --repo "${{ github.repository }}" --clobber
             gh release edit android-latest --repo "${{ github.repository }}" --notes-file notes.md

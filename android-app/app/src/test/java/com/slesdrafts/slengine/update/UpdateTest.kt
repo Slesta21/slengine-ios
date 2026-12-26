@@ -44,6 +44,22 @@ class UpdateTest {
         assertFalse(r.matchesPackage("app", "app", 90, 90))
     }
 
+    @Test fun newsOfTheRelease() {
+        val r = Release.newer("""{"code":90,"name":"1.1.90","news":{"de":"Neu","en":"New","fr":" ","it":5}}""", 89)!!
+        assertEquals("Neu", News.text(r.news, "de"))
+        assertEquals("New", News.text(r.news, "fr"))
+        assertEquals("New", News.text(r.news, "it"))
+        for (none in listOf("""{"code":90,"name":"1.1.90"}""", """{"code":90,"name":"1.1.90","news":{}}""", """{"code":90,"name":"1.1.90","news":"x"}"""))
+            assertNull(News.text(Release.newer(none, 89)!!.news, "de"))
+    }
+
+    /** Written for every language or for none, and short. */
+    @Test fun newsOfThisVersion() {
+        val o = org.json.JSONObject(File("src/main/assets/neu.json").readText())
+        if (o.length() == 0) return
+        for ((lang, _) in com.slesdrafts.slengine.model.SlesLang.all) assertTrue(lang, o.optString(lang).length in 5..News.MAX)
+    }
+
     @Test fun sumOfAFile() {
         val f = File.createTempFile("sum", null).apply { writeText("abc"); deleteOnExit() }
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", Release.sha256(f))

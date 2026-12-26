@@ -80,6 +80,7 @@ object AppUpdater {
     fun onVisible() {
         inFront = true
         UpdateNote.clear(app)
+        greet()
         val now = System.currentTimeMillis()
         val u = SlengineSessionStore.state.value.update
         when {
@@ -173,7 +174,16 @@ object AppUpdater {
     private fun metered() = app.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false
 
     /** The new version was opened after a tap on "Update". */
-    fun welcome() = SlengineSessionStore.setUpdate { AppUpdate(SlesdraftsApp.versionName, step = AppUpdate.Step.DONE, popup = true) }
+    fun welcome() = SlengineSessionStore.setUpdate { AppUpdate(SlesdraftsApp.versionName, step = AppUpdate.Step.DONE, popup = true, news = News.ofThisVersion()) }
+
+    /** Once per version, however it got here: by a tap, by itself or by hand. Not after the very first installation. */
+    private fun greet() {
+        val before = prefs.getLong("greeted", 0)
+        if (before == SlesdraftsApp.versionCode) return
+        prefs.edit().putLong("greeted", SlesdraftsApp.versionCode).apply()
+        val info = runCatching { app.packageManager.getPackageInfo(app.packageName, 0) }.getOrNull()
+        if (before != 0L || info != null && info.firstInstallTime != info.lastUpdateTime) welcome()
+    }
 
     fun welcomed() = SlengineSessionStore.setUpdate { if (it?.step == AppUpdate.Step.DONE) null else it }
 
@@ -182,7 +192,7 @@ object AppUpdater {
         val r = fetch()
         if (r != null) {
             release = r
-            SlengineSessionStore.setUpdate { old -> if (old?.name == r.name) old else AppUpdate(r.name, r.megabytes, popup = prefs.getLong("asked", 0) != r.code) }
+            SlengineSessionStore.setUpdate { old -> if (old?.name == r.name) old else AppUpdate(r.name, r.megabytes, popup = prefs.getLong("asked", 0) != r.code, news = r.news) }
         }
         return r
     }

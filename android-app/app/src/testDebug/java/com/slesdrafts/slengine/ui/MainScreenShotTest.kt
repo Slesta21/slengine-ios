@@ -307,7 +307,15 @@ class MainScreenShotTest {
     @Test fun chinese() = live("zh", "%")
     @Test fun chineseSettings() = language("zh") { shot("einst-zh", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("zh")), "简体中文", tab = Tab.Settings) }
     @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun japaneseOverlay() = language("ja") { shot("overlay-ja", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("ja")), "オーバーレイ", tab = Tab.Overlay) }
+    @Test fun korean() = live("ko", "%")
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun koreanSettings() = language("ko") { shot("einst-ko", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("ko")), "한국어", tab = Tab.Settings) }
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun koreanOverlay() = language("ko") { shot("overlay-ko", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("ko")), "오버레이", tab = Tab.Overlay) }
     @Test fun arabic() = live("ar", "%")
+    @Test fun arabicKeepsTheSignInFront() = language("ar") {
+        assertEquals("\u200E+2.1\u200E", shownPoints(0.021, true))
+        SlesLang.set("en")
+        assertEquals("+2.1", shownPoints(0.021, true))
+    }
     @Test fun russian() = live("ru", "%")
     @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun russianSettings() = language("ru") { shot("einst-ru", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("ru")), "Русский", tab = Tab.Settings) }
     @Test fun spanishStart() = language("es") { shot("start-es", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("es")), "Iniciar en vivo", tab = Tab.Live) }
@@ -320,6 +328,11 @@ class MainScreenShotTest {
     @Test fun hudRussian() = language("ru") {
         val d = draft(2, 2)
         hud("hud-ru", OverlayHudState(isLiveActive = true, snapshot = d, evaluation = eval("pick", d, true), pickHistory = history.take(4), settings = SlengineSettings().withLanguage("ru")))
+    }
+    @Test fun hudArabic() = language("ar") {
+        com.slesdrafts.slengine.model.MapCatalog.loadShownNames(File("src/main/assets/map-namen.json").readText())
+        val d = draft(2, 2)
+        hud("hud-ar", OverlayHudState(isLiveActive = true, snapshot = d, evaluation = eval("pick", d, true), pickHistory = history.take(4), settings = SlengineSettings().withLanguage("ar")))
     }
 
     @Test fun ban() {
@@ -525,7 +538,7 @@ class MainScreenShotTest {
         SlesLang.load(File("src/main/assets/sprachen.json").readText())
         var lang by mutableStateOf("en"); var accepted = 0; var left = 0
         rule.setContent { SlengineTheme(lang != "de", lang) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { androidx.compose.runtime.key(lang) { OwnRiskCard({ accepted++ }, { left++ }) } } } }
-        for (l in listOf("en", "de", "fr", "uk", "ja", "ar", "ru", "zh")) {
+        for (l in listOf("en", "de", "fr", "uk", "ja", "ar", "ru", "zh", "ko")) {
             SlesLang.set(l); lang = l; rule.waitForIdle()
             rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Weiter", "Continue")).onLast().performClick()
             assertEquals("nothing without the tick", accepted, left)
@@ -541,13 +554,13 @@ class MainScreenShotTest {
             }
         }
         SlesLang.set("de")
-        assertEquals(8 to 8, accepted to left)
+        assertEquals(9 to 9, accepted to left)
     }
     @Test @Config(qualifiers = "w320dp-h560dp-xhdpi") fun heatWarning() {
         SlesLang.load(File("src/main/assets/sprachen.json").readText())
         var lang by mutableStateOf("de"); var yes = 0; var no = 0
         rule.setContent { SlengineTheme(lang != "de", lang) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { androidx.compose.runtime.key(lang) { HeatCard({ yes++ }, { no++ }) } } } }
-        for (l in listOf("de", "en", "fr", "uk", "ja", "ar", "ru", "zh")) {
+        for (l in listOf("de", "en", "fr", "uk", "ja", "ar", "ru", "zh", "ko")) {
             SlesLang.set(l); lang = l; rule.waitForIdle()
             rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Trotzdem einschalten", "Turn on anyway")).onLast().performClick()
             rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Auslassen", "Leave it off")).onLast().performClick()
@@ -560,7 +573,7 @@ class MainScreenShotTest {
             }
         }
         SlesLang.set("de")
-        assertEquals(8 to 8, yes to no)
+        assertEquals(9 to 9, yes to no)
     }
     @Test @Config(qualifiers = "w400dp-h640dp-xhdpi") fun termsOfUse() {
         SlesLang.load(File("src/main/assets/sprachen.json").readText()); SlesLang.set("en")

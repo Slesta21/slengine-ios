@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.slesdrafts.slengine.vision.core.NamePicture
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -163,6 +164,8 @@ object MapCatalog {
     val maps: List<DraftMapInfo> get() = mapsStorage
 
     fun init(context: Context) {
+        val assets = context.applicationContext.assets
+        setNamePictures { assets.open("map-bilder.json").use { it.readBytes().toString(Charsets.UTF_8) } }
         runCatching { loadShownNames(context.assets.open("map-namen.json").use { it.readBytes().toString(Charsets.UTF_8) }) }
         val prefs = context.getSharedPreferences("slengine_maps", Context.MODE_PRIVATE)
         val raw = prefs.getString("cdn_urls", null) ?: return
@@ -204,16 +207,34 @@ object MapCatalog {
     @Volatile
     private var shownNames: JSONObject? = null
 
-    /** Russian and Ukrainian names per map, to recognize them on the screen. "uk+" = not seen in the game yet, so never shown. */
+    /** Russian and Ukrainian names per map, to recognize them on the screen. */
     @Volatile
     var cyrillicNames: Map<String, List<String>> = emptyMap()
         private set
+
+    /** Arabic, Korean and Chinese (traditional) names per map as pictures (`map-bilder.json`), read when first needed. */
+    @Volatile
+    private var pictures: Lazy<Map<String, List<NamePicture>>> = lazyOf(emptyMap())
+    val namePictures: Map<String, List<NamePicture>> get() = pictures.value
+
+    fun setNamePictures(json: () -> String) {
+        pictures = lazy {
+            val out = HashMap<String, MutableList<NamePicture>>()
+            runCatching {
+                val all = JSONObject(json())
+                for (lang in all.keys()) all.getJSONObject(lang).let { names ->
+                    for (key in names.keys()) NamePicture.parse(names.getString(key))?.let { out.getOrPut(key) { mutableListOf() }.add(it) }
+                }
+            }
+            out
+        }
+    }
 
     fun loadShownNames(json: String) {
         val all = JSONObject(json)
         shownNames = all
         val out = HashMap<String, MutableList<String>>()
-        for (lang in listOf("ru", "uk", "uk+")) all.optJSONObject(lang)?.let { names ->
+        for (lang in listOf("ru", "uk")) all.optJSONObject(lang)?.let { names ->
             for (key in names.keys()) out.getOrPut(key) { mutableListOf() }.add(names.getString(key))
         }
         cyrillicNames = out

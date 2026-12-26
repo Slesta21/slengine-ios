@@ -308,8 +308,6 @@ fun SettingsPage(
     onProfile: () -> Unit, onOverlay: () -> Unit, onLanguage: () -> Unit
 ) {
     val settings = state.settings
-    val en = settings.english
-    var more by rememberSaveable { mutableStateOf(false) }
     Page(gap = 0.dp) {
         item("title") { Box(Modifier.padding(bottom = 14.dp)) { PageTitle(t("Einstellungen", "Settings")) } }
         item("you") {
@@ -319,27 +317,6 @@ fun SettingsPage(
                 LinkRow(t("Overlay", "Overlay"), t(settings.overlayStyle.labelDe, settings.overlayStyle.labelEn), onOverlay)
                 Hairline()
                 LinkRow(t("Sprache", "Language"), SlesLang.all.firstOrNull { it.first == settings.language }?.second ?: "English", onLanguage)
-                Hairline()
-            }
-        }
-        item("more") {
-            Section(gap = 0.dp) {
-                Row(Modifier.fillMaxWidth().clickable { more = !more }.padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        GroupTitle(t("Genauer einstellen", "Fine-tune"))
-                    }
-                    GlyphIcon(Glyph.Down, 18.dp, SlesColors.TextSecondary, Modifier.rotate(if (more) 180f else 0f))
-                }
-                if (more) Column(Modifier.padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(t("Spieldaten", "Game data"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Segmented(listOf("Ranked + Pro", "Pro"), if (settings.model == "pro") 1 else 0, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(model = if (i == 1) "pro" else "kombi") } }
-                    val names = if (en) listOf("Map strength", "Counters", "Synergies", "Pick order", "Bans", "Last-pick risk").map { L(it) }
-                    else listOf("Map-Stärke", "Counter", "Synergien", "Pick-Reihenfolge", "Bans", "Last-Pick-Risiko")
-                    Column { names.forEachIndexed { i, n -> ToggleRow(n, settings.factors[i] == '1') { v -> onUpdate { it.copy(factors = it.factors.replaceRange(i, i + 1, if (v) "1" else "0")) } } } }
-                    Hairline()
-                    RankRow(t("Unser Rang", "Our rank"), SlesColors.Blue, settings.rankBlue) { v -> onUpdate { it.copy(rankBlue = v) } }
-                    RankRow(t("Rang der Gegner", "Enemy rank"), SlesColors.Red, settings.rankRed) { v -> onUpdate { it.copy(rankRed = v) } }
-                }
                 Hairline()
             }
         }
@@ -445,27 +422,6 @@ private fun LinkRow(title: String, value: String?, onClick: () -> Unit) {
         Box(Modifier.weight(1f)) { GroupTitle(title) }
         if (value != null) Text(value, color = SlesColors.TextSecondary, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
         GlyphIcon(Glyph.Down, 14.dp, SlesColors.TextMuted, Modifier.rotate(-90f))
-    }
-}
-
-/** 0 = any, 1..7 = Bronze, Silver, Gold, Diamond, Mythic, Legendary, Pro (server field `ra` / `rb`). */
-@Composable
-private fun RankRow(label: String, color: Color, value: Int, onChange: (Int) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            val assets = listOf(null, "bronze", "silver", "gold", "diamond", "mythic", "legendary", "pro")
-            assets.forEachIndexed { i, a ->
-                val shape = RoundedCornerShape(10.dp)
-                Box(
-                    Modifier.weight(1f).size(38.dp).clip(shape).background(if (i == value) Color(0xFF2A2A2A) else SlesColors.SurfaceElevated)
-                        .border(1.dp, if (i == value) SlesColors.TextPrimary else SlesColors.Hairline, shape).clickable { onChange(i) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (a == null) t("Egal", "Any").let { any -> Text(if (any.length > 4) "–" else any, Modifier.semantics { contentDescription = any }, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, maxLines = 1) } else OfficialImage(a, 25.dp)
-                }
-            }
-        }
     }
 }
 

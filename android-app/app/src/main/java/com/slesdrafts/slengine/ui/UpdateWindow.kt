@@ -60,7 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.slesdrafts.slengine.model.SlesLang
 import com.slesdrafts.slengine.update.AppUpdate
+import com.slesdrafts.slengine.update.News
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -68,7 +70,7 @@ private const val DONE_MS = 2_600L
 
 /**
  * Big and once per version: one button, "Later". A tap next to it does nothing. While it loads the ring of the logo closes;
- * the new version opens with the full logo and a tick, and the window leaves by itself.
+ * the new version opens with the full logo and a tick. With news it waits for a tap, else it leaves by itself.
  */
 @Composable
 internal fun UpdateWindow(u: AppUpdate, moves: Boolean, actions: MainActions) {
@@ -77,7 +79,8 @@ internal fun UpdateWindow(u: AppUpdate, moves: Boolean, actions: MainActions) {
     val none = remember { MutableInteractionSource() }
     val come = remember { Animatable(if (moves) 0f else 1f) }
     LaunchedEffect(Unit) { come.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)) }
-    if (done) {
+    val news = News.text(u.news, SlesLang.current)
+    if (done && news == null) {
         val seen by rememberUpdatedState(actions.onUpdateSeen)
         LaunchedEffect(Unit) { delay(DONE_MS); seen() }
     }
@@ -110,10 +113,16 @@ internal fun UpdateWindow(u: AppUpdate, moves: Boolean, actions: MainActions) {
                 fontSize = 26.sp, lineHeight = 31.sp, letterSpacing = (-0.6).sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp)
             )
             Text(u.label, color = SlesColors.TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
-            Text(
-                if (u.step == AppUpdate.Step.LOADING) t("Wird geladen", "Downloading") else updateText(u),
-                fontSize = 16.sp, lineHeight = 23.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 18.dp, bottom = if (u.busy || done) 8.dp else 22.dp)
+            if (done || u.step == AppUpdate.Step.OFFER && u.problem == null) Text(
+                news ?: t("Kleine Fixes", "Small fixes"),
+                fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 18.dp, bottom = if (done) (if (news == null) 8.dp else 22.dp) else 0.dp)
             )
+            if (!done) Text(
+                if (u.step == AppUpdate.Step.LOADING) t("Wird geladen", "Downloading") else updateText(u),
+                color = if (u.step == AppUpdate.Step.OFFER && u.problem == null) SlesColors.TextSecondary else SlesColors.TextPrimary,
+                fontSize = 16.sp, lineHeight = 23.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = if (u.step == AppUpdate.Step.OFFER && u.problem == null) 8.dp else 18.dp, bottom = if (u.busy) 8.dp else 22.dp)
+            )
+            if (done && news != null) ActionButton(t("Weiter", "Continue"), Modifier.fillMaxWidth(), primary = true, height = 56.dp, onClick = actions.onUpdateSeen)
             if (!u.busy && !done) Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 ActionButton(
                     if (u.step == AppUpdate.Step.RIGHT) t("Weiter", "Continue") else if (u.problem != null) t("Nochmal", "Try again") else t("Jetzt aktualisieren", "Update now"),

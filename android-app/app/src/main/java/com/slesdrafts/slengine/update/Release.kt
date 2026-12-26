@@ -5,7 +5,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /** What `android.json` next to the APK says about the newest release. */
-data class Release(val code: Long, val name: String, val sha256: String?, val size: Long, val time: Long) {
+data class Release(val code: Long, val name: String, val sha256: String?, val size: Long, val time: Long, val news: Map<String, String> = emptyMap()) {
     /** 0 = not known. */
     val megabytes: Int get() = if (size <= 0) 0 else ((size + 999_999) / 1_000_000).toInt()
 
@@ -23,7 +23,7 @@ data class Release(val code: Long, val name: String, val sha256: String?, val si
             // Only in newer files. A sum that is there but broken must not count as "no sum".
             val sum = if (o.has("sha256")) o.getString("sha256").lowercase().also { require(it.matches(Regex("[0-9a-f]{64}"))) } else null
             val size = if (o.has("size")) o.getLong("size").also { require(it in 1..300_000_000L) } else 0L
-            Release(o.getLong("code"), name, sum, size, o.optLong("time")).takeIf { name.isNotBlank() && it.code > installed }
+            Release(o.getLong("code"), name, sum, size, o.optLong("time"), News.read(o.optJSONObject("news"))).takeIf { name.isNotBlank() && it.code > installed }
         }.getOrNull()
 
         fun sha256(f: File): String {
@@ -46,7 +46,9 @@ data class AppUpdate(val name: String, val megabytes: Int = 0, val step: Step = 
     /** The big window; once per version, afterwards the line on the start page stays. */
     val popup: Boolean = false,
     /** Already on the phone: a tap only has to install it. */
-    val ready: Boolean = false
+    val ready: Boolean = false,
+    /** What is new, per language; empty = only small fixes. */
+    val news: Map<String, String> = emptyMap()
 ) {
     /** RIGHT: explains the one page of Android on which installing is allowed. DONE: the new version says hello. */
     enum class Step { OFFER, RIGHT, LOADING, INSTALLING, DONE }
