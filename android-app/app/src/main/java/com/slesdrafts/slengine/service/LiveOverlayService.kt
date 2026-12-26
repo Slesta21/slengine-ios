@@ -1318,28 +1318,37 @@ class LiveOverlayService : Service() {
 
     @Volatile private var ownAppInFront = false
     private val matchHiding = MatchHiding()
+    private var departure: HudDeparture? = null
+
+    private fun dismissDeparture() {
+        val previous = departure ?: return
+        departure = null
+        windowManager?.let { previous.dismiss(it) }
+    }
 
     /** Puts all windows on or off the screen: off in our own app and while the match plays. */
     private fun showWindows() {
+        if (ownAppInFront || !matchHiding.hidden) dismissDeparture()
         val v = hudView ?: return
-        val views = listOfNotNull(v, lock) + v.others.orEmpty()
+        val views = listOf(v) + v.others.orEmpty() + listOfNotNull(lock)
         val show = !ownAppInFront && !matchHiding.hidden
         if (!show) clearMarks()
-        views.forEach { it.animate().cancel() }
-        if (show || ownAppInFront || SlengineSessionStore.state.value.settings.reduceMotion) {
-            if (show && v.visibility == View.GONE) v.motion.enter()
-            views.forEach { it.alpha = 1f; it.visibility = if (show) View.VISIBLE else View.GONE }
-            publishHudRect()
-        } else if (v.visibility == View.VISIBLE) {
-            // Into the match: fades out quietly.
-            views.forEach { part ->
-                part.animate().alpha(0f).setDuration(260L).withEndAction {
-                    part.visibility = View.GONE
-                    part.alpha = 1f
-                    if (part === v) publishHudRect()
-                }.start()
-            }
+        val wm = windowManager
+        val base = hudParams
+        if (!show && !ownAppInFront && v.visibility == View.VISIBLE && wm != null && base != null &&
+            HudDeparture.allowed(v.state.settings.reduceMotion, pace.hot)) {
+            // A refused animation window must never prevent the real HUD from hiding.
+            runCatching {
+                val exit = HudDeparture.capture(views, screenSize())
+                departure = exit
+                exit.play(wm, base, minOf(throughAlpha, partParams.firstOrNull()?.alpha ?: 1f)) {
+                    if (departure === exit) dismissDeparture()
+                }
+            }.onFailure { dismissDeparture() }
         }
+        if (show && v.visibility == View.GONE) v.motion.enter()
+        views.forEach { it.visibility = if (show) View.VISIBLE else View.GONE }
+        publishHudRect()
         SlengineSessionStore.state.value.let { lastNotifText = null; updateRecommendationNotification(it) }
     }
 
@@ -1363,6 +1372,7 @@ class LiveOverlayService : Service() {
 
     /** After a rotation: to the place saved for this format (or the right edge when collapsed). */
     private fun reanchorOverlayAfterRotation() {
+        dismissDeparture()
         val v = hudView ?: return
         val p = hudParams ?: return
         val (w, h) = v.desiredSizePx()
@@ -1489,6 +1499,7 @@ class LiveOverlayService : Service() {
     }
 
     private fun stopEverything() {
+        dismissDeparture()
         watchHeat(false)
         stateCollectJob?.cancel()
         stateCollectJob = null

@@ -4,9 +4,12 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Point
 import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.test.core.app.ApplicationProvider
 import coil.Coil
@@ -32,6 +35,8 @@ import com.slesdrafts.slengine.model.SlengineSettings
 import com.slesdrafts.slengine.model.SlesLang
 import com.slesdrafts.slengine.model.TeamColor
 import com.slesdrafts.slengine.service.FloatingHudView
+import com.slesdrafts.slengine.service.HudDeparture
+import com.slesdrafts.slengine.service.HudLock
 import com.slesdrafts.slengine.service.HudNotice
 import com.slesdrafts.slengine.service.HudPart
 import com.slesdrafts.slengine.vision.TestAssets
@@ -140,6 +145,15 @@ class HudStylesTest {
         return out
     }
 
+    private fun position(style: OverlayStyle, bmp: Bitmap, w: Int, h: Int) =
+        when (style) {
+            OverlayStyle.INSEL, OverlayStyle.KLASSISCH, OverlayStyle.STRATEGE -> w - bmp.width - 24 to 24
+            OverlayStyle.FUGE -> 608 to ((h - bmp.height) * .9f).toInt()
+            OverlayStyle.KARTEN -> w - bmp.width - 24 to h - bmp.height - 24
+            OverlayStyle.SOCKEL -> w - bmp.width - 24 to h - bmp.height
+            else -> w - bmp.width to h - bmp.height
+        }
+
     private fun shot(name: String, v: FloatingHudView) {
         val bmp = windows(v)
         val dir = System.getenv("SLES_SHOTS") ?: return
@@ -147,15 +161,101 @@ class HudStylesTest {
         val h = 798
         val pic = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         BitmapFactory.decodeFile(System.getenv("SLES_BACKDROP") ?: File(TestAssets.screensDir, screen).path)?.let { Canvas(pic).drawBitmap(it, null, Rect(0, 0, w, h), null) }
-        val (x, y) = when (v.state.settings.overlayStyle) {
-            OverlayStyle.INSEL, OverlayStyle.KLASSISCH, OverlayStyle.STRATEGE -> w - bmp.width - 24 to 24
-            OverlayStyle.FUGE -> 608 to ((h - bmp.height) * .9f).toInt()
-            OverlayStyle.KARTEN -> w - bmp.width - 24 to h - bmp.height - 24
-            OverlayStyle.SOCKEL -> w - bmp.width - 24 to h - bmp.height
-            else -> w - bmp.width to h - bmp.height
-        }
+        val (x, y) = position(v.state.settings.overlayStyle, bmp, w, h)
         Canvas(pic).drawBitmap(bmp, x.toFloat(), y.toFloat(), null)
         File(dir, "stil-$name.png").outputStream().use { pic.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun departure() {
+        SlesLang.load(File("src/main/assets/sprachen.json").readText())
+        SlesLang.set("it")
+        try {
+            departureFrames()
+        } finally {
+            SlesLang.set("de")
+        }
+    }
+
+    private fun departureFrames() {
+        val finished = states.first { it.first == "fertig" }.second.copy(settings = SlengineSettings().withLanguage("it"))
+        val size = Point(1730, 798)
+        val blank = Bitmap.createBitmap(size.x, size.y, Bitmap.Config.ARGB_8888)
+        val actual = blank.copy(blank.config!!, true)
+        for (style in OverlayStyle.entries) {
+            val v = view(style, finished)
+            val original = windows(v)
+            val (x, y) = position(style, original, size.x, size.y)
+            val parent = FrameLayout(v.context)
+            (v.context as ComponentActivity).setContentView(parent)
+            val views = v.parts().mapIndexed { i, r ->
+                val part = if (i == 0) v else HudPart(v, i)
+                parent.addView(part)
+                part.layout(x + r.left, y + r.top, x + r.right, y + r.bottom)
+                part
+            }
+            val exit = HudDeparture.capture(views, size)
+            fun frame(t: Float) {
+                actual.eraseColor(0)
+                exit.drawAt(Canvas(actual), t)
+            }
+            frame(0f)
+            assertTrue(style.id, !actual.sameAs(blank))
+            val start = actual.copy(actual.config!!, false)
+            frame(.42f)
+            assertTrue(style.id, !actual.sameAs(start) && !actual.sameAs(blank))
+            frame(.76f)
+            assertTrue(style.id, !actual.sameAs(start) && !actual.sameAs(blank))
+            frame(1f)
+            assertTrue(style.id, actual.sameAs(blank))
+            v.motion.enter()
+            assertTrue(views.all { it.alpha == 1f && it.translationX == 0f && it.translationY == 0f })
+            System.getenv("SLES_EXIT_FRAMES")?.let { dir ->
+                val frames = (HudDeparture.DURATION_MS * 60 / 1000).toInt()
+                for (i in 0..frames) {
+                    frame(i.toFloat() / frames)
+                    File(dir, "${style.id}-$i.png").outputStream().use { actual.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                }
+            }
+        }
+    }
+
+    @Test fun interruptDepartureAndKeepTheOriginalWindows() {
+        assertTrue(!HudDeparture.allowed(reduceMotion = true, hot = false))
+        assertTrue(!HudDeparture.allowed(reduceMotion = false, hot = true))
+        val v = view(OverlayStyle.INSEL, states.first { it.first == "fertig" }.second)
+        val activity = v.context as ComponentActivity
+        val parent = FrameLayout(activity)
+        activity.setContentView(parent)
+        val parts = v.parts().mapIndexed { i, r ->
+            val part = if (i == 0) v else HudPart(v, i)
+            parent.addView(part)
+            part.layout(r.left + 100, r.top, r.right + 100, r.bottom)
+            part
+        }
+        val lock = HudLock(v)
+        parent.addView(lock)
+        lock.layout(0, 0, 48, 48)
+        val size = Point(1730, 798)
+        val exit = HudDeparture.capture(parts + lock, size)
+        val image = Bitmap.createBitmap(size.x, size.y, Bitmap.Config.ARGB_8888)
+        exit.drawAt(Canvas(image), 0f)
+        val location = IntArray(2)
+        for (part in parts + lock) {
+            part.getLocationOnScreen(location)
+            assertTrue(image.getPixel(location[0] + part.width / 2, location[1] + part.height / 2) != 0)
+        }
+        var finished = false
+        val wm = activity.windowManager
+        val base = WindowManager.LayoutParams()
+        exit.play(wm, base, .8f) { finished = true }
+        val params = exit.layoutParams as WindowManager.LayoutParams
+        assertTrue(params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE != 0)
+        assertTrue(params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0)
+        assertTrue(params.alpha == .8f && base.alpha == 1f)
+        exit.dismiss(wm)
+        ShadowLooper.idleMainLooper(HudDeparture.DURATION_MS + 200, TimeUnit.MILLISECONDS)
+        assertTrue(!finished && exit.parent == null)
+        assertTrue((parts + lock).all { it.parent == parent })
     }
 
     private fun all(style: OverlayStyle) {
