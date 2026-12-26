@@ -6,7 +6,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,6 +80,8 @@ import com.slesdrafts.slengine.model.SlengineEvaluation
 import com.slesdrafts.slengine.model.TeamColor
 import com.slesdrafts.slengine.model.formatPoints
 import com.slesdrafts.slengine.model.teamAccuracy
+import com.slesdrafts.slengine.update.AppUpdate
+import com.slesdrafts.slengine.update.AppUpdater
 
 private data class Slot(val team: TeamColor, val index: Int, val ban: Boolean)
 
@@ -99,7 +100,11 @@ class MainActions(
     val onPickScreenshot: () -> Unit = {},
     val onOpenGame: () -> Unit = {},
     val onOpenUrl: (String) -> Unit = {},
-    val onReminder: (Boolean) -> Unit = {}
+    val onReminder: (Boolean) -> Unit = {},
+    val onUpdate: () -> Unit = {},
+    val onShowUpdate: () -> Unit = {},
+    val onUpdateLater: () -> Unit = {},
+    val onUpdateSeen: () -> Unit = {}
 )
 
 /** The whole screen for one state, without own data access (also used by the screenshot tests). */
@@ -152,7 +157,7 @@ fun MainContent(
                         onScreenshot = actions.onPickScreenshot,
                         onOpen = { store.openSaved(it); tab = Tab.Draft }, onDelete = store::deleteSaved)
                     Tab.Me -> MePage(state, store::connectAccount, { store.refreshAccount(onlyIfOld = false) }, store::disconnectAccount, store::updateSettings, { panel = Panel.Favorites }) { panel = Panel.Comfort }
-                    Tab.Settings -> SettingsPage(state, store::updateSettings, actions.onOpenUrl, hasOverlayPermission && canSeeGame, actions.onReminder, { tab = Tab.Me }, { tab = Tab.Overlay }) { panel = Panel.Language }
+                    Tab.Settings -> SettingsPage(state, store::updateSettings, actions.onOpenUrl, actions.onShowUpdate, hasOverlayPermission && canSeeGame, actions.onReminder, { tab = Tab.Me }, { tab = Tab.Overlay }) { panel = Panel.Language }
                 }
             }
         }
@@ -173,6 +178,10 @@ fun MainContent(
             }
             Panel.Comfort -> ChooseBrawlersSheet(t("Komfort-Brawler", "Comfort brawlers"), state.comfortKeys, emptySet(), store::toggleComfort, null, null, close)
         }
+
+        // Not over a draft: whoever is in one sees it afterwards.
+        val drafting = tab == Tab.Draft || slot != null || panel != Panel.None
+        state.update?.let { if (it.popup && !state.isLiveActive && !drafting) UpdateWindow(it, !state.settings.reduceMotion, actions) }
 
         val s = slot
         if (s != null && snap != null) {
@@ -311,17 +320,59 @@ private fun Header(state: OverlayHudState, actions: MainActions, openMe: () -> U
     }
 }
 
+internal val AppUpdate.label get() = name + if (megabytes > 0) " · $megabytes MB" else ""
+
 @Composable
-internal fun UpdateRow(name: String?, url: String, open: (String) -> Unit) {
-    Section(Modifier.clickable { open(url) }.padding(vertical = 8.dp)) {
+internal fun updateText(u: AppUpdate): String {
+    return when (u.step) {
+        AppUpdate.Step.LOADING -> t("Wird geladen … ${u.percent} %", "Downloading … ${u.percent}%")
+        AppUpdate.Step.DONE -> t("Viel Spaß beim Draften.", "Have fun drafting.")
+        AppUpdate.Step.INSTALLING -> t("Wird installiert. Die App schließt sich dabei kurz.", "Installing. The app closes for a moment.")
+        AppUpdate.Step.RIGHT -> t("Android fragt nur einmal: Schalte auf der nächsten Seite den Schalter bei Slengine ein und geh zurück.", "Android asks only once: turn on the switch for Slengine on the next page, then go back.")
+        AppUpdate.Step.OFFER -> when (u.problem) {
+            null -> if (u.ready) t("Schon geladen. Ein Tipp genügt.", "Already loaded. One tap is enough.") else t("Einmal tippen, den Rest macht die App.", "One tap, the app does the rest.")
+            AppUpdate.Problem.NET -> t("Keine Verbindung. Versuch es noch einmal.", "No connection. Try again.")
+            AppUpdate.Problem.SPACE -> t("Zu wenig Speicher. Mach etwa 100 MB frei.", "Not enough storage. Free up about 100 MB.")
+            AppUpdate.Problem.DAMAGED -> t("Der Download war unvollständig. Versuch es noch einmal.", "The download was incomplete. Try again.")
+            AppUpdate.Problem.BLOCKED -> t("Dein Handy hat die Installation blockiert.", "Your phone blocked the installation.")
+            AppUpdate.Problem.OTHER -> t("Das hat nicht geklappt.", "That did not work.")
+        }
+    }
+}
+
+@Composable
+private fun UpdateBar(percent: Int) = Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(SlesColors.HairlineStrong)) {
+    Box(Modifier.fillMaxWidth(percent / 100f).fillMaxHeight().background(SlesColors.TextPrimary))
+}
+
+/** The old way stays for phones that do not let the app install. */
+@Composable
+internal fun UpdateByHand(u: AppUpdate, actions: MainActions) {
+    if (!u.busy && (u.problem != null || u.step == AppUpdate.Step.RIGHT)) Text(
+        t("Lieber im Browser laden", "Download in the browser instead"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.clickable { actions.onOpenUrl(AppUpdater.APK) }.padding(vertical = 6.dp)
+    )
+}
+
+/** A newer version of the app: one tap, the rest happens by itself. Never while Live runs, the app ends for it. */
+@Composable
+internal fun UpdateRow(u: AppUpdate, actions: MainActions) {
+    val text = updateText(u)
+    Section(Modifier.padding(vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GlyphIcon(Glyph.Download, 20.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(t("Neue Version da", "New version available"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text(name.orEmpty(), color = SlesColors.TextSecondary, fontSize = 13.sp)
+                Text(u.label, color = SlesColors.TextSecondary, fontSize = 13.sp)
             }
-            Text(t("Laden", "Download"), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            if (!u.busy) ActionButton(
+                if (u.step == AppUpdate.Step.RIGHT) t("Weiter", "Continue") else if (u.problem != null) t("Nochmal", "Try again") else t("Aktualisieren", "Update"),
+                height = 48.dp, onClick = actions.onUpdate
+            )
         }
+        Text(text, color = if (u.problem != null || u.step == AppUpdate.Step.RIGHT) SlesColors.TextPrimary else SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 19.sp)
+        if (u.step == AppUpdate.Step.LOADING) UpdateBar(u.percent)
+        UpdateByHand(u, actions)
     }
 }
 
@@ -574,7 +625,7 @@ private fun FooterPart(content: @Composable RowScope.() -> Unit) =
 
 @Composable
 private fun PickRow(n: Int, p: PickRecommendation, before: Double, eval: SlengineEvaluation, onClick: (() -> Unit)?) {
-    val gain = com.slesdrafts.slengine.model.pointsOf(eval.picks, p, before)
+    val gain = com.slesdrafts.slengine.model.pointsOf(p, before)
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("$n", color = SlesColors.TextMuted, fontSize = 12.sp, modifier = Modifier.width(12.dp))
         Portraits(p, 40, 12)

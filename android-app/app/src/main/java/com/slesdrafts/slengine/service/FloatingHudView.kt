@@ -1362,7 +1362,7 @@ class FloatingHudView(
             bans.drop(1).take(altCount).map { Alt(it.key, it.displayName, null, null, "", cRed, it.reason.takeIf { r -> r != bans.first().reason } ?: "", emptyList()) }
         } else {
             picks.drop(1).take(altCount).map {
-                val v = com.slesdrafts.slengine.model.pointsOf(picks, it, teamBefore)
+                val v = com.slesdrafts.slengine.model.pointsOf(it, teamBefore)
                 val g = formatPoints(v)
                 val col = if (v <= -0.03) cRed else cWhite
                 Alt(it.key, it.displayName, if (snap!!.isDoublePickTurn) it.partnerKey else null, it.partnerName, g, col, it.reasons.firstOrNull() ?: "", it.replies)
@@ -1599,11 +1599,11 @@ class FloatingHudView(
             val rec = picks[idx]
             val loss = (best.winChance - rec.winChance).coerceAtLeast(0.0)
             grade = com.slesdrafts.slengine.model.PickGrade.classify(loss, lead, idx + 1, !isRed && canon in state.comfortKeys)
-            delta = com.slesdrafts.slengine.model.shownPoints((rec.shownChance - teamBefore) * 100.0, loss) / 100.0
+            delta = com.slesdrafts.slengine.model.pointsOf(rec, teamBefore)
         } else if (picks.size >= 12) {
             val estLoss = max(0.06, best.winChance - picks.last().winChance + 0.02)
             grade = com.slesdrafts.slengine.model.PickGrade.classify(estLoss, lead, 25, !isRed && canon in state.comfortKeys)
-            delta = -estLoss
+            delta = com.slesdrafts.slengine.model.pointsOf(best, teamBefore) - estLoss // not in the list: estimated, in the same unit
         } else return null
         return grade to delta
     }

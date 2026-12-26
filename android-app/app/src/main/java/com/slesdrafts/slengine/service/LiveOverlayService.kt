@@ -86,6 +86,8 @@ class LiveOverlayService : Service() {
 
         private const val UNNAMED_MS = 2_500L
         /** One picture of the screen, until a moved mark is visible. */
+        private const val REST_MS = 220L
+        private const val AHEAD = 10
         private const val DRAW_MS = 17.0
         private const val SCROLL_SCAN_MS = 90L
         /** In cells of the grid. */
@@ -404,7 +406,7 @@ class LiveOverlayService : Service() {
             val width = captureW
             val scrolled = scroll.total
             val scrolledX = scroll.totalX
-            val marks = marksInPicture
+            val marks = if (!seesThrough && (now - dimSinceMs < 250L || !scroll.settled)) null else marksInPicture
             val epoch = scroll.epoch
             visionHandler?.post {
                 try {
@@ -635,7 +637,7 @@ class LiveOverlayService : Service() {
     /** The last picture may be finished only after Live was stopped; it must not bring "Reading map" back. */
     private fun whileLive(show: () -> Unit) { mainHandler.post { if (mediaProjection != null) show() } }
 
-    private fun processCapturedBitmap(bitmap: Bitmap, width: Int, nowMs: Long, scrolled: Int, scrolledX: Int, epoch: Int, marks: Map<String, NormRect>) {
+    private fun processCapturedBitmap(bitmap: Bitmap, width: Int, nowMs: Long, scrolled: Int, scrolledX: Int, epoch: Int, marks: Map<String, NormRect>?) {
         // This picture may still show the window at its old place.
         if (!seesThrough && nowMs - lastHudMoveMs < 250L) return
         // The capture is already at analysis size (LiveCaptureSize); never scale it down again.
@@ -805,15 +807,19 @@ class LiveOverlayService : Service() {
     // Vision thread
     private var frameScroll = 0
     private var frameScrollX = 0
-    private var frameMarks = emptyMap<String, NormRect>()
+    private var frameMarks: Map<String, NormRect>? = emptyMap()
     private var frameEpoch = 0
     private var foundScroll = 0
     private var foundScrollX = 0
     private var gridTries = 0
+    private var gridNext = emptySet<String>()
     private var gridAsked = emptySet<String>()
     private var lastAnalysis: FrameAnalysisResult? = null
 
     // Main thread
+    private var gridDim = false
+    private var dimSinceMs = 0L
+    private val rest = Runnable { placeMarks() }
     private val scroll = GridScroll()
     private val followed = FollowedMarks()
     private var gridTipsNow = emptyMap<String, GridTip>()
@@ -828,6 +834,8 @@ class LiveOverlayService : Service() {
     private val settle = Runnable { scrollSpeed = 0.0; scrollSpeedX = 0.0; placeMarks() }
 
     private fun resetTracking() {
+        mainHandler.removeCallbacks(rest)
+        gridDim = false
         mainHandler.removeCallbacks(settle)
         scrollSpeed = 0.0
         scrollSpeedX = 0.0
@@ -843,9 +851,9 @@ class LiveOverlayService : Service() {
         countMarks(emptyMap())
     }
 
-    private fun hideMarks() {
+    private fun hideMarks(still: Boolean = true) {
         hudView?.pip?.locate(emptyMap(), emptyMap())
-        gridMarks?.hide()
+        gridMarks?.hide(still)
         countMarks(emptyMap())
     }
 
@@ -868,21 +876,34 @@ class LiveOverlayService : Service() {
         val row = plane.rowStride
         val px = plane.pixelStride
         val epoch = scroll.epoch
+        if (!scroll.settled && now - dimSinceMs > 2_000L) scroll.stopWaiting()
         val oldX = scroll.totalX
         val wasMoving = scrollSpeed != 0.0 || scrollSpeedX != 0.0
         val by = scroll.next(captureW, captureH, area, if (seesThrough) emptyList() else hudNormRects) { x, y ->
             val o = y * row + x * px
             (((b.get(o).toInt() and 255) * 2 + (b.get(o + 1).toInt() and 255) * 5 + (b.get(o + 2).toInt() and 255)) shr 3)
         }
+        if (!scroll.settled) {
+            hudView?.invalidate()
+            return
+        }
         val dx = scroll.totalX - oldX
         if (scroll.epoch != epoch) followed.clear()
         val elapsed = (now - lastStepMs).coerceAtLeast(8)
-        scrollSpeed = by.toDouble() / elapsed
-        scrollSpeedX = dx.toDouble() / elapsed
+        fun smooth(last: Double, step: Int): Double {
+            val speed = step.toDouble() / elapsed
+            return if (last * speed > 0) (last + speed) / 2 else speed
+        }
+        scrollSpeed = smooth(scrollSpeed, by)
+        scrollSpeedX = smooth(scrollSpeedX, dx)
         lastStepMs = now
         delayMs = ((System.nanoTime() - img.timestamp) / 1e6).coerceIn(0.0, 500.0) + DRAW_MS
         val moving = dx != 0 || by != 0
-        if (moving) lastScrollMs = now
+        if (moving) {
+            lastScrollMs = now
+            mainHandler.removeCallbacks(rest)
+            mainHandler.postDelayed(rest, REST_MS + 10)
+        }
         if (!moving && !wasMoving && scroll.epoch == epoch) return
         placeMarks()
         // The last step brings no further picture: then the mark goes from the expected place to the measured one.
@@ -895,18 +916,31 @@ class LiveOverlayService : Service() {
         val wm = windowManager
         val area = gridArea
         if (area == null || base == null || wm == null || ownAppInFront || hudView?.visibility != View.VISIBLE) { clearMarks(); return }
-        if (followed.isEmpty) { hideMarks(); return }
         // The picture is already a little old when it arrives.
         val ahead = scrollSpeed * delayMs
         val aheadX = scrollSpeedX * delayMs
         val at = followed.at(scroll.total, ahead, captureH, area, hudNormRects, scroll.totalX, aheadX, captureW)
+            .filterKeys { it in gridTipsNow }
         // Too far ahead to be sure of the right brawler.
         val cell = at.values.firstOrNull()
-        if (cell == null || kotlin.math.abs(ahead) > cell.height * captureH * MAX_AHEAD ||
-            kotlin.math.abs(aheadX) > cell.width * captureW * MAX_AHEAD) { hideMarks(); return }
         val settings = SlengineSessionStore.state.value.settings
+        val now = SystemClock.elapsedRealtime()
+        val dim = settings.markDim && if (now - lastScrollMs >= REST_MS) at.isNotEmpty() else gridDim
+        if (dim != gridDim) {
+            gridDim = dim
+            android.util.Log.i("SlengineLive", "grid dark: $dim")
+            dimSinceMs = now
+            if (!seesThrough) {
+                scroll.pause()
+                mainHandler.removeCallbacks(redrawAfterMove)
+                mainHandler.postDelayed(redrawAfterMove, 290L)
+            }
+        }
+        if (cell == null && !dim) { hideMarks(settings.reduceMotion); return }
+        if (cell != null && (kotlin.math.abs(ahead) > cell.height * captureH * MAX_AHEAD ||
+            kotlin.math.abs(aheadX) > cell.width * captureW * MAX_AHEAD)) { hideMarks(); return }
         val shade = when {
-            !settings.markDim -> GridShade.OFF
+            !dim -> GridShade.OFF
             seesThrough -> GridShade.DARK
             else -> GridShade.LIGHT
         }
@@ -914,9 +948,10 @@ class LiveOverlayService : Service() {
         val origin = hudNormRects.firstOrNull()?.takeIf { guide != null && hudView?.isMinimized == false }
         val hook = guide?.locate(if (origin != null) at else emptyMap(), gridTipsNow, origin != null && origin.x + origin.width < area.x)
         val shown = (gridMarks ?: GridMarks(this, wm, minOf(throughAlpha, 0.8f)).also { gridMarks = it })
-            .show(at, gridTipsNow, base, recordedScreen.first, recordedScreen.second, area, hudNormRects, shade, dividerButton, settings.markStyle, hook, origin)
+            .show(at, gridTipsNow, base, recordedScreen.first, recordedScreen.second, area, hudNormRects, shade, dividerButton, settings.markStyle, hook, origin,
+                (scrollSpeed * recordedScreen.second / captureH).toFloat(), settings.reduceMotion)
         if (!shown) guide?.locate(emptyMap(), emptyMap())
-        countMarks(if (shown) at.filterKeys { it in gridTipsNow } else emptyMap())
+        countMarks(if (shown) at else emptyMap())
     }
     private var markCount = 0
     /** Our marks as the recording sees them. */
@@ -953,7 +988,10 @@ class LiveOverlayService : Service() {
             }
             return
         }
-        val finder = gridFinder ?: GridFinder(assets.open("grid-ref.json").bufferedReader().use { it.readText() }).also { gridFinder = it }
+        // Keep reading the draft, but don't reject a portrait while our own shade is fading.
+        val marks = frameMarks ?: return
+        val finder = gridFinder ?: GridFinder(assets.open("grid-ref.json").bufferedReader().use { it.readText() },
+            getSharedPreferences("slengine_live", MODE_PRIVATE).getFloat("grid_unit", 0f).toDouble()).also { gridFinder = it }
         gridArea = finder.grid(areas, frameBuffer.width, frameBuffer.height)
         val button = if (state.settings.markDim || state.settings.overlayStyle == OverlayStyle.PIP) finder.dividerButton(frameBuffer, areas) else null
         val tips = if (tipsBelong(state.snapshot, tracker.currentMapInfo?.key, analysis.isBanPhase, analysis.isPickPhase)) gridTips(state) else emptyMap()
@@ -961,20 +999,29 @@ class LiveOverlayService : Service() {
         val dx = frameScrollX - foundScrollX
         foundScroll = frameScroll
         foundScrollX = frameScrollX
-        val found = if (tips.isEmpty()) emptyMap() else
-            finder.find(frameBuffer, areas, tips.keys, if (seesThrough) emptyList() else recentWindows.with(hudNormRects, nowMs), by, dx, frameMarks).associate { it.key to it.cell }
+        // Find likely next suggestions once per draft change, never draw them before they become tips.
+        val next = state.evaluation?.takeIf { it.mapKey == state.snapshot?.mapKey }?.let { e ->
+            e.picks.take(AHEAD).map { it.key } + e.bans.take(AHEAD).map { it.key }
+        }.orEmpty().map(com.slesdrafts.slengine.model.BrawlerCatalog::canonicalKey).toSet()
+        val asked = if (next != gridNext && !pace.hot) tips.keys + next else tips.keys
+        gridNext = next
+        val covered = if (seesThrough) emptyList() else recentWindows.with(hudNormRects, nowMs)
+        val unit = finder.unit
+        val found = if (asked.isEmpty()) emptyMap() else
+            finder.find(frameBuffer, areas, asked, covered, by, dx, marks).associate { it.key to it.cell }
+        if (finder.unit != unit && finder.unit > 0) getSharedPreferences("slengine_live", MODE_PRIVATE).edit().putFloat("grid_unit", finder.unit.toFloat()).apply()
         if (by != 0 || dx != 0 || tips.keys != gridAsked) { gridTries = 0; gridAsked = tips.keys.toSet() }
         // Android sends no picture of a still screen: ask for a few more while the size of the grid is unknown.
-        val again = found.isEmpty() && tips.isNotEmpty() && ++gridTries < 8
+        val again = found.keys.none { it in tips } && tips.isNotEmpty() && ++gridTries < 8
         val at = frameScroll
         val atX = frameScrollX
         val epoch = frameEpoch
         mainHandler.post {
-            if (gridArea == null) return@post
+            val area = gridArea ?: return@post
             if (scroll.epoch != epoch) { hudView?.invalidate(); return@post }
             gridTipsNow = tips
             dividerButton = button
-            followed.found(found, tips.keys, at, SystemClock.elapsedRealtime() - lastScrollMs < 300L, atX)
+            followed.found(found, asked, at, captureH, area, covered, atX, captureW)
             if (again) hudView?.invalidate()
             placeMarks()
         }

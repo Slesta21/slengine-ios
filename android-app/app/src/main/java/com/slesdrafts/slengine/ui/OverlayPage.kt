@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.slesdrafts.slengine.model.MarkStyle
 import com.slesdrafts.slengine.model.OverlayStyle
 import com.slesdrafts.slengine.model.SlengineSettings
 import kotlinx.coroutines.launch
@@ -132,8 +133,8 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (!wide) item("preview") { preview() }
             item("tabs") {
-                val labels = if (compact) listOf(t("Stil", "Style"), t("Ansicht", "View"), t("Optionen", "Options"))
-                    else listOf(t("Stil", "Style"), t("Anzeige", "Display"), t("Verhalten", "Behavior"))
+                val labels = if (compact) listOf(t("Stil", "Style"), t("Ansicht", "View"), t("Markieren", "Marks"), t("Optionen", "Options"))
+                    else listOf(t("Stil", "Style"), t("Anzeige", "Display"), t("Markieren", "Marks"), t("Verhalten", "Behavior"))
                 Tabs(labels, tab) { tab = it; demo = null }
             }
             when (tab) {
@@ -170,6 +171,7 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                         }
                     }
                 }
+                2 -> item("marks") { MarkCards(settings, scale, onUpdate) }
                 else -> item("behavior") {
                     fun play(on: Boolean, s: PreviewScene) { demo = if (on) s else null }
                     Section(gap = 0.dp) {
@@ -186,8 +188,6 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                             onUpdate { it.copy(tapThrough = v) }; play(v, PreviewScene.Tap)
                         }
                         if (settings.tapThrough) FadeRow(settings.tapFade, t("Transparenz", "Transparency"), SlengineSettings.MIN_FADE..SlengineSettings.MAX_FADE) { v -> onUpdate { it.copy(tapFade = v) }; play(true, PreviewScene.Tap) }
-                        Hairline()
-                        MarkRows(settings, onUpdate)
                         if (Build.VERSION.SDK_INT >= 34) {
                             Hairline()
                             SwitchRow(
@@ -198,6 +198,11 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                         }
                         Hairline()
                         SwitchRow(t("Reduzierte Animationen", "Reduced animations"), t("Für langsame Geräte: Das Fenster wechselt sofort, ohne Übergänge.", "For slow devices: the window changes at once, without transitions."), settings.reduceMotion) { v -> onUpdate { it.copy(reduceMotion = v) } }
+                    }
+                    var sure by remember { mutableStateOf(false) }
+                    ActionButton(if (sure) t("Wirklich zurücksetzen?", "Really reset?") else t("Overlay zurücksetzen", "Reset overlay"), Modifier.fillMaxWidth()) {
+                        if (sure) { onUpdate { it.withDefaultOverlay() }; resize(style.defaultScale); demo = null }
+                        sure = !sure
                     }
                 }
             }
@@ -336,11 +341,11 @@ private fun Pair2(a: @Composable (Modifier) -> Unit, b: @Composable (Modifier) -
 
 /** One of two variants, shown by the window of the chosen look. */
 @Composable
-private fun ChoiceCard(label: String, selected: Boolean, modifier: Modifier, shown: SlengineSettings, scale: Float, picture: Boolean = false, onClick: () -> Unit) {
+private fun ChoiceCard(label: String, selected: Boolean, modifier: Modifier, shown: SlengineSettings, scale: Float, picture: Boolean = false, grid: Boolean = false, onClick: () -> Unit) {
     Column(modifier.selectable(selected, role = Role.RadioButton, onClick = onClick).padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OverlayPreview(shown.copy(tapThrough = false), shown.overlayStyle, scale, Modifier.fillMaxWidth().aspectRatio(if (picture) 1f else 1.35f).choice(selected), close = true, picture = picture)
+        OverlayPreview(shown.copy(tapThrough = false), shown.overlayStyle, scale, Modifier.fillMaxWidth().aspectRatio(if (picture) 1f else 1.35f).choice(selected), close = true, picture = picture, gridOnly = grid)
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+            Text(label, fontSize = 14.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold, maxLines = if (grid) 3 else 1, modifier = Modifier.weight(1f))
             Chosen(selected)
         }
     }
@@ -373,6 +378,33 @@ internal fun MarkRows(settings: SlengineSettings, onUpdate: ((SlengineSettings) 
         if (weak && !compact) Text(t("Dein Gerät wird damit wahrscheinlich heiß. Schalte es aus, wenn das Spiel ruckelt.", "This will probably make your device hot. Turn it off if the game stutters."), color = SlesColors.TextPrimary, fontSize = 13.5.sp, lineHeight = 18.5.sp, modifier = Modifier.padding(bottom = 14.dp))
     }
     if (ask) Dialog({ ask = false }) { HeatCard({ ask = false; onUpdate { it.copy(markGrid = true) } }) { ask = false } }
+}
+
+@Composable
+private fun MarkCards(settings: SlengineSettings, scale: Float, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit) {
+    val context = LocalContext.current
+    val weak = remember { com.slesdrafts.slengine.service.HeatRisk.of(context) }
+    /** Waits for the answer to the warning. */
+    var ask by rememberSaveable { mutableStateOf<MarkStyle?>(null) }
+    fun choose(style: MarkStyle) = onUpdate { it.copy(markGrid = true, markStyle = style) }
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(t("Im Spiel markieren", "Mark in the game"), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text(t("Zeigt den besten Pick und die besten Bans groß auf den Brawlern in der Auswahl.", "Shows the best pick and the best bans in large on the brawlers in the selection."), color = SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 18.5.sp)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChoiceCard(t("Aus", "Off"), !settings.markGrid, Modifier.weight(1f), settings.copy(markGrid = false), scale, grid = true) { onUpdate { it.copy(markGrid = false) } }
+            for ((style, label) in listOf(MarkStyle.RANK to t("Mit Rang", "With ranks"), MarkStyle.BANNER to t("Bester groß", "Best one large")))
+                ChoiceCard(label, settings.markGrid && settings.markStyle == style, Modifier.weight(1f), settings.copy(markGrid = true, markStyle = style), scale, grid = true) {
+                    if (weak && !settings.markGrid) ask = style else choose(style)
+                }
+        }
+        if (settings.markGrid) Section(gap = 0.dp) {
+            SwitchRow(t("Rest abdunkeln", "Darken the rest"), t("Nur die Vorschläge bleiben hell.", "Only the suggestions stay bright."), settings.markDim) { v -> onUpdate { it.copy(markDim = v) } }
+            if (weak) Text(t("Dein Gerät wird damit wahrscheinlich heiß. Schalte es aus, wenn das Spiel ruckelt.", "This will probably make your device hot. Turn it off if the game stutters."), color = SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 18.5.sp, modifier = Modifier.padding(bottom = 14.dp))
+        }
+    }
+    ask?.let { style -> Dialog({ ask = null }) { HeatCard({ ask = null; choose(style) }) { ask = null } } }
 }
 
 @Composable

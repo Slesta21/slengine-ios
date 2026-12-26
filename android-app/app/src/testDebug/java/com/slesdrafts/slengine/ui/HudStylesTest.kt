@@ -705,6 +705,26 @@ class HudStylesTest {
         }
     }
 
+    @Test fun pipReleasesTheCordBeforeTheOldBorderFades() {
+        val grid = NormRect(.35, .12, .65, .88)
+        val pip = NormRect(.1, .4, .15, .2)
+        val cells = mapOf("MAX" to NormRect(.6, .25, .1, .2))
+        val tips = mapOf("MAX" to com.slesdrafts.slengine.service.GridTip(GridMark.BEST))
+        val v = GridMarks.MarkView(ctxForMarks(), 1000, 500, grid)
+        v.layout(0, 0, 1000, 500)
+        fun render(visible: Boolean): Bitmap {
+            v.update(if (visible) cells else emptyMap(), tips, GridShade.OFF, hook = "MAX", pip = pip,
+                still = false, now = android.os.SystemClock.uptimeMillis() - if (visible) 200 else 20)
+            return Bitmap.createBitmap(1000, 500, Bitmap.Config.ARGB_8888).also { v.draw(Canvas(it)) }
+        }
+        val before = render(true)
+        val after = render(false)
+        fun hasInk(image: Bitmap, x: Int) = (0 until image.height).any { image.getPixel(x, it) != 0 }
+        assertTrue(hasInk(before, 300))
+        assertTrue(!hasInk(after, 300))
+        assertTrue(hasInk(after, 650))
+    }
+
     @Test fun pipFollowsOnlyTheFirstVisibleRecommendation() {
         val s = states.first().second.copy(settings = SlengineSettings(overlayStyle = OverlayStyle.PIP, markGrid = true, tapThrough = true))
         val v = view(OverlayStyle.PIP, s)
@@ -716,7 +736,7 @@ class HudStylesTest {
         val grid = NormRect(.35, .12, .65, .88)
         val cell = NormRect(.45, .26, .09, .14)
         val tracker = FollowedMarks()
-        tracker.found(mapOf(key to cell, tips.keys.last() to cell.copy(y = .7)), tips.keys, 0, false)
+        tracker.found(mapOf(key to cell, tips.keys.last() to cell.copy(y = .7)), tips.keys, 0, 1000, grid, emptyList())
         fun locate(scroll: Int, covered: List<NormRect> = emptyList()) =
             guide.locate(tracker.at(scroll, 0.0, 1000, grid, covered), tips)
         assertEquals(null, locate(-250))

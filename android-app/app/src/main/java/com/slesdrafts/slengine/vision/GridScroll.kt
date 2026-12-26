@@ -24,7 +24,17 @@ class GridScroll {
     private val horizontal = Axis(true)
     private var had = false
 
-    fun reset() { had = false; epoch++ }
+    /** False while the light of the last [pause] has not reached the pictures yet. */
+    var settled = true
+        private set
+
+    fun reset() { had = false; settled = true; epoch++ }
+
+    /** The light over the grid changes, the grid is still the same: waits for the picture that looks like the last one again. */
+    fun pause() { if (had) settled = false }
+
+    /** The light never came as expected: starts over with the next picture, the grid counts as the same. */
+    fun stopWaiting() { if (!settled) { settled = true; had = false } }
 
     /** Returns the vertical step. Only one axis of the grid can scroll at a time. */
     fun next(w: Int, h: Int, area: NormRect, covered: List<NormRect>, luma: Luma): Int {
@@ -42,9 +52,15 @@ class GridScroll {
         val dy = vertical.measure()
         val dx = horizontal.measure()
         if (minOf(vertical.error, horizontal.error) > LOST) {
+            if (!settled) {
+                vertical.swap()
+                horizontal.swap()
+                return 0
+            }
             epoch++
             return 0
         }
+        settled = true
         if (dx != 0 && (dy == 0 || horizontal.error < vertical.error) && horizontal.error <= LOST) {
             totalX += dx
             return 0
@@ -68,8 +84,7 @@ class GridScroll {
                 last = ShortArray(n * COLS); now = ShortArray(n * COLS)
                 lastRough = ShortArray(n / R * COLS); rough = ShortArray(n / R * COLS)
             }
-            last = now.also { now = last }
-            lastRough = rough.also { rough = lastRough }
+            swap()
             for (c in 0 until COLS) {
                 val x = x0 + (2 * c + 1) * span / (2 * COLS)
                 for (y in 0 until n) now[y * COLS + c] = (if (across) luma.at(y + y0, x) else luma.at(x, y + y0)).toShort()
@@ -89,20 +104,26 @@ class GridScroll {
             }
         }
 
+        fun swap() {
+            last = now.also { now = last }
+            lastRough = rough.also { rough = lastRough }
+        }
+
         fun measure(): Int {
-            val still = cost(last, now, size, 0, 1)
+            val off = if (settled) 0 else shift(last, now)
+            val still = cost(last, now, size, 0, 1, off)
             error = still
             if (still <= STILL || still == Float.MAX_VALUE) return 0
             val m = size / R
             var best = 0
             var low = Float.MAX_VALUE
             for (d in -(m * 2 / 5)..(m * 2 / 5)) {
-                val v = cost(lastRough, rough, m, d, 3)
+                val v = cost(lastRough, rough, m, d, 3, off)
                 if (v < low) { low = v; best = d }
             }
             var by = 0
             for (d in best * R - R..best * R + R) {
-                val v = cost(last, now, size, d, 2)
+                val v = cost(last, now, size, d, 2, off)
                 if (v < error) { error = v; by = d }
             }
             if (error > still * CLEARLY) { error = still; return 0 }
@@ -111,7 +132,7 @@ class GridScroll {
     }
 
     /** Mean difference along the sampled axis, capped so that fixed elements weigh little. */
-    private fun cost(a: ShortArray, b: ShortArray, n: Int, d: Int, every: Int): Float {
+    private fun cost(a: ShortArray, b: ShortArray, n: Int, d: Int, every: Int, off: Int): Float {
         var sum = 0
         var count = 0
         var y = maxOf(0, d)
@@ -122,11 +143,18 @@ class GridScroll {
             for (c in 0 until COLS) {
                 val p = b[i++].toInt()
                 val q = a[j++].toInt()
-                if (p >= 0 && q >= 0) { sum += minOf(abs(p - q), 40); count++ }
+                if (p >= 0 && q >= 0) { sum += minOf(abs(p - q - off), 40); count++ }
             }
             y += every
         }
         return if (count * every < n * COLS / 6) Float.MAX_VALUE else sum.toFloat() / count
+    }
+
+    private fun shift(a: ShortArray, b: ShortArray): Int {
+        var sum = 0L
+        var count = 0
+        for (i in a.indices) if (a[i] >= 0 && b[i] >= 0) { sum += b[i] - a[i]; count++ }
+        return if (count == 0) 0 else (sum.toDouble() / count).roundToInt()
     }
 
     private companion object {

@@ -3,6 +3,9 @@ package com.slesdrafts.slengine.service
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.os.SystemClock
+import kotlin.math.abs
+import kotlin.math.exp
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
@@ -63,10 +66,9 @@ fun gridTips(s: OverlayHudState): Map<String, GridTip> {
         }
     } else if (snap.phase == DraftPhase.PICK && snap.currentTurnTeam == TeamColor.BLUE && e.activeTeam == TeamColor.BLUE) {
         val best = e.picks.firstOrNull() ?: return out
-        val score = formatPoints(pointsOf(e.picks, best, e.blueWinChance), s.settings.english, compact = true)
+        val score = formatPoints(pointsOf(best, e.blueWinChance), s.settings.english, compact = true)
         val first = GridTip(GridMark.BEST, score = score)
         listOfNotNull(best.key, best.partnerKey).forEach { out[BrawlerCatalog.canonicalKey(it)] = first }
-        // The points shown in the window: what the alternative costs.
         e.picks.drop(1).take(3).forEachIndexed { i, p ->
             val tip = GridTip(GridMark.OTHER, capped(1 - (best.winChance - p.winChance) / WEAK, i + 2, .28f), i + 2)
             listOfNotNull(p.key, p.partnerKey).forEach { out.putIfAbsent(BrawlerCatalog.canonicalKey(it), tip) }
@@ -92,12 +94,11 @@ private const val WEAK = 0.05
 class FollowedMarks {
     private class Place(val cell: NormRect, val scroll: Int, val scrollX: Int, var missed: Int)
     private val places = HashMap<String, Place>()
-    val isEmpty get() = places.isEmpty()
-
-    /** [scroll]: of the picture in which [cells] were found. While it [moves], a brawler may be missed once. */
-    fun found(cells: Map<String, NormRect>, tips: Set<String>, scroll: Int, moves: Boolean, scrollX: Int = 0) {
-        places.keys.retainAll(tips)
-        places.entries.removeAll { (k, p) -> k !in cells && (!moves || ++p.missed > 1) }
+    /** Remember off-screen candidates, but retire visible ones after two missed scans. */
+    fun found(cells: Map<String, NormRect>, asked: Set<String>, scroll: Int, height: Int, area: NormRect,
+              covered: List<NormRect>, scrollX: Int = 0, width: Int = 1) {
+        val inSight = at(scroll, 0.0, height, area, covered, scrollX, width = width)
+        for (k in asked) if (k !in cells && k in inSight) places[k]?.let { if (++it.missed > 1) places.remove(k) }
         for ((k, r) in cells) places[k] = Place(r, scroll, scrollX, 0)
     }
 
@@ -117,6 +118,86 @@ class FollowedMarks {
     fun clear() = places.clear()
 }
 
+/** One marked brawler: its cell in pixels of the screen. */
+data class MarkAt(val key: String, val tip: GridTip, val cell: RectF)
+
+/**
+ * Everything that is drawn over the grid, in pixels of the screen. [grid]: what is darkened around the marks, null = nothing.
+ * [speed]: how fast the grid scrolls, in pixels per ms.
+ */
+data class MarkScene(val marks: List<MarkAt>, val style: MarkStyle, val grid: RectF?, val speed: Float = 0f)
+
+/**
+ * What is drawn at a moment between two pictures of the recording: marks glide on with the grid, a correction is spread over a
+ * few pictures of the screen, and marks and darkness fade instead of jumping. Pure numbers, unit tested.
+ */
+class MarkMotion(private val still: Boolean = false) {
+    private class Seen(var at: MarkAt, var from: Float, var since: Long, var leaves: Boolean)
+    class Drawn(val at: MarkAt, val alpha: Float)
+    private val seen = LinkedHashMap<String, Seen>()
+    private var setMs = 0L
+    private var speed = 0f
+    private var error = 0f
+    private var grid: RectF? = null
+    private var dark = false
+    private var darkFrom = 0f
+    private var darkMs = 0L
+
+    private fun fade(from: Float, since: Long, up: Boolean, now: Long): Float {
+        val step = if (still) 1f else (now - since).coerceAtLeast(0L) / FADE_MS
+        return if (up) minOf(1f, from + step) else maxOf(0f, from - step)
+    }
+
+    private fun shift(now: Long): Float {
+        val dt = (now - setMs).coerceIn(0L, 200L).toFloat()
+        return speed * minOf(dt, GLIDE_MS) + error * exp(-dt / SETTLE_MS)
+    }
+
+    fun set(scene: MarkScene, now: Long) {
+        val old = shift(now)
+        // What was drawn until now minus what is measured: the whole grid moves as one.
+        val same = scene.marks.firstNotNullOfOrNull { m -> seen[m.key]?.takeIf { it.at.cell.left == m.cell.left || abs(it.at.cell.left - m.cell.left) < m.cell.width() * .1f }?.let { it.at.cell.top + old - m.cell.top } }
+        val limit = (scene.marks.firstOrNull()?.cell?.height() ?: 0f) * .5f
+        // Farther away it is another place, not the same one a little later.
+        val e = if (still || same == null || abs(same) > limit) 0f else same
+        for (s in seen.values) if (scene.marks.none { it.key == s.at.key }) {
+            s.at = s.at.copy(cell = RectF(s.at.cell).apply { offset(0f, old - e) })
+            if (!s.leaves) { s.from = fade(s.from, s.since, true, now); s.since = now; s.leaves = true }
+        }
+        for (m in scene.marks) {
+            val s = seen[m.key]
+            if (s == null) seen[m.key] = Seen(m, 0f, now, false)
+            else { if (s.leaves) { s.from = fade(s.from, s.since, false, now); s.since = now; s.leaves = false }; s.at = m }
+        }
+        error = e; speed = if (still) 0f else scene.speed; setMs = now
+        if (dark != (scene.grid != null)) { darkFrom = darkness(now); darkMs = now; dark = scene.grid != null }
+        if (scene.grid != null) grid = scene.grid
+    }
+
+    fun reset() { seen.clear(); grid = null; dark = false; darkFrom = 0f; error = 0f; speed = 0f }
+
+    fun darkness(now: Long) = fade(darkFrom, darkMs, dark, now)
+    fun darkArea(now: Long): RectF? = grid?.takeIf { darkness(now) > 0f }
+
+    fun marks(now: Long): List<Drawn> {
+        seen.values.removeAll { it.leaves && fade(it.from, it.since, false, now) <= 0f }
+        val by = shift(now)
+        return seen.values.map { s -> Drawn(s.at.copy(cell = RectF(s.at.cell).apply { offset(0f, by) }), fade(s.from, s.since, !s.leaves, now)) }
+    }
+
+    /** Whether the next picture of the screen looks different. */
+    fun moves(now: Long): Boolean = !still && ((speed != 0f && now - setMs < GLIDE_MS) || abs(error * exp(-(now - setMs) / SETTLE_MS)) > .5f ||
+        darkness(now) != (if (dark) 1f else 0f) || seen.values.any { it.leaves || fade(it.from, it.since, true, now) < 1f })
+
+    companion object {
+        /** Shorter than the service waits for the new light. */
+        const val FADE_MS = 130f
+        /** Without a new picture the grid may have stopped: the mark does not run on for longer than this. */
+        const val GLIDE_MS = 34f
+        const val SETTLE_MS = 45f
+    }
+}
+
 /** Stationary drawing surfaces. Moving a mark never has to move an Android window. */
 class GridMarks(private val context: Context, private val wm: WindowManager, private val alpha: Float) {
     private val views = mutableListOf<MarkView>()
@@ -125,8 +206,8 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
 
     fun show(marks: Map<String, NormRect>, tips: Map<String, GridTip>, base: WindowManager.LayoutParams,
              screenW: Int, screenH: Int, area: NormRect, covered: List<NormRect>, shade: GridShade, button: NormRect?, style: MarkStyle,
-             hook: String? = null, pip: NormRect? = null): Boolean {
-        val grid = shade.bounds(area, screenW, screenH)
+             hook: String? = null, pip: NormRect? = null, speed: Float = 0f, still: Boolean = false): Boolean {
+        val grid = GridShade.LIGHT.bounds(area, screenW, screenH)
         // Keep the same non-touchable surface even when the target leaves the grid.
         val region = if (pip == null) grid else {
             val left = minOf(grid.x, pip.x + pip.width)
@@ -155,14 +236,15 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
                 if (runCatching { wm.addView(v, lp) }.isSuccess) views.add(v)
             }
         }
-        views.forEach { it.update(marks, tips, shade, button, style, hook, pip) }
+        val now = SystemClock.uptimeMillis()
+        views.forEach { it.update(marks, tips, shade, button, style, hook, pip, speed, still, now) }
         return views.isNotEmpty()
     }
 
     private fun NormRect.pixels(w: Int, h: Int) = Rect((x * w).roundToInt(), (y * h).roundToInt(),
         ((x + width) * w).roundToInt(), ((y + height) * h).roundToInt())
 
-    fun hide() = views.forEach { it.update(emptyMap(), emptyMap(), GridShade.OFF) }
+    fun hide(still: Boolean = true) = views.forEach { it.update(emptyMap(), emptyMap(), GridShade.OFF, still = still) }
 
     fun clear() {
         views.forEach { runCatching { wm.removeViewImmediate(it) } }
@@ -184,22 +266,29 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
             strokeJoin = Paint.Join.ROUND
             strokeCap = Paint.Cap.ROUND
         }
-        private val ranks by lazy { MarkPainter(context) }
-        private val cell = RectF()
-        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = resources.getFont(com.slesdrafts.slengine.R.font.inter_800)
-            textAlign = Paint.Align.CENTER
-            textSkewX = -.16f
-            isFakeBoldText = true
-        }
+        private val painter by lazy { MarkPainter(context) }
+        private var still = true
+        private var speed = 0f
+        private var motion = MarkMotion(still)
+        private var lastShade = GridShade.OFF
+        private fun NormRect.px() = RectF((x * screenW).toFloat(), (y * screenH).toFloat(),
+            ((x + width) * screenW).toFloat(), ((y + height) * screenH).toFloat())
         private val path = Path()
 
         init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
 
         fun update(next: Map<String, NormRect>, suggestions: Map<String, GridTip>, shade: GridShade, button: NormRect? = null,
-                   style: MarkStyle = this.style, hook: String? = null, pip: NormRect? = null) {
-            if (marks == next && tips == suggestions && this.shade == shade && this.button == button && this.style == style &&
-                this.hook == hook && this.pip == pip) return
+                   style: MarkStyle = this.style, hook: String? = null, pip: NormRect? = null, speed: Float = 0f,
+                   still: Boolean = true, now: Long = SystemClock.uptimeMillis()) {
+            if (this.still != still) {
+                this.still = still
+                motion = MarkMotion(still)
+            } else if (marks == next && tips == suggestions && this.shade == shade && this.button == button && this.style == style &&
+                this.hook == hook && this.pip == pip && this.speed == speed) return
+            this.speed = speed
+            val cells = next.mapNotNull { (k, r) -> suggestions[k]?.let { MarkAt(k, it, r.px()) } }
+            if (shade != GridShade.OFF) lastShade = shade
+            motion.set(MarkScene(cells, style, if (shade == GridShade.OFF) null else area.px(), speed), now)
             marks = next
             tips = suggestions
             this.shade = shade
@@ -211,10 +300,13 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
         }
 
         override fun onDraw(c: Canvas) {
-            if (marks.isEmpty()) return
+            val now = SystemClock.uptimeMillis()
+            val drawn = motion.marks(now)
+            if (motion.moves(now)) postInvalidateOnAnimation()
+            if (drawn.isEmpty() && motion.darkArea(now) == null) return
             c.save()
             c.translate(-leftPx.toFloat(), -topPx.toFloat())
-            if (shade != GridShade.OFF) {
+            if (motion.darkArea(now) != null) {
                 c.save()
                 val top = (area.y * screenH).toFloat()
                 val bottom = ((area.y + area.height) * screenH).toFloat()
@@ -226,14 +318,15 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
                 path.close()
                 c.clipPath(path)
                 excludeButton(c)
-                for (r in marks.values) {
-                    c.clipOutRect((r.x * screenW).toFloat(), (r.y * screenH).toFloat(),
-                        ((r.x + r.width) * screenW).toFloat(), ((r.y + r.height) * screenH).toFloat())
-                }
-                c.drawColor(shade.color)
+                for (m in drawn) c.clipOutRect(m.at.cell)
+                c.drawColor(android.graphics.Color.argb(((lastShade.color ushr 24) * motion.darkness(now)).roundToInt(), 0, 0, 0))
                 c.restore()
             }
-            val target = hook?.let { marks[it] }
+            // Only the current target, never an old, fading suggestion. The hook follows the animated cell.
+            val target = hook?.takeIf { it in marks }?.let { key -> drawn.firstOrNull { it.at.key == key }?.at?.cell }?.let {
+                NormRect(it.left.toDouble() / screenW, it.top.toDouble() / screenH,
+                    it.width().toDouble() / screenW, it.height().toDouble() / screenH)
+            }
             val origin = pip
             if (target != null && origin != null) {
                 c.save()
@@ -244,20 +337,17 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
             // Extending the cord surface must not extend the marks into the header.
             c.clipRect(0f, (area.y * screenH).toFloat(), screenW.toFloat(), ((area.y + area.height) * screenH).toFloat())
             // The best one last: where two marks touch, it lies on top.
-            for ((key, r) in marks.entries.sortedByDescending { tips[it.key]?.rank ?: 0 }) {
-                val tip = tips[key] ?: continue
-                if (style == MarkStyle.RANK) {
-                    cell.set((r.x * screenW).toFloat(), (r.y * screenH).toFloat(),
-                        ((r.x + r.width) * screenW).toFloat(), ((r.y + r.height) * screenH).toFloat())
-                    ranks.draw(c, tip, cell)
-                    continue
+            for (m in drawn.sortedByDescending { it.at.tip.rank }) {
+                val cell = m.at.cell
+                val tip = m.at.tip
+                if (m.alpha < 1f) {
+                    val out = cell.width() * .16f
+                    c.saveLayerAlpha(cell.left - out, cell.top - out, cell.right + out, cell.bottom + out, (m.alpha * 255).toInt())
+                    val k = 1.06f - .06f * m.alpha
+                    c.scale(k, k, cell.centerX(), cell.centerY())
                 }
-                val scale = (r.width * screenW / 80).toFloat()
-                c.save()
-                c.translate((r.x * screenW).toFloat(), (r.y * screenH).toFloat())
-                c.scale(scale, scale)
-                drawMark(c, tip, (r.height * screenH / scale).toFloat())
-                c.restore()
+                painter.draw(c, tip, cell, style)
+                if (m.alpha < 1f) c.restore()
             }
             if (target != null && origin != null) {
                 excludeButton(c)
@@ -336,74 +426,15 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
             c.restore()
         }
 
-        private fun drawMark(c: Canvas, tip: GridTip, h: Float) {
-            val best = tip.mark == GridMark.BEST
-            val alt = tip.mark == GridMark.OTHER
-            val color = if (best) LIME else if (alt) TURQUOISE else ORANGE
-            val line = if (alt) 1.4f + tip.strength else if (best) 7f else 5.5f + tip.strength
-            val inset = if (alt) 1f else 1f - line / 2
-            if (alt && shade == GridShade.DARK) {
-                p.style = Paint.Style.FILL
-                p.color = 0x70000000
-                c.drawRect(0f, 0f, 80f, h, p)
-            }
-            p.style = Paint.Style.STROKE
-            p.strokeJoin = Paint.Join.ROUND
-            p.strokeCap = Paint.Cap.BUTT
-            for (pass in 0..1) {
-                p.color = if (pass == 0) INK else color
-                p.strokeWidth = if (pass == 0) line + 2.5f else line
-                c.drawRoundRect(inset, inset, 80 - inset, h - inset, 5f, 5f, p)
-            }
-            p.style = Paint.Style.FILL
-            if (alt) {
-                p.color = INK
-                c.drawRoundRect(-6f, h - 14f, 15f, h + 6f, 2f, 2f, p)
-                p.color = color
-                c.drawRoundRect(-4.5f, h - 12.5f, 13.5f, h + 4.5f, 1f, 1f, p)
-                p.color = INK
-                p.textSize = 16f
-                c.drawText(tip.rank.toString(), 3.5f, h + 2f, p)
-                return
-            }
-            val top = h - if (best) 16f else 13f
-            val bottom = h + if (best) 6f else 5f
-            val mid = (top + bottom) / 2
-            path.rewind()
-            path.moveTo(-2f, top); path.lineTo(86f, top); path.lineTo(82f, bottom); path.lineTo(-6f, bottom); path.close()
-            c.drawPath(path, p)
-            p.style = Paint.Style.STROKE
-            p.color = INK
-            p.strokeWidth = 1.5f
-            c.drawPath(path, p)
-            p.strokeWidth = if (best) 3.5f else 3f
-            p.strokeCap = Paint.Cap.SQUARE
-            if (best) {
-                path.rewind()
-                path.moveTo(13f, mid); path.lineTo(17f, mid + 4); path.lineTo(25f, mid - 4)
-                c.drawPath(path, p)
-            } else {
-                c.drawLine(21f, mid - 3, 27f, mid + 3, p)
-                c.drawLine(21f, mid + 3, 27f, mid - 3, p)
-            }
-            p.style = Paint.Style.FILL
-            p.textSize = if (best) 16.5f else 13f
-            val text = if (best) tip.score else "BAN"
-            val labelWidth = p.measureText(text)
-            if (labelWidth > 47f) p.textSize *= 47f / labelWidth
-            c.drawText(text, if (best) 50f else 47f, mid + p.textSize * .36f, p)
-        }
-
         private companion object {
             const val INK = 0xFF09090D.toInt()
             const val LIME = 0xFFC2FF19.toInt()
-            const val TURQUOISE = 0xFF00DAC4.toInt()
             const val ORANGE = 0xFFF45119.toInt()
         }
     }
 }
 
-/** Draws [MarkStyle.RANK]. Every size in shares of the cell, so it looks the same on every screen. */
+/** Shared by live marks, Pip and the style previews. */
 class MarkPainter(context: Context) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
@@ -415,19 +446,31 @@ class MarkPainter(context: Context) {
     }
     private var u = 1f
 
-    fun draw(c: Canvas, tip: GridTip, r: RectF) {
+    fun draw(c: Canvas, tip: GridTip, r: RectF, style: MarkStyle) {
         u = r.width() / CELL
         val t = tip.strength
         when (tip.mark) {
-            GridMark.BEST -> { frame(c, r, 14f, 14f, LIME); corner(c, r, 56f, "1", LIME) }
-            GridMark.OTHER -> { frame(c, r, 3 + 3 * t, 4 + 3 * t, PAPER); corner(c, r, 34 + 8 * t, "${tip.rank}", PAPER) }
+            GridMark.BEST -> if (style == MarkStyle.RANK) { frame(c, r, 14f, 14f, LIME); corner(c, r, 56f, "1", LIME) } else {
+                frame(c, r, 15f, 15f, LIME)
+                val (x, y) = banner(c, r, 34f, LIME)
+                tick(c, x - 46 * u, y, 12 * u)
+                label(c, tip.score, x + 16 * u, y, 31f, 84f)
+            }
+            GridMark.OTHER -> if (style == MarkStyle.RANK) { frame(c, r, 3 + 3 * t, 4 + 3 * t, PAPER); corner(c, r, 34 + 8 * t, "${tip.rank}", PAPER) }
+                else { frame(c, r, 2f, 3f, TURQUOISE); corner(c, r, 34f, "${tip.rank}", TURQUOISE) }
             GridMark.BAN -> {
                 frame(c, r, 8 + 5 * t, 8 + 6 * t, ORANGE)
-                val s = (38 + 14 * t) * u
-                val x = r.right + 12 * u - s
-                val y = r.bottom + 12 * u - s
-                shape(c, ORANGE, x, y + s / 4, x + s / 4, y, x + s, y, x + s, y + s, x, y + s)
-                cross(c, x + s / 2, y + s / 2, s * .24f, s * .17f)
+                if (style == MarkStyle.RANK) {
+                    val s = (38 + 14 * t) * u
+                    val x = r.right + 12 * u - s
+                    val y = r.bottom + 12 * u - s
+                    shape(c, ORANGE, x, y + s / 4, x + s / 4, y, x + s, y, x + s, y + s, x, y + s)
+                    cross(c, x + s / 2, y + s / 2, s * .24f, s * .17f)
+                } else {
+                    val (x, y) = banner(c, r, 26 + 8 * t, ORANGE)
+                    cross(c, x - 40 * u, y, 9 * u, 7 * u)
+                    label(c, "BAN", x + 16 * u, y, 22 + 6 * t, 84f)
+                }
             }
         }
     }
@@ -448,6 +491,16 @@ class MarkPainter(context: Context) {
         path.close()
         p.style = Paint.Style.STROKE; p.strokeJoin = Paint.Join.ROUND; p.strokeWidth = 6 * u; p.color = INK; c.drawPath(path, p)
         p.style = Paint.Style.FILL; p.color = color; c.drawPath(path, p)
+    }
+
+    /** A plate over the bottom edge; returns its middle. */
+    private fun banner(c: Canvas, r: RectF, height: Float, color: Int): Pair<Float, Float> {
+        val h = height * u
+        val y = r.bottom + 12 * u - h
+        val x0 = r.left - 10 * u
+        val x1 = r.right + 10 * u
+        shape(c, color, x0 + 7 * u, y, x1, y, x1 - 7 * u, y + h, x0, y + h)
+        return (x0 + x1) / 2 to y + h / 2
     }
 
     /** The rank at the bottom left. */
@@ -473,12 +526,19 @@ class MarkPainter(context: Context) {
         c.drawLine(x - q, y - q, x + q, y + q, p); c.drawLine(x - q, y + q, x + q, y - q, p)
     }
 
+    private fun tick(c: Canvas, x: Float, y: Float, q: Float) {
+        line(q * .62f)
+        path.reset(); path.moveTo(x - q, y); path.lineTo(x - q * .25f, y + q * .7f); path.lineTo(x + q, y - q * .75f)
+        c.drawPath(path, p)
+    }
+
     private companion object {
         /** Width of a cell in the units above. */
         const val CELL = 152f
         const val INK = 0xFF0C0C0E.toInt()
         const val PAPER = 0xFFFFFFFF.toInt()
         const val LIME = 0xFFC6FF1A.toInt()
+        const val TURQUOISE = 0xFF00F0D7.toInt()
         const val ORANGE = 0xFFFF5A1F.toInt()
     }
 }

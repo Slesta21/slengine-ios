@@ -1,26 +1,23 @@
 package com.slesdrafts.slengine.engine
 
+import com.slesdrafts.slengine.model.PickGrade
+import com.slesdrafts.slengine.model.PickHistoryEntry
 import com.slesdrafts.slengine.model.PickRecommendation
+import com.slesdrafts.slengine.model.TeamColor
 import com.slesdrafts.slengine.model.pointsOf
-import com.slesdrafts.slengine.model.shownPoints
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** One meaning for every number at a pick, like the website: how much it changes the chance. */
 class ShownPointsTest {
-    private fun pick(k: String, win: Double, after: Double) = PickRecommendation(k, k, win, chanceAfter = after)
-
-    /** Real case: the third suggestion jumps furthest right now, but is weaker once the other team answers. */
-    @Test fun numbersFollowTheOrder() {
-        val picks = listOf(pick("vince", .590, .622), pick("brock", .588, .576), pick("frogs", .587, .650))
-        val shown = picks.map { pointsOf(picks, it, .561) }
-        assertEquals(.061, shown[0], 1e-9)
-        assertEquals(-.002, shown[1], 1e-9)
-        assertTrue(shown[1] >= shown[2] && shown[2] < 0)
+    @Test fun everySuggestionShowsItsOwnChange() {
+        val picks = listOf("vince" to .622, "brock" to .576, "frogs" to .650).map { (k, after) -> PickRecommendation(k, k, .59, chanceAfter = after) }
+        assertEquals(listOf(61, 15, 89), picks.map { Math.round(pointsOf(it, .561) * 1000).toInt() })
     }
 
-    @Test fun aWeakPickNeverShowsAPlus() {
-        assertEquals(-9.0, shownPoints(6.1, .09), 1e-9)
-        assertEquals(6.1, shownPoints(6.1, .01), 1e-9)
+    /** The better pick stands next to it by name, the number itself stays the change. */
+    @Test fun aWeakPickKeepsItsOwnNumber() {
+        val h = PickHistoryEntry("NAJIA", TeamColor.BLUE, 1, PickGrade.classify(.068, 0.0, 30, false), 30, .4, "VINCE", loss = .068)
+        assertEquals(.4, h.shownPoints, 1e-9)
     }
 }

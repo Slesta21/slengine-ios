@@ -14,7 +14,7 @@ import org.json.JSONObject
  * Darkened cells (level too low, not owned) are left out: the player cannot pick them.
  * A place only counts if the wanted brawler fits it clearly better than every other one: no mark beats a wrong one.
  */
-class GridFinder(json: String) {
+class GridFinder(json: String, knownUnit: Double = 0.0) {
     class Found(val key: String, val cell: NormRect, val score: Float)
 
     private class Portrait(val full: FloatArray, correction: Float) {
@@ -41,7 +41,10 @@ class GridFinder(json: String) {
 
     private val refs: List<Ref>
     /** Portrait width of the last hit, in units of the draft grid. */
-    private var unit = 0.0
+    var unit = if (knownUnit in SIZES.min() * .96..SIZES.max() * 1.04) knownUnit else 0.0
+        private set
+    /** False while [unit] comes from an earlier draft and was not seen again yet. */
+    private var proven = false
     private var turn = 0
 
     init {
@@ -127,7 +130,7 @@ class GridFinder(json: String) {
         if (area.w < 60 || area.h < 40) return emptyList()
         val sameLayout = p0 == previousArea && previousWidth == f.width && previousHeight == f.height
         if (!sameLayout) {
-            unit = 0.0
+            if (previousArea != null) { unit = 0.0; proven = false }
             turn = 0
             at.clear()
             previousWidth = f.width
@@ -145,7 +148,8 @@ class GridFinder(json: String) {
         previousResult = null
         val wanted = refs.filter { it.key in requested }
         if (wanted.isEmpty()) return emptyList()
-        val knownSize = unit > 0
+        val searchUnit = unit
+        val knownSize = searchUnit > 0
         val sizes = if (unit > 0) listOf(unit) else listOf(SIZES[turn % SIZES.size], SIZES[(turn + 1) % SIZES.size]).also { turn += 2 }
         val best = HashMap<String, Pair<Ref, Spot>>()
         fun cellOf(ref: Ref, s: Spot) = NormRect((left + s.x - ref.dx * s.size) / f.width, (top + s.y - ref.dy * s.size) / f.height, s.size / ref.scale * CELL_W / f.width, s.size / ref.scale * CELL_H / f.height)
@@ -199,14 +203,24 @@ class GridFinder(json: String) {
             Found(ref.key, cell, s.score)
         }
         // Lost for a while (another device format, a new layout): look at all sizes again.
-        if (out.isNotEmpty()) { unit = best.values.maxBy { it.second.score }.let { (r, s) -> s.size / r.scale } / k; missed = 0 } else if (++missed > 12) { unit = 0.0; missed = 0 }
+        if (out.isNotEmpty()) {
+            unit = at.maxBy { it.value.score }.let { (r, s) -> s.size / r.scale } / k
+            missed = 0
+            proven = true
+        } else if (++missed > (if (proven) 12 else 1)) {
+            unit = 0.0
+            missed = 0
+            proven = false
+        }
         // Empty grids need all the size pairs before a negative result can be reused.
         if (out.isEmpty() && !knownSize) {
             if (!identical) area.remember()
             if (++emptyScans * 2 >= SIZES.size) previousResult = out
         } else {
             emptyScans = 0
-            if (!moving && (out.size == requested.size || (knownSize && search && out.isNotEmpty()))) {
+            // A stored size can be close enough for some faces. Retry the others at the refined size.
+            val stableSize = knownSize && abs(unit - searchUnit) < searchUnit * .01
+            if (!moving && (out.size == requested.size || (stableSize && search && out.isNotEmpty()))) {
                 area.remember()
                 previousResult = out
             }

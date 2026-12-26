@@ -50,7 +50,7 @@ import com.slesdrafts.slengine.engine.AccountEloService
 import com.slesdrafts.slengine.engine.PickPool
 import com.slesdrafts.slengine.engine.SavedDraft
 import com.slesdrafts.slengine.engine.SlesdraftsApp
-import com.slesdrafts.slengine.engine.Updates
+import com.slesdrafts.slengine.update.AppUpdater
 import com.slesdrafts.slengine.model.ConnectedAccount
 import com.slesdrafts.slengine.model.L
 import com.slesdrafts.slengine.model.MapCatalog
@@ -303,7 +303,7 @@ private fun Stat(label: String, value: String, modifier: Modifier) {
 
 @Composable
 fun SettingsPage(
-    state: OverlayHudState, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onOpenUrl: (String) -> Unit,
+    state: OverlayHudState, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onOpenUrl: (String) -> Unit, onStart: () -> Unit,
     reminderAllowed: Boolean, onReminder: (Boolean) -> Unit,
     onProfile: () -> Unit, onOverlay: () -> Unit, onLanguage: () -> Unit
 ) {
@@ -319,23 +319,6 @@ fun SettingsPage(
                 LinkRow(t("Overlay", "Overlay"), t(settings.overlayStyle.labelDe, settings.overlayStyle.labelEn), onOverlay)
                 Hairline()
                 LinkRow(t("Sprache", "Language"), SlesLang.all.firstOrNull { it.first == settings.language }?.second ?: "English", onLanguage)
-                Hairline()
-            }
-        }
-        item("reminder") {
-            val on = settings.liveReminder && reminderAllowed
-            Section(gap = 0.dp) {
-                Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onReminder).padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        GroupTitle(t("An Live erinnern", "Remind me about Live"))
-                        Text(
-                            if (settings.liveReminder && !reminderAllowed) t("Erlaube dafür in Android „Über anderen Apps einblenden“ und „Nutzungsdatenzugriff“.", "For this, allow “Display over other apps” and “Usage access” in Android.")
-                            else t("Hinweis über Brawl Stars, wenn Live aus ist. Slengine fragt nur Android, welche App offen ist.", "A notice over Brawl Stars when Live is off. Slengine only asks Android which app is open."),
-                            color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp
-                        )
-                    }
-                    Toggle(on)
-                }
                 Hairline()
             }
         }
@@ -360,7 +343,48 @@ fun SettingsPage(
                 Hairline()
             }
         }
+        item("live") { SectionTitle("Live", Modifier.padding(start = 4.dp, top = 30.dp, bottom = 4.dp)) }
+        item("reminder") {
+            val on = settings.liveReminder && reminderAllowed
+            Section(gap = 0.dp) {
+                Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onReminder).padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        GroupTitle(t("An Live erinnern", "Remind me about Live"))
+                        Text(
+                            if (settings.liveReminder && !reminderAllowed) t("Erlaube dafür in Android „Über anderen Apps einblenden“ und „Nutzungsdatenzugriff“.", "For this, allow “Display over other apps” and “Usage access” in Android.")
+                            else t("Hinweis über Brawl Stars, wenn Live aus ist. Slengine fragt nur Android, welche App offen ist.", "A notice over Brawl Stars when Live is off. Slengine only asks Android which app is open."),
+                            color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp
+                        )
+                    }
+                    Toggle(on)
+                }
+                Hairline()
+            }
+        }
         item("relay") { RelayCard() }
+        item("app") { SectionTitle("App", Modifier.padding(start = 4.dp, top = 30.dp, bottom = 4.dp)) }
+        item("about") {
+            Section(gap = 0.dp) {
+                Row(Modifier.fillMaxWidth().toggleable(settings.autoUpdate, role = Role.Switch, onValueChange = { v -> onUpdate { it.copy(autoUpdate = v) } }).padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        GroupTitle(t("Automatisch aktualisieren", "Update automatically"))
+                        Text(
+                            if (android.os.Build.VERSION.SDK_INT >= 31) t("Im WLAN und nur, wenn du dein Handy gerade nicht benutzt.", "On Wi-Fi and only while you are not using your phone.")
+                            else t("Lädt im WLAN vor. Zum Installieren tippst du einmal auf der Startseite.", "Downloads on Wi-Fi. To install, tap once on the start page."),
+                            color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp
+                        )
+                    }
+                    Toggle(settings.autoUpdate)
+                }
+                Hairline()
+                // The button for it is on the start page.
+                val new = state.update != null && !state.isLiveActive
+                LinkRow("Version ${SlesdraftsApp.versionName}", if (new) t("Neue Version da", "New version available") else "GitHub") { if (new) onStart() else onOpenUrl(AppUpdater.PAGE) }
+                Hairline()
+                LinkRow("slesdrafts.com", null) { onOpenUrl("https://slesdrafts.com") }
+                Hairline()
+            }
+        }
         item("help") {
             var open by rememberSaveable { mutableStateOf(false) }
             val context = androidx.compose.ui.platform.LocalContext.current
@@ -389,14 +413,6 @@ fun SettingsPage(
                     }.padding(vertical = 12.dp))
                 }
                 Hairline()
-            }
-        }
-        item("about") {
-            Section(gap = 0.dp) {
-                LinkRow("slesdrafts.com", null) { onOpenUrl("https://slesdrafts.com") }
-                Hairline()
-                val url = state.updateUrl
-                LinkRow("Version ${SlesdraftsApp.versionName}", if (url != null) t("Neue Version da", "New version available") else "GitHub") { onOpenUrl(url ?: Updates.PAGE) }
             }
         }
         item("legal") {

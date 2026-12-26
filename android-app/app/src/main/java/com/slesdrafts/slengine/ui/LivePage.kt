@@ -22,6 +22,7 @@ import com.slesdrafts.slengine.model.DraftPhase
 import com.slesdrafts.slengine.model.OverlayHudState
 import com.slesdrafts.slengine.model.SlengineSettings
 import com.slesdrafts.slengine.service.CaptureWatch
+import com.slesdrafts.slengine.update.AppUpdate
 
 @Composable
 internal fun LivePage(
@@ -58,6 +59,7 @@ internal fun LivePage(
         }
         if (hint != null) Text(hint, Modifier.padding(top = 12.dp), color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
         if (live) Feedback(state, feedback)
+        else state.update?.takeUnless { it.popup || it.step == AppUpdate.Step.DONE }?.let { UpdateRow(it, actions) }
     }
     val controls = @Composable {
         if (wide) SectionTitle(t("Im Spiel", "In game"), Modifier.padding(vertical = 12.dp))
@@ -70,7 +72,6 @@ internal fun LivePage(
         Text(t("Durchsichtiger Hintergrund", "See-through background"), Modifier.padding(top = 16.dp), fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
         FadeRow(settings.glass, t("Durchsichtiger Hintergrund", "See-through background"), 0..SlengineSettings.MAX_GLASS, showLabel = false) { v -> onUpdate { it.copy(glass = v) } }
         if (!live && snap != null) ActionButton(t("Draft", "Draft") + " · " + snap.mapName, Modifier.fillMaxWidth(), Glyph.Swords, onClick = onBoard)
-        state.updateUrl?.let { UpdateRow(state.updateName, it, actions.onOpenUrl) }
     }
     val scroll = Modifier.verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = space)
     if (wide) Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(32.dp)) {

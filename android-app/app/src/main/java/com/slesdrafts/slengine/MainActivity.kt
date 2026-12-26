@@ -36,6 +36,8 @@ import com.slesdrafts.slengine.ui.MainActions
 import com.slesdrafts.slengine.ui.MainContent
 import com.slesdrafts.slengine.ui.OwnRiskNotice
 import com.slesdrafts.slengine.ui.SlengineTheme
+import com.slesdrafts.slengine.update.AppUpdater
+import com.slesdrafts.slengine.update.UpdateNote
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -119,7 +121,11 @@ class MainActivity : ComponentActivity() {
                         onPickScreenshot = { screenshotPickerLauncher.launch("image/*") },
                         onOpenGame = { openGame() },
                         onOpenUrl = { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) },
-                        onReminder = { setReminder(it) }
+                        onReminder = { setReminder(it) },
+                        onUpdate = { AppUpdater.tapped(::allowInstalls) },
+                        onShowUpdate = AppUpdater::askAgain,
+                        onUpdateLater = { AppUpdater.later() },
+                        onUpdateSeen = { AppUpdater.welcomed() }
                     ),
                     screenshotId = screenshotId, canSeeGame = canSeeGame
                 )
@@ -140,6 +146,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startFromReminder(intent: Intent?) {
+        if (intent?.action == UpdateNote.ACTION) AppUpdater.askAgain()
+        if (intent?.action == UpdateNote.ACTION_DONE) AppUpdater.welcome()
         if (intent?.action != LiveReminderService.ACTION_START_LIVE || SlengineSessionStore.state.value.isLiveActive) return
         backToGame = true
         startLiveFlow()
@@ -161,6 +169,26 @@ class MainActivity : ComponentActivity() {
         }
         askForReminder = false
         if (!GameWatch.allowed(this)) open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppUpdater.onVisible()
+    }
+
+    override fun onStop() {
+        AppUpdater.onHidden()
+        super.onStop()
+    }
+
+    /** Android's page with the switch "Allow from this source". */
+    private fun allowInstalls() {
+        val page = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+        try {
+            startActivity(page)
+        } catch (_: Exception) { // Some phones hide it: then the file is loaded by hand.
+            open(Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdater.APK)))
+        }
     }
 
     override fun onResume() {

@@ -55,6 +55,30 @@ class GridScrollTest {
         }
     }
 
+    /** A slow device shows the new light late. Taken for certain after a fixed time, light and dark took turns for ever. */
+    @Test fun waitsForTheLight() {
+        for (name in listOf("tablet-ban-class-brawlball-pinballdreams", "phone-wide-pick-brawlball-centerstage", "phone-portrait-ban-bounty-hideout")) {
+            val f = TestAssets.liveFrame("$name.jpg")
+            val s = GridScroll()
+            fun shown(l: GridScroll.Luma, dark: Boolean, gain: Boolean) = GridScroll.Luma { x, y ->
+                val v = l.at(x, y).let { if (dark) Math.round(it * .32f + 5.4f) else it }
+                if (gain) minOf(255, v * 800 shr 8) else v
+            }
+            s.next(f.width, f.height, area, emptyList(), luma(f, 0, 100))
+            // Dark asked for, the pictures are still bright, then it comes while the grid moved on.
+            s.pause()
+            repeat(3) { assertEquals(name, 0, s.next(f.width, f.height, area, emptyList(), shown(luma(f, 0, 100), false, true))); assertTrue(name, !s.settled) }
+            assertEquals(name, 12, s.next(f.width, f.height, area, emptyList(), shown(luma(f, 12, 100), true, true)))
+            assertTrue(name, s.settled)
+            // And back.
+            s.pause()
+            repeat(3) { assertEquals(name, 0, s.next(f.width, f.height, area, emptyList(), shown(luma(f, 12, 100), true, false))); assertTrue(name, !s.settled) }
+            assertEquals(name, 0, s.next(f.width, f.height, area, emptyList(), luma(f, 12, 100)))
+            assertTrue(name, s.settled)
+            assertEquals(name, 0, s.epoch)
+        }
+    }
+
     @Test fun noticesAnotherScreen() {
         val a = TestAssets.liveFrame("tablet-ban-class-brawlball-pinballdreams.jpg")
         val b = TestAssets.liveFrame("tablet-map-open-brawlball-pinballdreams.jpg")

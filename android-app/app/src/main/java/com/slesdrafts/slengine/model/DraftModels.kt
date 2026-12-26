@@ -161,19 +161,12 @@ data class PickHistoryEntry(
     val loss: Double = 0.0,
     val blueChanceAfter: Double = 0.5
 ) {
-    /** What stands next to the grade: how far the chance jumped, or for a clearly weaker pick how much the better one was worth. */
-    val shownPoints: Double get() = shownPoints(deltaPoints, loss)
+    /** What stands next to the grade: how much this pick changed the chance (website `lvPktW`, Build 914). [betterKey] names the better one. */
+    val shownPoints: Double get() = deltaPoints
 }
 
-/** One rule for every number at a pick (website `lvPktW`): a weak pick never shows a plus. [delta] in points, [loss] as chance. */
-fun shownPoints(delta: Double, loss: Double): Double = if (loss >= 0.03) -loss * 100.0 else delta
-
-/** First suggestion: how far the chance jumps. The others: how much weaker they are, so numbers and order always agree. */
-fun pointsOf(picks: List<PickRecommendation>, pick: PickRecommendation, before: Double): Double {
-    val best = picks.firstOrNull() ?: return pick.shownChance - before
-    return if (pick === best || pick.key == best.key && pick.partnerKey == best.partnerKey) pick.shownChance - before
-    else minOf(0.0, pick.winChance - best.winChance)
-}
+/** One meaning everywhere: how much this pick changes the chance. The order also looks ahead, so a lower rank can show more. */
+fun pointsOf(pick: PickRecommendation, before: Double): Double = pick.shownChance - before
 
 /** How the marks in the grid of the game look: every suggestion with its rank, or one that stands out with what it gains. */
 enum class MarkStyle(val id: String) {
@@ -403,6 +396,8 @@ data class SlengineSettings(
     val liveReminder: Boolean = false,
     /** For slow phones: the floating window and its pictures in the app change at once, without transitions. */
     val reduceMotion: Boolean = false,
+    /** New versions install themselves while the phone is not used (`update/AppUpdater`). */
+    val autoUpdate: Boolean = true,
     val overlayStyle: OverlayStyle = OverlayStyle.KLASSISCH
 ) {
     val language: String get() = if (!english) "de" else if (lang != "de" && SlesLang.all.any { it.first == lang }) lang else "en"
@@ -412,6 +407,12 @@ data class SlengineSettings(
         const val MIN_FADE = 20
         const val MAX_FADE = 70
         const val MAX_GLASS = 40
+    }
+
+    /** Everything on the overlay page as on the first day; the chosen look stays. */
+    fun withDefaultOverlay() = SlengineSettings().let { d ->
+        copy(overlayFigures = d.overlayFigures, overlayMix = d.overlayMix, overlayColors = d.overlayColors, overlayNames = d.overlayNames, pickMessage = d.pickMessage, tapThrough = d.tapThrough,
+            hideInMatch = d.hideInMatch, tapFade = d.tapFade, glass = d.glass, seeThrough = d.seeThrough, markGrid = d.markGrid, markStyle = d.markStyle, markDim = d.markDim, reduceMotion = d.reduceMotion)
     }
 
     fun withLanguage(code: String) = copy(english = code != "de", lang = code)
@@ -485,8 +486,7 @@ data class OverlayHudState(
     val comfortKeys: Set<String> = emptySet(),
     /** Something hides a place of the draft (mostly our own window). */
     val notice: com.slesdrafts.slengine.service.HudNotice? = null,
-    /** Newer release found: its name and the download link. */
-    val updateName: String? = null,
-    val updateUrl: String? = null,
+    /** Newer release found. */
+    val update: com.slesdrafts.slengine.update.AppUpdate? = null,
     val savedDrafts: List<com.slesdrafts.slengine.engine.SavedDraft> = emptyList()
 )

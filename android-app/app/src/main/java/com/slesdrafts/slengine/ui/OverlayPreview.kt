@@ -32,8 +32,8 @@ enum class PreviewScene { Ban, Next, Rated, Tap, Scan }
 fun OverlayPreview(
     settings: SlengineSettings, style: OverlayStyle, scale: Float?, modifier: Modifier = Modifier, turned: Boolean = false,
     scene: PreviewScene = PreviewScene.Next, close: Boolean = false, moving: Boolean = false, picture: Boolean = false,
-    onCovered: ((Int) -> Unit)? = null, live: OverlayHudState? = null, isolated: Boolean = false,
-) = AndroidView({ PreviewView(it, turned, close, picture, isolated) }, modifier, update = {
+    onCovered: ((Int) -> Unit)? = null, live: OverlayHudState? = null, isolated: Boolean = false, gridOnly: Boolean = false,
+) = AndroidView({ PreviewView(it, turned, close, picture, isolated, gridOnly) }, modifier, update = {
     it.onCovered = onCovered
     it.show(settings.copy(overlayStyle = style), scale, scene, moving, live)
 })
@@ -41,7 +41,7 @@ fun OverlayPreview(
 /** The window view is a hidden child, so that its own transitions run like over the game. */
 @SuppressLint("ViewConstructor")
 internal class PreviewView(context: Context, private val turned: Boolean, private val close: Boolean, private val picture: Boolean = false,
-    private val isolated: Boolean = false) : FrameLayout(context) {
+    private val isolated: Boolean = false, private val gridOnly: Boolean = false) : FrameLayout(context) {
     private val d = resources.displayMetrics.density
     private val hud = FloatingHudView(context, { _, _ -> }, { _, _ -> }, {}, {}, {}, {}).also {
         it.previewScreen = Point((W * d).toInt(), (H * d).toInt())
@@ -127,6 +127,16 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
 
     override fun onDraw(canvas: Canvas) {
         if (width == 0 || height == 0) return
+        if (gridOnly) {
+            canvas.save()
+            val scale = width / 222f
+            canvas.scale(scale, scale)
+            canvas.translate(-298f, -55f)
+            game(canvas)
+            if (hud.state.settings.markGrid) marks.draw(canvas)
+            canvas.restore()
+            return
+        }
         if (picture) {
             canvas.drawColor(0xFF1F1F22.toInt())
             return hud.drawSample(canvas, RectF(0f, 0f, width.toFloat(), height.toFloat()))
@@ -316,7 +326,7 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         }
         val tips = gridTips(state)
         highlighted = tips.keys
-        val slots = if (style == OverlayStyle.PIP) listOf(15, 10, 29, 23, 36, 17, 9, 28)
+        val slots = if (gridOnly) listOf(8, 15, 1, 7, 14, 0, 9, 16) else if (style == OverlayStyle.PIP) listOf(15, 10, 29, 23, 36, 17, 9, 28)
             else listOf(15, 8, 29, 23, 36, 17, 9, 28)
         val cells = mutableMapOf<String, NormRect>()
         val keys = LIST.toMutableList()
@@ -338,7 +348,7 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
             s.seeThrough -> GridShade.DARK
             else -> GridShade.LIGHT
         }
-        val origin = if (style != OverlayStyle.PIP) null else {
+        val origin = if (gridOnly || style != OverlayStyle.PIP) null else {
             val (w, h) = hud.desiredSizePx()
             val (x, y) = place(w / d, h / d)
             NormRect(x.toDouble() / W, y.toDouble() / H, w.toDouble() / d / W, h.toDouble() / d / H)

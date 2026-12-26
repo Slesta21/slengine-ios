@@ -169,7 +169,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         val before = if (enemy) 1.0 - eval.blueWinChance else eval.blueWinChance
         val duo = snap!!.isDoublePickTurn
         val moves = eval.picks.take(if (style == OverlayStyle.STRATEGE) 4 else 3).map {
-            val v = com.slesdrafts.slengine.model.pointsOf(eval.picks, it, before)
+            val v = com.slesdrafts.slengine.model.pointsOf(it, before)
             val alt = it !== eval.picks.first()
             val g = hud.formatPoints(v)
             HudMove(

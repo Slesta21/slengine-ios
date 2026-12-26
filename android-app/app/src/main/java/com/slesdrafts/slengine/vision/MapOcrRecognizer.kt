@@ -160,11 +160,13 @@ class MapOcrRecognizer {
         }
         for (rawLine in candidates) {
             val read = foldLetters(rawLine)
-            if (read.length < 6) continue
+            if (read.length < 4) continue
             for (m in maps) {
                 if (modeHint != null && m.modeKey != modeHint) continue
                 for (name in localTargets[m.key] ?: continue) {
-                    val alike = if (read.contains(name)) 0.98
+                    // A short name ("Ponte") counts only letter by letter, and only in its own mode.
+                    val alike = if (name.length < 6 || read.length < 6) (if (read == name && modeHint != null) 0.98 else 0.0)
+                        else if (read.contains(name)) 0.98
                         else 1.0 - levenshtein(read, name).toDouble() / maxOf(read.length, name.length)
                     if (alike < MIN_ALIKE_LOCAL) continue
                     val score = alike + if (modeHint != null) 0.07 else 0.0

@@ -125,8 +125,30 @@ class MainScreenShotTest {
     }
 
     @Test fun connect() = shot("ich-neu", OverlayHudState(), "Dein Profil", tab = Tab.Me)
-    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun waiting() = shot("warten", OverlayHudState(isLiveActive = true, updateName = "1.1.99", updateUrl = "x"), "Live läuft", tab = Tab.Live)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun waiting() {
+        val update = com.slesdrafts.slengine.update.AppUpdate("1.1.99", popup = true)
+        shot("warten", OverlayHudState(isLiveActive = true, update = update), "Live läuft", tab = Tab.Live)
+        rule.onNodeWithText("Jetzt aktualisieren").assertDoesNotExist()
+        rule.onNodeWithText("Neue Version da").assertDoesNotExist()
+    }
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun startPhone() = shot("start-handy", OverlayHudState(), "Live starten", tab = Tab.Live)
+    private fun update(name: String, u: com.slesdrafts.slengine.update.AppUpdate, expect: String) = shot("update-$name", OverlayHudState(update = u), expect, tab = Tab.Live)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun updateOffer() = update("da", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18), "Aktualisieren")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun popupOffer() = update("popup", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, popup = true), "Jetzt aktualisieren")
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun popupRight() = update("popup-recht", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, com.slesdrafts.slengine.update.AppUpdate.Step.RIGHT, popup = true), "Später")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun popupLoads() = update("popup-laden", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, com.slesdrafts.slengine.update.AppUpdate.Step.LOADING, 43, popup = true), "43 %")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun popupInstalls() = update("popup-install", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, com.slesdrafts.slengine.update.AppUpdate.Step.INSTALLING, 100, popup = true), "Fast fertig")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun popupDone() = update("popup-fertig", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 0, com.slesdrafts.slengine.update.AppUpdate.Step.DONE, popup = true), "Slengine ist aktuell")
+    @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi") fun popupSideways() = update("popup-quer", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, popup = true), "Jetzt aktualisieren")
+    @Test fun noPopupOverADraft() {
+        val u = com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, popup = true)
+        update("popup-draft", OverlayHudState(snapshot = draft(2, 2), update = u))
+        assertTrue(rule.onAllNodesWithText("Jetzt aktualisieren").fetchSemanticsNodes().isEmpty())
+    }
+    private fun update(name: String, s: OverlayHudState) = shot(name, s, "Slesdrafts")
+    @Test @Config(qualifiers = "w320dp-h700dp-xhdpi") fun updateRight() = update("recht", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, com.slesdrafts.slengine.update.AppUpdate.Step.RIGHT), "Weiter")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun updateLoads() = update("laden", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, com.slesdrafts.slengine.update.AppUpdate.Step.LOADING, 43), "43 %")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun updateFails() = update("fehler", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, problem = com.slesdrafts.slengine.update.AppUpdate.Problem.BLOCKED), "Nochmal")
     @Test @Config(qualifiers = "w820dp-h1180dp-xhdpi") fun tablet() = draft(2, 2).let { shot("tablet", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4)), "Matchups") }
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWide() = draft(2, 2).let { shot("tablet-quer", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4), account = account), "Matchups") }
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideStart() = shot("tablet-quer-start", OverlayHudState(), "Live starten", tab = Tab.Live)
@@ -458,22 +480,25 @@ class MainScreenShotTest {
                 continue
             }
             tap("Anzeige", "Display")
-            tap("Mix", "Mix"); assertTrue(s.overlayFigures && s.overlayMix); tap("Brawler-Farben", "Brawler colors"); assertTrue(s.overlayColors); picture("mix-${look.id}"); tap("Brawler-Farben", "Brawler colors"); tap("3D", "3D"); assertTrue(s.overlayFigures && !s.overlayMix); tap("Ohne Namen", "Without names")
+            tap("Mix", "Mix"); assertTrue(s.overlayFigures && s.overlayMix); tap("Brawler-Farben", "Brawler colors"); assertTrue(s.overlayColors); picture("mix-${look.id}"); tap("Brawler-Farben", "Brawler colors"); tap("3D", "3D"); assertTrue(s.overlayFigures && !s.overlayMix); tap("Brawler-Namen", "Brawler names")
             if (look == OverlayStyle.SOCKEL) picture("anzeige") else settle()
-            tap("Flach", "Flat"); tap("Mit Namen", "With names")
+            tap("Flach", "Flat"); tap("Brawler-Namen", "Brawler names")
         }
         tap("Verhalten", "Behavior")
         tap("Durchtippen", "Tap through"); assertTrue(s.tapThrough); picture("verhalten")
         // The test device has hardly any memory: the warning comes first, and nothing is on without a yes.
-        tap("Im Spiel markieren", "Mark in the game"); assertTrue(!s.markGrid)
+        tap("Markieren", "Marks"); picture("markieren-aus"); tap("Mit Rang", "With ranks"); assertTrue(!s.markGrid)
         tap("Auslassen", "Leave it off"); assertTrue(!s.markGrid)
-        tap("Im Spiel markieren", "Mark in the game"); tap("Trotzdem einschalten", "Turn on anyway"); assertTrue(s.markGrid && !s.markDim)
-        assertEquals(com.slesdrafts.slengine.model.MarkStyle.BANNER, s.markStyle)
-        tap("Mit Rang", "With ranks"); assertEquals(com.slesdrafts.slengine.model.MarkStyle.RANK, s.markStyle)
+        tap("Mit Rang", "With ranks"); tap("Trotzdem einschalten", "Turn on anyway"); assertTrue(s.markGrid && !s.markDim)
+        tap("Bester groß", "Best one large"); assertEquals(com.slesdrafts.slengine.model.MarkStyle.BANNER, s.markStyle)
         picture("markieren")
         tap("Rest abdunkeln", "Darken the rest"); assertTrue(s.markDim)
+        tap("Aus", "Off"); assertTrue(!s.markGrid)
+        tap("Verhalten", "Behavior")
         tap("Durch das Fenster lesen", "Read through the window"); assertTrue(s.seeThrough); settle()
         tap("Reduzierte Animationen", "Reduced animations"); assertTrue(s.reduceMotion); settle()
+        tap("Overlay zurücksetzen", "Reset overlay"); assertTrue(s.reduceMotion)
+        tap("Wirklich zurücksetzen?", "Really reset?"); assertTrue(!s.reduceMotion && !s.seeThrough && !s.tapThrough)
         tap("Stil", "Style"); tap(OverlayStyle.INSEL.labelDe, OverlayStyle.INSEL.labelEn); settle()
         assertEquals(OverlayStyle.INSEL, s.overlayStyle)
     }
