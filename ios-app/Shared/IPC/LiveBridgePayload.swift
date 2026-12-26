@@ -212,9 +212,31 @@ struct LiveBridgePayload: Codable, Equatable {
     /// (before the Slengine HTTP evaluation returns ~200 ms later).
     /// Immediately filters out any newly banned or picked brawlers in 0 ms so a banned brawler is NEVER suggested!
     /// `pausedText`: the server paused apps (`SlesdraftsApp`), show that instead of "calculating".
-    static func pendingEvaluation(from draft: DraftSnapshot, previous: LiveBridgePayload? = nil, pausedText: String? = nil) -> LiveBridgePayload {
+    private func backup(for draft: DraftSnapshot, planned: String?, pool: PickPool?, taken: Set<String>) -> String? {
+        guard phase == "pick", draft.phase == .pick, firstPick == draft.firstPick.rawValue,
+              draft.isBlueTurn, draft.myBlueSlot == nil || draft.isMyOwnPickTurn,
+              draft.totalPicks == bluePicks.count + redPicks.count + 1,
+              draft.bluePicks.starts(with: bluePicks), draft.redPicks.starts(with: redPicks),
+              draft.pickOrder.prefix(draft.totalPicks).filter({ $0 == .blue }).count == draft.bluePicks.count else { return nil }
+        func available(_ key: String) -> Bool {
+            !taken.contains(key) && BrawlerCatalog.info(for: key) != nil && (pool?.keys.contains(key) ?? true)
+        }
+        if activeTeam == TeamColor.red.rawValue {
+            guard draft.redPicks.count == redPicks.count + 1, let taken = draft.redPicks.last,
+                  taken == planned || taken == hoveringBlue else { return nil }
+            let reply = taken == topPickKey ? topReply : alternatives.first { $0.key == taken }?.reply
+            return reply.flatMap { available($0) ? $0 : nil }
+        }
+        guard activeTeam == TeamColor.blue.rawValue, draft.bluePicks.count == bluePicks.count + 1,
+              let locked = draft.bluePicks.last, locked == topPickKey || locked == planned || locked == hoveringBlue else { return nil }
+        let partner = locked == topPickKey ? topPartnerKey : alternatives.first { $0.key == locked }?.partnerKey
+        return ([partner, topPickKey].compactMap { $0 } + alternatives.map(\.key)).first(where: available)
+    }
+
+    static func pendingEvaluation(from draft: DraftSnapshot, previous: LiveBridgePayload? = nil, pausedText: String? = nil,
+                                  planned: String? = nil, pool: PickPool? = nil) -> LiveBridgePayload {
         let sameMap = previous?.mapKey == draft.mapKey
-        let usedKeys = Set((draft.bluePicks + draft.redPicks + draft.bans).map { BrawlerCatalog.canonicalKey($0) })
+        let usedKeys = draft.protectedBans(opener: nil, planned: draft.phase == .ban ? planned : nil)
 
         var nextTopKey: String? = nil
         var nextTopName: String? = nil
@@ -230,12 +252,18 @@ struct LiveBridgePayload: Codable, Equatable {
         // solo picks, so duo turns always get duo suggestions (website Build 606: "Beste Paare werden gerechnet").
         let sameTurn: Bool = {
             guard let prev = previous else { return false }
-            if draft.phase == .ban { return true }
+            if draft.phase == .ban {
+                return prev.firstPick == draft.firstPick.rawValue && Set(prev.bans) == Set(draft.bans)
+            }
             return prev.activeTeam == draft.currentTurnTeam?.rawValue
                 && (prev.topPartnerKey != nil) == draft.isDoublePickTurn
         }()
 
-        if sameMap, sameTurn, let prev = previous {
+        if sameMap, pausedText == nil, let key = previous?.backup(for: draft, planned: planned, pool: pool, taken: usedKeys) {
+            nextTopKey = key
+            nextTopName = BrawlerCatalog.displayName(for: key)
+            nextTopReasons = [previous?.english == true ? L("Plan B") : "Plan B"]
+        } else if sameMap, sameTurn, let prev = previous {
             let filteredAlts = prev.alternatives.filter { alt in
                 if usedKeys.contains(BrawlerCatalog.canonicalKey(alt.key)) { return false }
                 if let pk = alt.partnerKey, usedKeys.contains(BrawlerCatalog.canonicalKey(pk)) { return false }
@@ -292,7 +320,7 @@ struct LiveBridgePayload: Codable, Equatable {
             hoverRedGrade: nil,
             hoverRedDeltaText: nil,
             onlyP11Active: previous?.onlyP11Active ?? false,
-            topPickIsP11: previous?.topPickIsP11 ?? false,
+            topPickIsP11: keepsTop && previous?.topPickIsP11 == true,
             diagnosticText: previous?.diagnosticText,
             blueWinChance: sameMap ? (previous?.blueWinChance ?? 0.5) : 0.5,
             activeTeam: draft.currentTurnTeam?.rawValue,
@@ -309,16 +337,17 @@ struct LiveBridgePayload: Codable, Equatable {
             pickBetterKeys: sameMap ? (previous?.pickBetterKeys ?? [:]) : [:],
             blueAccuracy: sameMap ? previous?.blueAccuracy : nil,
             redAccuracy: sameMap ? previous?.redAccuracy : nil,
-            topPartnerKey: sameMap && nextTopKey == previous?.topPickKey ? previous?.topPartnerKey : nil,
-            topPartnerName: sameMap && nextTopKey == previous?.topPickKey ? previous?.topPartnerName : nil,
-            topCounterGain: sameMap && nextTopKey == previous?.topPickKey ? (previous?.topCounterGain ?? 0) : 0,
-            topInstantDeltaText: sameMap && nextTopKey == previous?.topPickKey ? previous?.topInstantDeltaText : nil,
+            topPartnerKey: keepsTop ? previous?.topPartnerKey : nil,
+            topPartnerName: keepsTop ? previous?.topPartnerName : nil,
+            topCounterGain: keepsTop ? (previous?.topCounterGain ?? 0) : 0,
+            topInstantDeltaText: keepsTop ? previous?.topInstantDeltaText : nil,
             edgeText: sameMap ? (previous?.edgeText ?? "offen") : "offen",
             bo3SummaryText: sameMap ? (previous?.bo3SummaryText ?? "Satz 50%") : "Satz 50%",
             eloSummaryText: previous?.eloSummaryText,
             dangerCounterKey: sameMap ? previous?.dangerCounterKey : nil,
             dangerCounterName: sameMap ? previous?.dangerCounterName : nil,
             dangerCostText: sameMap ? previous?.dangerCostText : nil,
+            english: previous?.english,
             myBlueSlot: draft.myBlueSlot ?? (sameMap ? previous?.myBlueSlot : nil),
             onlyFavoritesActive: previous?.onlyFavoritesActive,
             isMyTurnNow: draft.myBlueSlot != nil ? draft.isMyOwnPickTurn : nil,
@@ -393,7 +422,7 @@ struct LiveBridgePayload: Codable, Equatable {
         // Strictly guard against ever recommending an already-banned or already-picked brawler!
         let usedKeys = Set((draft.bluePicks + draft.redPicks + draft.bans).map { BrawlerCatalog.canonicalKey($0) })
         let validBans = evaluation.banRecommendations.filter { !usedKeys.contains(BrawlerCatalog.canonicalKey($0.key)) }
-        let validPicks = evaluation.recommendations.filter { !usedKeys.contains(BrawlerCatalog.canonicalKey($0.key)) }
+        let validPicks = evaluation.isBanPhase ? [] : evaluation.recommendations.filter { !usedKeys.contains(BrawlerCatalog.canonicalKey($0.key)) }
 
         if evaluation.isBanPhase, let topBan = validBans.first {
             let alts = validBans.dropFirst().prefix(4).map { ban in

@@ -236,6 +236,8 @@ final class LiveBridgeServer {
             p11Keys: _p11Keys,
             onlyFavorites: _syncedSettings.onlyFavorites,
             favoriteKeys: _favoriteKeys,
+            plannedPick: _syncedSettings.plannedPick,
+            soundOnlyOnMyTurn: _syncedSettings.soundOnlyOnMyTurn,
             playerName: _playerName,
             manualMyBlueSlot: _manualMyBlueSlot,
             lockedBluePicks: _lockedBluePicks,

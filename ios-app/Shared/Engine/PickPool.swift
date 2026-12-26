@@ -24,7 +24,8 @@ struct PickPool: Equatable {
 
     /// Teammates and the other team always see everything; without a known slot every blue pick counts as yours.
     static func applies(to draft: DraftSnapshot) -> Bool {
-        draft.currentTurnTeam == .blue && (draft.myBlueSlot == nil || draft.isMyOwnPickTurn)
+        draft.currentTurnTeam == .blue && (draft.myBlueSlot == nil || draft.isMyOwnPickTurn ||
+            (draft.phase == .ban && draft.myPickNumber == 1))
     }
 
     /// The server sends its best 40; a rarely good favourite is not among them. These are asked for by name.

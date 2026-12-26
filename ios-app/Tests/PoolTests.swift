@@ -24,6 +24,79 @@ func runPoolTests() {
         let p = LiveBridgePayload.from(draft: d, evaluation: e, english: english, onlyP11Active: e.pool?.power11 == true, onlyFavoritesActive: e.pool?.favorites == true)
         return HudModel.from(p, english: english, expectedElo: nil)
     }
+    test("during bans protect our opener, the planned pick and team intent") {
+        var d = draft(slot: 0)
+        d.phase = .ban
+        d.blueIntents = ["LOU"]
+        d.bans = ["NITA"]
+        let matchup: [String: Any] = [
+            "wir": ["MAX"], "tau": 1.0,
+            "schlecht": [[["PIPER", -0.17], ["LOU", -0.16], ["NITA", -0.14], ["JANET", -0.11]]]
+        ]
+        var s = settings(fav: true)
+        s.plannedPick = "MAX"
+        let ranking: [String: Any] = ["vorschlaege": [["k": "COLT", "sieg": 0.7], ["k": "PIPER", "sieg": 0.6]]]
+        func result() -> SlengineEvaluation {
+            SlengineAPIClient.shared.parse(json: ranking, draft: d, settings: s, favoriteKeys: ["PIPER"], counterMatchups: matchup)
+        }
+        let first = result()
+        expect(first.topPick?.key, "PIPER")
+        expect(first.banRecommendations.first?.key, "JANET")
+        let previous = LiveBridgePayload.from(draft: d, evaluation: first)
+        expect(previous.topPickKey, "JANET")
+        d.blueIntents.insert("JANET")
+        expect(LiveBridgePayload.pendingEvaluation(from: d, previous: previous).topPickKey, nil)
+        expect(LiveBridgePayload.from(draft: d, evaluation: result()).topPickKey, nil)
+        d.firstPick = .red
+        expect(result().banRecommendations.first?.key, "PIPER")
+        expect((try? JSONDecoder().decode(SlengineSettings.self, from: JSONEncoder().encode(s)))?.plannedPick, "MAX")
+        expect((try? JSONDecoder().decode(SlengineSettings.self, from: Data("{}".utf8)))?.plannedPick, nil)
+    }
+    test("plan B follows a confirmed steal, not an enemy suggestion or hover") {
+        var d = draft(slot: 1, first: .red)
+        let ranking: [String: Any] = ["vorschlaege": [["k": "PIPER", "sieg": 0.6, "linie": [["s": "a", "k": "MAX"]]]]]
+        let e = SlengineAPIClient.shared.parse(json: ranking, draft: d)
+        let prev = LiveBridgePayload.from(draft: d, evaluation: e)
+        d.hoveringRed = "PIPER"
+        expect(LiveBridgePayload.pendingEvaluation(from: d, previous: prev, planned: "PIPER").topPickKey, "PIPER")
+        d.redPicks = ["PIPER"]
+        let pending = LiveBridgePayload.pendingEvaluation(from: d, previous: prev, planned: "PIPER")
+        expect(pending.topPickKey, "MAX")
+        expect(pending.topPickWinPercent, nil)
+        expect(HudModel.from(pending, english: true, expectedElo: nil).title, "Plan B")
+        expect(LiveBridgePayload.pendingEvaluation(from: d, previous: prev).topPickKey, nil)
+        let pool = PickPool(keys: ["BO"], power11: true, favorites: false)
+        expect(LiveBridgePayload.pendingEvaluation(from: d, previous: prev, planned: "PIPER", pool: pool).topPickKey, nil)
+        d.bans = ["MAX"]
+        expect(LiveBridgePayload.pendingEvaluation(from: d, previous: prev, planned: "PIPER").topPickKey, nil)
+    }
+    test("plan B after a teammate takes the first half of a pair") {
+        var d = draft(slot: 1, first: .red)
+        d.redPicks = ["BO"]
+        let duo = eval(d, settings())
+        let prev = LiveBridgePayload.from(draft: d, evaluation: duo)
+        expect(prev.topPickKey, "NORI")
+        expect(prev.topPartnerKey, "LOU")
+        d.bluePicks = ["NORI"]
+        let backup = LiveBridgePayload.pendingEvaluation(from: d, previous: prev)
+        expect(backup.topPickKey, "LOU")
+        expect(backup.topPartnerKey, nil)
+        expect(backup.topInstantDeltaText, nil)
+        expect(backup.topPickWinPercent, nil)
+        d.mapKey = "OTHER"
+        expect(LiveBridgePayload.pendingEvaluation(from: d, previous: prev).topPickKey, nil)
+    }
+    test("turn sounds require a known own turn or a changed suggestion") {
+        var d = draft(slot: 0)
+        expect(d.needsTurnAlert(after: nil, previousPick: nil, pick: "MAX"), true)
+        expect(d.needsTurnAlert(after: d, previousPick: "MAX", pick: "MAX"), false)
+        expect(d.needsTurnAlert(after: d, previousPick: "MAX", pick: "BO"), true)
+        d.myBlueSlot = nil
+        expect(d.needsTurnAlert(after: nil, previousPick: nil, pick: "MAX"), false)
+        d.myBlueSlot = 0
+        d.phase = .ban
+        expect(d.needsTurnAlert(after: nil, previousPick: nil, pick: "MAX"), false)
+    }
     test("one filter") {
         let e = eval(draft(), settings(fav: true), [], ["COLT", "BO"])
         expect(e.recommendations.map(\.key), ["COLT", "BO"])

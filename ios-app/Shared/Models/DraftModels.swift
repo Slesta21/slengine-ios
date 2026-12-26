@@ -55,6 +55,15 @@ struct DraftSnapshot: Equatable, Hashable {
     var hoveringRed: String? = nil
     /// Detected (or manually selected) Blue team row (`0`, `1`, or `2`) belonging to the connected account!
     var myBlueSlot: Int? = nil
+    var blueIntents: Set<String> = []
+
+    func protectedBans(opener: String?, planned: String?) -> Set<String> {
+        var excluded = Set((bans + bluePicks + redPicks).map { BrawlerCatalog.canonicalKey($0) })
+        excluded.formUnion(blueIntents.map { BrawlerCatalog.canonicalKey($0) })
+        if firstPick == .blue, let opener { excluded.insert(BrawlerCatalog.canonicalKey(opener)) }
+        if let planned { excluded.insert(BrawlerCatalog.canonicalKey(planned)) }
+        return excluded
+    }
 
     /// 1-2-2-1 draft pick order expressed in team colors.
     var pickOrder: [TeamColor] {
@@ -130,6 +139,12 @@ struct DraftSnapshot: Equatable, Hashable {
         return slot == nextBlueIdx
     }
 
+    func needsTurnAlert(after previous: DraftSnapshot?, previousPick: String?, pick: String?) -> Bool {
+        guard isMyOwnPickTurn else { return false }
+        guard let previous, previous.mapKey == mapKey, previous.isMyOwnPickTurn else { return true }
+        return pick != nil && pick != previousPick
+    }
+
     var changeSignature: String {
         [
             mapKey,
@@ -138,7 +153,8 @@ struct DraftSnapshot: Equatable, Hashable {
             bluePicks.joined(separator: ","),
             redPicks.joined(separator: ","),
             bans.sorted().joined(separator: ","),
-            myBlueSlot.map(String.init) ?? ""
+            myBlueSlot.map(String.init) ?? "",
+            phase == .ban ? blueIntents.sorted().joined(separator: ",") : ""
         ].joined(separator: "|")
     }
 }
