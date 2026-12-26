@@ -107,7 +107,7 @@ internal class HudDeparture private constructor(
         val hook = smooth((t - .25f) / .13f)
         val tug = smooth((t - .43f) / .15f)
         val fly = ((t - .58f) / .42f).coerceAtLeast(0f)
-        val pull = fly * fly
+        val pull = fly * fly * fly
         val squash = smooth((t - .30f) / .1f) - smooth((t - .43f) / .12f)
         val arc = sin(arrive * Math.PI).toFloat()
         // Wind up inwards, then let the hook trail the mascot as the cord tightens.
@@ -115,7 +115,7 @@ internal class HudDeparture private constructor(
         val travel = outside - pinX + direction * bounds.width() * .08f
         val pin = pinX - direction * (slack + size * .08f * squash) + (travel + direction * slack) * pull
         val lift = pinY + vertical * size * (.07f * squash + .17f * tug + .2f * pull)
-        val lead = smooth((t - .77f) / .2f) * size * .8f
+        val lead = smooth((t - .84f) / .15f) * size * .8f
         val x = outside + (dockX - outside) * arrive + direction * size * .24f * tug +
             (travel + direction * slack + pinX - dockX) * pull + direction * lead
         val y = (dockY + vertical * size * (.36f * arc - .12f * squash + .15f * tug + .12f * pull))
@@ -188,10 +188,11 @@ internal class HudDeparture private constructor(
 
     companion object {
         const val DURATION_MS = 2_000L
-        // 4x4 atlas in reading order. Hold the gasp and wink; keep the blink brief.
+        // 4x4 atlas: approach, blink, gasp, grit and sweat at the hook,
+        // three spiral-eyed mouth shapes during the pull, smile and wink.
         private val poseStarts = floatArrayOf(
-            0f, .06f, .13f, .18f, .22f, .28f, .36f, .43f,
-            .48f, .53f, .58f, .63f, .68f, .76f, .84f, .92f
+            0f, .06f, .13f, .18f, .22f, .28f, .37f, .42f,
+            .46f, .52f, .57f, .64f, .69f, .76f, .83f, .90f
         )
 
         fun allowed(reduceMotion: Boolean, hot: Boolean) =
