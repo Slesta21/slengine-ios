@@ -304,6 +304,8 @@ class MainScreenShotTest {
 
     @Test fun polish() = live("pl", "%")
     @Test fun japanese() = live("ja", "%")
+    @Test fun chinese() = live("zh", "%")
+    @Test fun chineseSettings() = language("zh") { shot("einst-zh", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("zh")), "简体中文", tab = Tab.Settings) }
     @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun japaneseOverlay() = language("ja") { shot("overlay-ja", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("ja")), "オーバーレイ", tab = Tab.Overlay) }
     @Test fun arabic() = live("ar", "%")
     @Test fun russian() = live("ru", "%")
@@ -523,7 +525,7 @@ class MainScreenShotTest {
         SlesLang.load(File("src/main/assets/sprachen.json").readText())
         var lang by mutableStateOf("en"); var accepted = 0; var left = 0
         rule.setContent { SlengineTheme(lang != "de", lang) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { androidx.compose.runtime.key(lang) { OwnRiskCard({ accepted++ }, { left++ }) } } } }
-        for (l in listOf("en", "de", "fr", "uk", "ja", "ar", "ru")) {
+        for (l in listOf("en", "de", "fr", "uk", "ja", "ar", "ru", "zh")) {
             SlesLang.set(l); lang = l; rule.waitForIdle()
             rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Weiter", "Continue")).onLast().performClick()
             assertEquals("nothing without the tick", accepted, left)
@@ -539,13 +541,13 @@ class MainScreenShotTest {
             }
         }
         SlesLang.set("de")
-        assertEquals(7 to 7, accepted to left)
+        assertEquals(8 to 8, accepted to left)
     }
     @Test @Config(qualifiers = "w320dp-h560dp-xhdpi") fun heatWarning() {
         SlesLang.load(File("src/main/assets/sprachen.json").readText())
         var lang by mutableStateOf("de"); var yes = 0; var no = 0
         rule.setContent { SlengineTheme(lang != "de", lang) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) { androidx.compose.runtime.key(lang) { HeatCard({ yes++ }, { no++ }) } } } }
-        for (l in listOf("de", "en", "fr", "uk", "ja", "ar", "ru")) {
+        for (l in listOf("de", "en", "fr", "uk", "ja", "ar", "ru", "zh")) {
             SlesLang.set(l); lang = l; rule.waitForIdle()
             rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Trotzdem einschalten", "Turn on anyway")).onLast().performClick()
             rule.onAllNodesWithText(com.slesdrafts.slengine.model.tx("Auslassen", "Leave it off")).onLast().performClick()
@@ -558,7 +560,7 @@ class MainScreenShotTest {
             }
         }
         SlesLang.set("de")
-        assertEquals(7 to 7, yes to no)
+        assertEquals(8 to 8, yes to no)
     }
     @Test @Config(qualifiers = "w400dp-h640dp-xhdpi") fun termsOfUse() {
         SlesLang.load(File("src/main/assets/sprachen.json").readText()); SlesLang.set("en")
