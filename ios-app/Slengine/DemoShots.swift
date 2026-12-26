@@ -185,6 +185,16 @@ enum DemoShots {
             }
             out.append("\(wrong.isEmpty ? (missing.isEmpty ? "OK" : "LÜCKE") : "FALSCH") \(file) falsch=\(wrong) offen=\(missing) \(r.diagnosticSummary)")
         }
+        // Map names cut out of real drafts in Russian, Ukrainian, Arabic, Korean and Chinese (Android checks all of them).
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasPrefix("name-") && $0.contains("-draft") }.sorted()
+        if names.count < 10 { out.append("FALSCH nur \(names.count) Map-Namen") }
+        for file in names {
+            guard let cg = UIImage(contentsOfFile: "\(dir)/\(file)")?.cgImage, let f = PixelBufferExtractor().extractRGBA(from: cg)?.buffer else { out.append("FEHLT \(file)"); continue }
+            let want = String(file.split(separator: "-")[2])
+            let hit = MapNameMatcher.mask(pixels: f.pixels, width: f.width, height: f.height, x0: 0, x1: Double(f.width), y0: 0, y1: Double(f.height))
+                .flatMap { MapNameMatcher.shared.match(mask: $0, modeHint: MapCatalog.shared.map(forKey: want)?.modeKey) }
+            out.append("\(hit?.key == want && hit?.isClear == true ? "OK" : "FALSCH") \(file) \(hit?.key ?? "nichts") \(hit?.score ?? 0)")
+        }
         // The draft slides in: a place found in the middle of that must not stay. (iPhone: "Waiting for Brawl Stars" all draft long)
         for file in ["phone-wide-pick-brawlball-centerstage.jpg", "phone-pick-gemgrab-empty.jpg"] {
             guard let cg = UIImage(contentsOfFile: "\(dir)/\(file)")?.cgImage,

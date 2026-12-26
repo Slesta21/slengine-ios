@@ -39,6 +39,10 @@ targets:
         buildPhase: resources
       - path: Resources/map-names.json
         buildPhase: resources
+      - path: Resources/map-names-cyrillic.json
+        buildPhase: resources
+      - path: Resources/map-bilder.json
+        buildPhase: resources
       - path: Resources/sprachen.json
         buildPhase: resources
       - path: Resources/figuren.json
@@ -88,6 +92,10 @@ targets:
       - path: Resources/live-standard.json
         buildPhase: resources
       - path: Resources/map-names.json
+        buildPhase: resources
+      - path: Resources/map-names-cyrillic.json
+        buildPhase: resources
+      - path: Resources/map-bilder.json
         buildPhase: resources
       - path: Resources/sprachen.json
         buildPhase: resources

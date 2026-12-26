@@ -4,6 +4,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -31,6 +32,9 @@ class SoftText private constructor(val w: Int, private val d: FloatArray) {
     /** Of a reference: the same text cut lower or higher, where a single capital or accent decides which line counts as the top. */
     var otherCuts: List<SoftText> = emptyList()
         private set
+
+    /** The mask as bytes, for the iPhone app. */
+    internal fun bytes() = ByteArray(d.size) { (d[it] * 255).roundToInt().coerceIn(0, 255).toByte() }
 
     private var makePicture: () -> NamePicture? = { null }
 

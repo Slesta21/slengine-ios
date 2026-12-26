@@ -331,10 +331,10 @@ final class DraftFrameAnalyzer {
     private func readMapName(
         frame: RGBAFrameBuffer, X: (Double) -> Double, Y: (Double) -> Double, modeHint: String?
     ) -> ReferenceMatch? {
-        guard let mask = MapNameMatcher.mask(frame: frame, x0: X(908), x1: X(1330), y0: Y(66), y1: Y(114)) else {
+        guard let mask = MapNameMatcher.mask(pixels: frame.pixels, width: frame.width, height: frame.height, x0: X(908), x1: X(1330), y0: Y(66), y1: Y(114)) else {
             return nil
         }
-        if let last = lastMapName, last.mode == modeHint, last.mask.width == mask.width {
+        if let last = lastMapName, last.mode == modeHint, last.mask.width == mask.width, mask.width > 0 {
             var difference: Float = 0
             for i in 0..<mask.data.count { difference += abs(mask.data[i] - last.mask.data[i]) }
             if difference < Float(mask.data.count) * 0.02 { return last.match }

@@ -75,6 +75,20 @@ class CyrillicMapTest {
         assertEquals(emptyList<String>(), wrong)
     }
 
+    /** The iPhone app gets the same names already drawn. After a change: IOS_NAMES=1 gradle testDebugUnitTest --tests '*CyrillicMapTest*' */
+    @Test fun theIPhoneHasTheSameNames() {
+        val ios = File("../../ios-app/Resources")
+        if (System.getenv("IOS_NAMES") != null) {
+            val maps = MapCatalog.defaultMaps.flatMap { m -> MapCatalog.cyrillicNames[m.key].orEmpty().distinct().flatMap { t -> TestAssets.renderGameFont(t)!!.let { it.otherCuts + it } }.map { m to it } }
+            File(ios, "map-names-cyrillic.json").writeText(maps.joinToString(",\n", "{\"v\":1,\"maps\":[", "]}") { (m, t) ->
+                "{\"k\":\"${m.key}\",\"mo\":\"${m.modeKey}\",\"w\":${t.w},\"h\":${SoftText.H},\"d\":\"${java.util.Base64.getEncoder().encodeToString(t.bytes())}\"}" })
+            File("src/main/assets/map-bilder.json").copyTo(File(ios, "map-bilder.json"), overwrite = true)
+        }
+        val names = File(ios, "map-names-cyrillic.json").readText()
+        for (key in MapCatalog.cyrillicNames.keys) assertTrue(key, "\"k\":\"$key\"" in names)
+        assertEquals(File("src/main/assets/map-bilder.json").readText(), File(ios, "map-bilder.json").readText())
+    }
+
     /** Every Russian name leads to its own map, also written small. */
     @Test fun russianNamesDoNotMixUp() {
         val wrong = ArrayList<String>()

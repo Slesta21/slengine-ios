@@ -3,7 +3,9 @@ import Foundation
 /// Reads the map name letter by letter against all map names rendered in the game font.
 /// Port of the website's `NAMEN.maskeWeich` / `namenVergleich` / `lvMapWeich` (Build 867). The references in
 /// `Resources/map-names.json` are pre-rendered, so neither the font nor any text rendering is needed at runtime.
-/// Unknown (new) or translated map names simply stay below the thresholds and are left to the OCR.
+/// Russian and Ukrainian names (`map-names-cyrillic.json`, pre-rendered the same way) and Arabic, Korean and Chinese
+/// ones (`map-bilder.json`, compared as pictures, see `NamePicture`) are only loaded once a name is not a Latin one.
+/// Unknown (new) or otherwise translated map names simply stay below the thresholds and are left to the OCR.
 final class MapNameMatcher {
     static let shared = MapNameMatcher()
 
@@ -12,6 +14,8 @@ final class MapNameMatcher {
         let width: Int
         let height: Int
         let data: [Float]
+        /// The whole soft header, for names that are compared as one picture. `width` 0 = no line of text could be cut out of it.
+        var raw: (width: Int, height: Int, data: [Float]) = (0, 0, [])
     }
 
     struct Hit {
@@ -46,34 +50,48 @@ final class MapNameMatcher {
     }
 
     private static let maskHeight = 22
-    private let references: [Reference]
+    /// Only set by tests without an app bundle.
+    static var testFolder: String?
 
-    private init() {
+    private let references: [Reference]
+    private lazy var cyrillicReferences = Self.load("map-names-cyrillic")
+    private lazy var pictures: [(key: String, picture: NamePicture)] = {
+        guard let data = Self.file("map-bilder"),
+              let all = try? JSONDecoder().decode([String: [String: String]].self, from: data) else { return [] }
+        return all.values.flatMap { names in names.compactMap { k, v in NamePicture.parse(v).map { (k, $0) } } }
+    }()
+
+    private static func file(_ name: String) -> Data? {
+        if let folder = testFolder { return FileManager.default.contents(atPath: "\(folder)/\(name).json") }
+        return Bundle.main.url(forResource: name, withExtension: "json").flatMap { try? Data(contentsOf: $0) }
+    }
+
+    private init() { references = Self.load("map-names") }
+
+    private static func load(_ name: String) -> [Reference] {
         var refs: [Reference] = []
-        if let url = Bundle.main.url(forResource: "map-names", withExtension: "json"),
-           let data = try? Data(contentsOf: url),
+        if let data = file(name),
            let file = try? JSONDecoder().decode(FileContent.self, from: data) {
             for e in file.maps {
                 guard let raw = Data(base64Encoded: e.d), raw.count == e.w * e.h, e.w > 0 else { continue }
                 let mask = Mask(width: e.w, height: e.h, data: raw.map { Float($0) / 255 })
-                refs.append(Reference(key: e.k, mode: e.mo, columns: Self.columns(of: mask)))
+                refs.append(Reference(key: e.k, mode: e.mo, columns: columns(of: mask)))
             }
         }
-        references = refs
+        return refs
     }
 
     // MARK: - Mask from the frame
 
     /// Brightness of the darkest color channel above the always colorful header box.
-    static func mask(frame: RGBAFrameBuffer, x0 rx0: Double, x1 rx1: Double, y0 ry0: Double, y1 ry1: Double) -> Mask? {
-        let w = frame.width, h = frame.height
+    static func mask(pixels: [UInt8], width w: Int, height h: Int, x0 rx0: Double, x1 rx1: Double, y0 ry0: Double, y1 ry1: Double) -> Mask? {
         let x0 = max(0, Int(rx0.rounded())), x1 = min(w, Int(rx1.rounded()))
         let y0 = max(0, Int(ry0.rounded())), y1 = min(h, Int(ry1.rounded()))
         let mw = x1 - x0, mh = y1 - y0
-        guard mw >= 20, mh >= 5, frame.pixels.count >= w * h * 4 else { return nil }
+        guard mw >= 20, mh >= 5, pixels.count >= w * h * 4 else { return nil }
 
         var m = [Float](repeating: 0, count: mw * mh)
-        frame.pixels.withUnsafeBufferPointer { px in
+        pixels.withUnsafeBufferPointer { px in
             for y in 0..<mh {
                 for x in 0..<mw {
                     let j = ((y + y0) * w + x + x0) * 4
@@ -88,7 +106,10 @@ final class MapNameMatcher {
         let low = ground + (white - ground) * 0.25
         let high = ground + (white - ground) * 0.95
         for i in 0..<m.count { m[i] = max(0, min(1, (m[i] - low) / (high - low))) }
-        return cropText(m, width: mw, height: mh)
+        // "开门营业" is all straight strokes: no line can be cut out, but the word is there. Similar to no written name.
+        var mask = cropText(m, width: mw, height: mh) ?? Mask(width: 0, height: maskHeight, data: [])
+        mask.raw = (mw, mh, m)
+        return mask
     }
 
     /// One text line only, descenders always cut, word gaps shortened to two columns, scaled to 22 rows.
@@ -247,16 +268,29 @@ final class MapNameMatcher {
     /// `modeHint` (color of the header box) limits the search to maps of that mode.
     /// Returns nil unless the best name is clearly ahead: uncertain means open, never guess.
     func match(mask: Mask, modeHint: String?) -> Hit? {
-        guard !references.isEmpty else { return nil }
+        let cols = Self.columns(of: mask)
+        let latin = latin(cols, modeHint)
+        if latin?.isClear == true { return latin }
+        let cyrillic = cyrillic(cols, modeHint)
+        if cyrillic?.isClear == true { return cyrillic }
+        if let hit = pictured(mask, modeHint) { return hit }
+        // To this comparison "Потайні поля" looks 83 % like "Pinball Dreams". A name that looks even more like a Cyrillic one is no close call.
+        guard let latin, latin.score > cyrillic?.score ?? 0 else { return nil }
+        return latin
+    }
+
+    private static func similarity(_ a: Columns, _ b: Columns) -> Float {
+        let q = Float(min(a.count, b.count)) / Float(max(1, a.count, b.count))
+        return q < 0.7 ? 0.3 * q : warp(a, b) * (0.7 + 0.3 * q)
+    }
+
+    private func latin(_ cols: Columns, _ modeHint: String?) -> Hit? {
+        guard cols.count > 0, !references.isEmpty else { return nil }
         let sameMode = references.filter { $0.mode == modeHint }
         let pool = sameMode.isEmpty ? references : sameMode
-        let cols = Self.columns(of: mask)
-
         let games = Dictionary(MapCatalog.shared.maps.map { ($0.key, $0.gamesCount) }, uniquingKeysWith: max)
         let scores = pool.map { ref -> (key: String, score: Float, games: Int) in
-            let q = Float(min(cols.count, ref.columns.count)) / Float(max(cols.count, ref.columns.count))
-            let score = q < 0.7 ? 0.3 * q : Self.warp(cols, ref.columns) * (0.7 + 0.3 * q)
-            return (ref.key, score, games[ref.key] ?? 0)
+            (ref.key, Self.similarity(cols, ref.columns), games[ref.key] ?? 0)
         }
         guard let (key, s1, second) = MapNameChoice.pick(scores) else { return nil }
         let gap = s1 - second
@@ -265,5 +299,34 @@ final class MapNameMatcher {
         let isNarrow = !sameMode.isEmpty && s1 > 0.83 && gap > 0.028
         guard isClear || isNarrow else { return nil }
         return Hit(key: key, score: s1, secondScore: second, isClear: isClear)
+    }
+
+    /// Best two of all maps, each with its best reference.
+    private static func best(_ scores: [(String, Float)]) -> (key: String, first: Float, second: Float)? {
+        var each: [String: Float] = [:]
+        for (k, s) in scores { each[k] = max(each[k] ?? 0, s) }
+        let sorted = each.sorted { $0.value > $1.value }
+        guard let top = sorted.first else { return nil }
+        return (top.key, top.value, sorted.count > 1 ? sorted[1].value : 0)
+    }
+
+    /// The best Cyrillic name. Right ones reach 0.91 and more with 0.11 to the next map; wrong and foreign ones at most 0.86.
+    private func cyrillic(_ cols: Columns, _ modeHint: String?) -> Hit? {
+        guard cols.count > 0 else { return nil }
+        let pool = cyrillicReferences.filter { modeHint == nil || $0.mode == modeHint }
+        guard let (key, s, second) = Self.best(pool.map { ($0.key, Self.similarity(cols, $0.columns)) }) else { return nil }
+        let gap = s - second
+        return Hit(key: key, score: s, secondScore: second, isClear: s > 0.885 && gap > 0.06 || s > 0.87 && gap > 0.1)
+    }
+
+    /// The Arabic, Korean or Chinese name that surely stands there. Right ones reach 0.84 and more, 0.19 ahead; maps
+    /// that are not in the list at most 0.77.
+    private func pictured(_ mask: Mask, _ modeHint: String?) -> Hit? {
+        guard let seen = NamePicture.cut(from: mask.raw.data, width: mask.raw.width, height: mask.raw.height) else { return nil }
+        let pool = pictures.filter { modeHint == nil || MapCatalog.shared.map(forKey: $0.key)?.modeKey == modeHint }
+        guard let (key, s, second) = Self.best(pool.map { ($0.key, Float(seen.similarity($0.picture))) }) else { return nil }
+        let gap = s - second
+        guard s > 0.79 && gap > 0.2 || s > 0.88 && gap > 0.12 else { return nil }
+        return Hit(key: key, score: s, secondScore: second, isClear: true)
     }
 }
