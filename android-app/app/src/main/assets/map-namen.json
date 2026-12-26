@@ -313,5 +313,18 @@
 "HARDROCKMINE": "Шахта твердої породи",
 "SNEAKYFIELDS": "Потайні поля",
 "UNDERMINE": "Підкоп"
+},
+"uk+": {
+"BELLESROCK": "Скеля Белль",
+"DRYSEASON": "Сухий сезон",
+"FLARINGPHOENIX": "Палаючий фенікс",
+"GOLDARMGULCH": "Ущелина Золотої руки",
+"HIDEOUT": "Хованка",
+"HOTPOTATO": "Гаряча картопля",
+"LAYERCAKE": "Багатошаровий торт",
+"PITSTOP": "Піт-стоп",
+"RINGOFFIRE": "Вогняне кільце",
+"RUSTICARCADE": "Сільська аркада",
+"SHOOTINGSTAR": "Зорепад"
 }
 }

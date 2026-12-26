@@ -28,6 +28,10 @@ class SoftText private constructor(val w: Int, private val d: FloatArray) {
         norms = FloatArray(w) { x -> var q = 0f; for (v in cols[x]) q += v * v; sqrt(q) }
     }
 
+    /** Of a reference: the same text cut lower or higher, where a single capital or accent decides which line counts as the top. */
+    var otherCuts: List<SoftText> = emptyList()
+        private set
+
     /** 0…1: columns may stretch a little (DTW); the total width counts too. */
     fun similarity(ref: SoftText): Double {
         val q = min(w, ref.w).toDouble() / max(w, ref.w)
@@ -91,8 +95,13 @@ class SoftText private constructor(val w: Int, private val d: FloatArray) {
             return fromAlpha(m, w, h)
         }
 
+        /** A name written by ourselves, with its [otherCuts]. */
+        fun reference(m: FloatArray, w: Int, h: Int): SoftText? = fromAlpha(m, w, h)?.also { r ->
+            r.otherCuts = listOf(0.06f, 0.2f).mapNotNull { fromAlpha(m, w, h, it) }.filter { it.w != r.w }.distinctBy { it.w }
+        }
+
         /** Cuts the one text line out of an alpha image, scales it to [H] rows and shortens gaps to 2 columns. */
-        fun fromAlpha(m: FloatArray, w: Int, h: Int): SoftText? {
+        fun fromAlpha(m: FloatArray, w: Int, h: Int, top: Float = 0.13f): SoftText? {
             var a = -1; var e = -1; var gap = 0
             for (x in 0 until w) {
                 var c = 0f
@@ -117,7 +126,7 @@ class SoftText private constructor(val w: Int, private val d: FloatArray) {
             var ya = mid; var yb = mid
             var free = 0
             var yy = mid - 1
-            while (yy >= 0 && free < h * 0.09) { if (row[yy] >= mx * 0.13f) { ya = yy; free = 0 } else free++; yy-- }
+            while (yy >= 0 && free < h * 0.09) { if (row[yy] >= mx * top) { ya = yy; free = 0 } else free++; yy-- }
             while (yb < h - 1 && row[yb + 1] >= mx * 0.3f) yb++
             val ch = yb - ya + 1
             if (ch < 4) return null
