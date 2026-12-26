@@ -25,10 +25,17 @@ class GridScroll {
     private var rows = 0
     private var had = false
 
-    fun reset() { had = false; epoch++ }
+    /** False while the light of the last [pause] has not reached the pictures yet. */
+    var settled = true
+        private set
 
-    /** The light over the grid changes: nothing to compare with, but the grid is still the same. */
-    fun pause() { had = false }
+    fun reset() { had = false; settled = true; epoch++ }
+
+    /** The light over the grid changes, the grid is still the same: waits for the picture that looks like the last one again. */
+    fun pause() { if (had) settled = false }
+
+    /** The light never came as expected: starts over with the next picture, the grid counts as the same. */
+    fun stopWaiting() { if (!settled) { settled = true; had = false } }
 
     /** [area]: the grid, [covered]: our own windows, which do not scroll. All as shares of the picture. */
     fun next(w: Int, h: Int, area: NormRect, covered: List<NormRect>, luma: Luma): Int {
@@ -52,17 +59,24 @@ class GridScroll {
         }
         var by = 0
         if (had) {
-            val still = cost(last, now, n, 0, 1)
+            // The dark layer is not quite black: brought back, the picture is a little lighter all over.
+            val off = if (settled) 0 else shift(last, now)
+            val still = cost(last, now, n, 0, 1, off)
             if (still > STILL) {
                 val m = n / R
                 var best = 0
                 var low = Float.MAX_VALUE
-                for (d in -(m * 2 / 5)..(m * 2 / 5)) cost(lastRough, rough, m, d, 1).let { if (it < low) { low = it; best = d } }
+                for (d in -(m * 2 / 5)..(m * 2 / 5)) cost(lastRough, rough, m, d, 1, off).let { if (it < low) { low = it; best = d } }
                 var fine = Float.MAX_VALUE
-                for (d in best * R - R..best * R + R) cost(last, now, n, d, 2).let { if (it < fine) { fine = it; by = d } }
+                for (d in best * R - R..best * R + R) cost(last, now, n, d, 2, off).let { if (it < fine) { fine = it; by = d } }
                 if (fine > still * CLEARLY) { by = 0; fine = still }
-                if (fine > LOST) { by = 0; epoch++ }
+                if (fine > LOST) {
+                    // Still the old light: a slow device needs longer. The picture from before stays the one to compare with.
+                    if (!settled) return 0
+                    by = 0; epoch++
+                }
             }
+            settled = true
         }
         total += by
         had = true
@@ -72,7 +86,7 @@ class GridScroll {
     }
 
     /** Mean difference if [b] is [a] moved down by [d]. Cut off, so that the marks and other things that stand still weigh little. */
-    private fun cost(a: ShortArray, b: ShortArray, n: Int, d: Int, every: Int): Float {
+    private fun cost(a: ShortArray, b: ShortArray, n: Int, d: Int, every: Int, off: Int): Float {
         var sum = 0
         var count = 0
         var y = maxOf(0, d)
@@ -83,11 +97,18 @@ class GridScroll {
             for (c in 0 until COLS) {
                 val p = b[i++].toInt()
                 val q = a[j++].toInt()
-                if (p >= 0 && q >= 0) { sum += minOf(abs(p - q), 40); count++ }
+                if (p >= 0 && q >= 0) { sum += minOf(abs(p - q - off), 40); count++ }
             }
             y += every
         }
         return if (count * every < n * COLS / 6) Float.MAX_VALUE else sum.toFloat() / count
+    }
+
+    private fun shift(a: ShortArray, b: ShortArray): Int {
+        var sum = 0L
+        var count = 0
+        for (i in a.indices) if (a[i] >= 0 && b[i] >= 0) { sum += b[i] - a[i]; count++ }
+        return if (count == 0) 0 else (sum.toDouble() / count).roundToInt()
     }
 
     private companion object {

@@ -90,8 +90,10 @@ class LiveOverlayService : Service() {
         private const val DRAW_MS = 17.0
         /** In cells of the grid. */
         private const val MAX_AHEAD = .6
-        /** Until a change of light has surely reached the recording. */
+        /** A change of light needs at least this long to reach the recording; then the picture itself tells. */
         private const val LIGHT_MS = 250L
+        /** Longer than this no device needs. */
+        private const val LIGHT_MAX_MS = 2_000L
         private const val CHANNEL_ID = "slengine_live_channel"
         private const val NOTIF_ID = 47821
         private const val ENDED_NOTIF_ID = 47824
@@ -800,7 +802,7 @@ class LiveOverlayService : Service() {
     private var gridLight = GridLight.BRIGHT
     private var gridDim = false
     private var dimSinceMs = 0L
-    private val lightIsNew get() = !seesThrough && SystemClock.elapsedRealtime() - dimSinceMs < LIGHT_MS
+    private val lightIsNew get() = !seesThrough && (SystemClock.elapsedRealtime() - dimSinceMs < LIGHT_MS || !scroll.settled)
 
     private fun setDim(on: Boolean) {
         if (gridDim == on) return
@@ -829,13 +831,23 @@ class LiveOverlayService : Service() {
         val row = plane.rowStride
         val px = plane.pixelStride
         val epoch = scroll.epoch
-        if (lightIsNew) scroll.pause()
+        if (!seesThrough) {
+            val since = now - dimSinceMs
+            if (since < LIGHT_MS) { scrollSpeed = 0.0; return }
+            if (since > LIGHT_MAX_MS) scroll.stopWaiting()
+        }
         // The dark rest is brought back to its old brightness, the marks themselves are left out.
         val gain = if (seesThrough) 256 else (256 / gridLight.rest).roundToInt()
         val own = if (seesThrough) emptyList() else if (gridDim) hudNormRects + gridLight.cells.values else hudNormRects
         val by = scroll.next(captureW, captureH, area, own) { x, y ->
             val o = y * row + x * px
             minOf(255, (((b.get(o).toInt() and 255) * 2 + (b.get(o + 1).toInt() and 255) * 5 + (b.get(o + 2).toInt() and 255)) shr 3) * gain shr 8)
+        }
+        if (!scroll.settled) {
+            scrollSpeed = 0.0
+            mainHandler.removeCallbacks(redrawAfterMove)
+            mainHandler.postDelayed(redrawAfterMove, 60L)
+            return
         }
         if (scroll.epoch != epoch) followed.clear()
         scrollSpeed = if (by == 0) 0.0 else by.toDouble() / (now - lastStepMs).coerceAtLeast(8)

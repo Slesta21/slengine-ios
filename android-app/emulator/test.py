@@ -287,14 +287,17 @@ def update_log():
     return adb("logcat", "-d", "-s", "SlengineUpdate", check=False)[-2500:]
 
 
-def old_version():
+def old_version(window=False):
+    """[window]: leave the offer of the new version open, it comes by itself and covers the start page."""
     adb("uninstall", PKG, check=False)
     adb("logcat", "-c", check=False)
     install("-r", "Slengine-old.apk")
     app()
     need("Before you start", 60)
     tap("I have read this and use Slengine at my own risk."); tap("Continue")
-    need("Start live", 60)
+    need("Update now", 90)
+    if not window:
+        tap("Later"); need("Start live", 30)
     if version() != 1:
         raise SystemExit(f"The old version has the number {version()}")
 
@@ -304,8 +307,8 @@ API = int(sh("getprop ro.build.version.sdk").strip())
 
 @part("updates itself by one tap")
 def _():
-    old_version()
-    need("Update now", 40); shot("update-window")
+    old_version(window=True)
+    shot("update-window")
     if "looks in the background" in update_log():
         raise SystemExit("The look in the background runs during the first start")
     need("Already loaded.*", 60); shot("update-loaded")  # on Wi-Fi it is there before the tap

@@ -43,7 +43,7 @@ fun gridTips(s: OverlayHudState): Map<String, GridTip> {
         }
     } else if (snap.phase == DraftPhase.PICK && snap.currentTurnTeam == TeamColor.BLUE && e.activeTeam == TeamColor.BLUE) {
         val best = e.picks.firstOrNull() ?: return out
-        val points = formatPoints(pointsOf(e.picks, best, e.blueWinChance), s.settings.english)
+        val points = formatPoints(pointsOf(best, e.blueWinChance), s.settings.english)
         listOfNotNull(best.key, best.partnerKey).forEach { out[BrawlerCatalog.canonicalKey(it)] = GridTip(GridMark.BEST, points = points) }
         // The points shown in the window: what the alternative costs.
         e.picks.drop(1).take(3).forEachIndexed { i, p ->

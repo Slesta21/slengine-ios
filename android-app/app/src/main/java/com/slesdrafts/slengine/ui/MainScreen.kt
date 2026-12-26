@@ -701,7 +701,7 @@ private fun FooterPart(content: @Composable RowScope.() -> Unit) =
 
 @Composable
 private fun PickRow(n: Int, p: PickRecommendation, before: Double, eval: SlengineEvaluation, onClick: (() -> Unit)?) {
-    val gain = com.slesdrafts.slengine.model.pointsOf(eval.picks, p, before)
+    val gain = com.slesdrafts.slengine.model.pointsOf(p, before)
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("$n", color = SlesColors.TextMuted, fontSize = 12.sp, modifier = Modifier.width(12.dp))
         Portraits(p, 40, 12)
