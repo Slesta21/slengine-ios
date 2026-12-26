@@ -149,6 +149,18 @@ enum DemoShots {
         }
     }
 
+    /// Small cutouts as they are; `PixelBufferExtractor` only takes whole screens.
+    private static func rgba(_ cg: CGImage) -> [UInt8]? {
+        var px = [UInt8](repeating: 0, count: cg.width * cg.height * 4)
+        let drawn = px.withUnsafeMutableBytes { raw -> Bool in
+            guard let c = CGContext(data: raw.baseAddress, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            c.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+            return true
+        }
+        return drawn ? px : nil
+    }
+
     /// The same real screenshots Android and the website are tested with (`screens/soll.json`).
     /// A wrong name is an error, an unread slot only counts as missing ("?" = not checked).
     private static func recognition() async {
@@ -189,9 +201,9 @@ enum DemoShots {
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).filter { $0.hasPrefix("name-") && $0.contains("-draft") }.sorted()
         if names.count < 10 { out.append("FALSCH nur \(names.count) Map-Namen") }
         for file in names {
-            guard let cg = UIImage(contentsOfFile: "\(dir)/\(file)")?.cgImage, let f = PixelBufferExtractor().extractRGBA(from: cg)?.buffer else { out.append("FEHLT \(file)"); continue }
+            guard let cg = UIImage(contentsOfFile: "\(dir)/\(file)")?.cgImage, let px = rgba(cg) else { out.append("FALSCH \(file) kein Bild"); continue }
             let want = String(file.split(separator: "-")[2])
-            let hit = MapNameMatcher.mask(pixels: f.pixels, width: f.width, height: f.height, x0: 0, x1: Double(f.width), y0: 0, y1: Double(f.height))
+            let hit = MapNameMatcher.mask(pixels: px, width: cg.width, height: cg.height, x0: 0, x1: Double(cg.width), y0: 0, y1: Double(cg.height))
                 .flatMap { MapNameMatcher.shared.match(mask: $0, modeHint: MapCatalog.shared.map(forKey: want)?.modeKey) }
             out.append("\(hit?.key == want && hit?.isClear == true ? "OK" : "FALSCH") \(file) \(hit?.key ?? "nichts") \(hit?.score ?? 0)")
         }
