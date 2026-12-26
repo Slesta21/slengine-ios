@@ -299,6 +299,12 @@ def updated(wait):
     return False
 
 
+def later(hours):
+    """Needs adb root."""
+    sh("settings put global auto_time 0")
+    sh(f"date @{int(sh('date +%s').strip()) + hours * 3600}")
+
+
 def update_log():
     return adb("logcat", "-d", "-s", "SlengineUpdate", check=False)[-2500:]
 
@@ -385,6 +391,9 @@ def _():
     if API >= 33:
         sh(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
     sh("input keyevent 3"); time.sleep(3)
+    adb("root", check=False); adb("wait-for-device"); time.sleep(2)
+    # The note is spread over the first day after a release: without this the test fails on every day with a new version.
+    later(26)
     job = f"cmd jobscheduler run -f {PKG} 4711"
     # Without the right it cannot go on alone: one notification, and a tap on it opens the window.
     print(" ", sh(job, check=False).strip()); time.sleep(12)
@@ -402,8 +411,7 @@ def _():
     if "the phone is in use" not in update_log() and "waits for a tap" not in update_log():
         raise SystemExit("Not loaded:\n" + update_log())
     adb("root", check=False); adb("wait-for-device"); time.sleep(2)
-    sh("settings put global auto_time 0")
-    sh(f"date @{int(sh('date +%s').strip()) + 26 * 3600}")  # a day later nobody uses the phone
+    later(26)  # a day later nobody uses the phone
     sh("input keyevent 223"); time.sleep(4)
     print(" ", sh(job, check=False).strip())
     ok = updated(90 if API >= 31 else 20)
@@ -978,6 +986,7 @@ def _():
     if "own window in the picture: false" not in log:
         raise SystemExit("The app did not notice that its window is not in the picture")
     app()
+    tap("Flaring Phoenix", 10)  # the live map opens the board
     found = [k for k in ("Mandy", "Max", "Barley", "Najia", "Berry") if find(k, 4)]
     shot("through-app")
     if len(found) < 5:
