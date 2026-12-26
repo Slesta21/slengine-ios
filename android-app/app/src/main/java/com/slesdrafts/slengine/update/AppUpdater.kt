@@ -211,7 +211,9 @@ object AppUpdater {
         val js = app.getSystemService(JobScheduler::class.java) ?: return
         if (js.getPendingJob(JOB_REGULAR) != null) return
         js.schedule(
-            JobInfo.Builder(JOB_REGULAR, ComponentName(app, UpdateJob::class.java)).setPeriodic(8 * 3_600_000L)
+            // Only in the last two of the eight hours. Without that Android runs it at once, in the middle of the very first
+            // start, gets no answer in time and says that the app isn't responding.
+            JobInfo.Builder(JOB_REGULAR, ComponentName(app, UpdateJob::class.java)).setPeriodic(8 * 3_600_000L, 2 * 3_600_000L)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build()
         )
     }
@@ -227,6 +229,7 @@ object AppUpdater {
 
     /** Called by [UpdateJob]. Shows nothing but one silent notification per version, if it cannot go on without the user. */
     suspend fun quietly() {
+        Log.i(TAG, "looks in the background")
         if (!one.tryLock()) return
         try {
             val r = fetch() ?: return

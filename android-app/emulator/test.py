@@ -306,6 +306,8 @@ API = int(sh("getprop ro.build.version.sdk").strip())
 def _():
     old_version()
     need("Update now", 40); shot("update-window")
+    if "looks in the background" in update_log():
+        raise SystemExit("The look in the background runs during the first start")
     need("Already loaded.*", 60); shot("update-loaded")  # on Wi-Fi it is there before the tap
     tap("Later"); need("Update"); shot("update-line")  # the window goes, the line stays
     sh(f"am force-stop {PKG}"); app()
