@@ -130,6 +130,7 @@ object SlengineSessionStore {
         refreshBoost(appContext)
 
         SlesLang.init(appContext)
+        com.slesdrafts.slengine.update.News.init(appContext)
         val settings = loadSettings()
         SlesLang.set(settings.language)
         accountService.syncFallbackRank(settings.rankBlue)
@@ -644,10 +645,6 @@ object SlengineSessionStore {
     private fun saveSettings(s: SlengineSettings) {
         val prefs = appContext.getSharedPreferences("slengine_settings", Context.MODE_PRIVATE)
         val obj = JSONObject().apply {
-            put("model", s.model)
-            put("factors", s.factors)
-            put("rankBlue", s.rankBlue)
-            put("rankRed", s.rankRed)
             put("english", s.english)
             put("lang", s.lang)
             put("onlyPower11", s.onlyPower11)
@@ -686,10 +683,7 @@ object SlengineSessionStore {
                 for (i in 0 until arr.length()) favs.add(arr.optString(i))
             }
             SlengineSettings(
-                model = o.optString("model", "kombi"),
-                factors = o.optString("factors", "").takeIf { it.matches(Regex("[01]{6}")) } ?: com.slesdrafts.slengine.model.ALL_FACTORS,
-                rankBlue = o.optInt("rankBlue", 0),
-                rankRed = o.optInt("rankRed", 0),
+                // Game data, factors and ranks could be set until 1.1.152. Old values are not read: nobody could change them back.
                 english = o.optBoolean("english", false),
                 lang = o.optString("lang", ""),
                 onlyPower11 = o.optBoolean("onlyPower11", false),

@@ -280,6 +280,8 @@ if os.path.exists("old.apk") and GROUP in ("", "start"):
             tap("Continue")
         need("Start live|Live starten", 60)
         shot("updated")
+        if not find("Slengine is up to date", 3):
+            raise SystemExit("Nothing says what is new after the update")
     adb("uninstall", PKG, check=False)
 
 
