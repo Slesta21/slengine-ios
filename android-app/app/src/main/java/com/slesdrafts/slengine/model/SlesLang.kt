@@ -10,7 +10,7 @@ import org.json.JSONObject
 object SlesLang {
     val all = listOf(
         "de" to "Deutsch", "en" to "English", "es" to "Español", "pt" to "Português", "pl" to "Polski", "fr" to "Français",
-        "it" to "Italiano", "uk" to "Українська", "ru" to "Русский", "ja" to "日本語", "tr" to "Türkçe", "ar" to "العربية"
+        "it" to "Italiano", "uk" to "Українська", "ru" to "Русский", "ja" to "日本語", "zh" to "简体中文", "tr" to "Türkçe", "ar" to "العربية"
     )
 
     private class Pattern(val regex: Regex, val tokens: String, val target: String)
