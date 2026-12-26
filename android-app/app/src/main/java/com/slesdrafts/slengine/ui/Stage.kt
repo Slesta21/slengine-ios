@@ -98,7 +98,7 @@ fun DraftStage(
                 ) {
                     MapThumb(map, 34.dp)
                     Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(MapCatalog.displayName(snap.mapKey, snap.mapName), fontSize = 17.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(MapCatalog.shownName(snap.mapKey, snap.mapName), fontSize = 17.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(map?.modeDisplayName ?: "", color = SlesColors.TextSecondary, fontSize = 13.sp, maxLines = 1)
                     }
                     if (onMap != null) GlyphIcon(Glyph.Down, 16.dp, SlesColors.TextSecondary)

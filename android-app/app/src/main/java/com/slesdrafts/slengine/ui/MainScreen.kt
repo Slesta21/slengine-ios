@@ -579,7 +579,7 @@ private fun FinishButtons(snap: DraftSnapshot, eval: SlengineEvaluation?, onNew:
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ActionButton(t("Teilen", "Share"), Modifier.weight(1f), Glyph.Share, primary = true) {
             fun names(l: List<String>) = l.joinToString(", ") { BrawlerCatalog.displayName(it) }
-            val text = "${snap.mapName}\n${names(snap.bluePicks)} (${eval?.bo3BlueSetPercent ?: 50} %)\nvs\n${names(snap.redPicks)} (${100 - (eval?.bo3BlueSetPercent ?: 50)} %)\nslesdrafts.com"
+            val text = "${com.slesdrafts.slengine.model.MapCatalog.shownName(snap.mapKey, snap.mapName)}\n${names(snap.bluePicks)} (${eval?.bo3BlueSetPercent ?: 50} %)\nvs\n${names(snap.redPicks)} (${100 - (eval?.bo3BlueSetPercent ?: 50)} %)\nslesdrafts.com"
             ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
         }
         ActionButton(t("Neuer Draft", "New draft"), Modifier.weight(1f), onClick = onNew)

@@ -891,7 +891,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             text(m.sub, 184f, 138f, 11.5f, if (hud.state.evaluationError != null) red else muted, Paint.Align.CENTER, 330f, face = bold)
         } else {
             val head = if (m.mode == HudModel.Mode.BAN) "${m.title} · ${m.sub}" else if (m.mode == HudModel.Mode.DONE) tx("Draft fertig", "Draft done") else m.title
-            text(snap?.let { com.slesdrafts.slengine.model.MapCatalog.displayName(it.mapKey, it.mapName) }.orEmpty(), 12f, 14f, 10.5f, muted, room = 160f, face = bold)
+            text(snap?.let { com.slesdrafts.slengine.model.MapCatalog.shownName(it.mapKey, it.mapName) }.orEmpty(), 12f, 14f, 10.5f, muted, room = 160f, face = bold)
             text(head, 336f, 14f, 10.5f, if (m.enemy || m.mode == HudModel.Mode.BAN) red else white, Paint.Align.RIGHT, 150f, face = bold)
             when (m.mode) {
                 HudModel.Mode.DONE -> {

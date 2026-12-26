@@ -210,6 +210,16 @@ object SlengineSessionStore {
         _state.update { it.copy(statusText = statusText, diagnosticText = diagnostic, readingMap = readingMap, mapUnreadable = mapUnreadable) }
     }
 
+    /** The next draft runs and its map cannot be read: neither the old board nor the old map may stand there any longer. */
+    fun dropOldDraft() {
+        if (_state.value.snapshot == null) return
+        newDraftSeenSince = 0L
+        lastDraftMapKey = "" // whatever map comes now starts a new draft
+        evalJob?.cancel()
+        lastEvalSignature = ""
+        _state.update { it.copy(snapshot = null, evaluation = null, isEvaluating = false, evaluationError = null, pickHistory = emptyList()) }
+    }
+
     fun setCaptureProblem(problem: com.slesdrafts.slengine.service.CaptureWatch.Problem) {
         if (_state.value.captureProblem != problem) _state.update { it.copy(captureProblem = problem) }
     }
@@ -258,7 +268,7 @@ object SlengineSessionStore {
                 it.copy(
                     pickHistory = emptyList(),
                     evaluation = null,
-                    newDraftBannerMap = effectiveSnap.mapName,
+                    newDraftBannerMap = MapCatalog.shownName(effectiveSnap.mapKey, effectiveSnap.mapName),
                     eloEstimate = accountService.lobbyEloEstimate
                 )
             }
@@ -279,9 +289,9 @@ object SlengineSessionStore {
                 evaluation = it.evaluation?.without(effectiveSnap),
                 diagnosticText = diagnostic,
                 statusText = when (effectiveSnap.phase) {
-                    DraftPhase.BAN -> "${effectiveSnap.mapName} · " + tx("Ban-Phase", "Ban Phase")
-                    DraftPhase.FINISHED -> "${effectiveSnap.mapName} · " + tx("Draft fertig", "Draft done")
-                    else -> "${effectiveSnap.mapName} · Live (${effectiveSnap.totalPicks}/6)"
+                    DraftPhase.BAN -> "${MapCatalog.shownName(effectiveSnap.mapKey, effectiveSnap.mapName)} · " + tx("Ban-Phase", "Ban Phase")
+                    DraftPhase.FINISHED -> "${MapCatalog.shownName(effectiveSnap.mapKey, effectiveSnap.mapName)} · " + tx("Draft fertig", "Draft done")
+                    else -> "${MapCatalog.shownName(effectiveSnap.mapKey, effectiveSnap.mapName)} · Live (${effectiveSnap.totalPicks}/6)"
                 }
             )
         }

@@ -228,7 +228,7 @@ class FloatingHudView(
         val eng = state.settings.english
         val snap = state.snapshot
         val eval = state.evaluation
-        val mapName = snap?.let { MapCatalog.displayName(it.mapKey, it.mapName) }?.takeIf { it.isNotEmpty() }
+        val mapName = snap?.let { MapCatalog.shownName(it.mapKey, it.mapName) }?.takeIf { it.isNotEmpty() }
         val calculating = snap != null && mapName != null && state.evaluationError == null
         val paused = com.slesdrafts.slengine.engine.SlesdraftsApp.isPaused
         val title = when {
@@ -992,7 +992,7 @@ class FloatingHudView(
             textPaint.textAlign = Paint.Align.LEFT
             textPaint.color = cWhite
             textPaint.textSize = dp(13f)
-            val shownMap = MapCatalog.displayName(snap.mapKey, snap.mapName)
+            val shownMap = MapCatalog.shownName(snap.mapKey, snap.mapName)
             say(canvas, ellipsize(shownMap, rx - lx - dp(6f)), lx, pad + dp(12f), textPaint)
 
             // iOS subline: "Mode · Pick n/6 · Blau FP"

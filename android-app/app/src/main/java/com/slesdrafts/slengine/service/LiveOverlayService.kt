@@ -730,6 +730,7 @@ class LiveOverlayService : Service() {
         val snap = update ?: run {
             // The player search looks like a draft in single pictures: the window jumped between "waiting" and "draft detected".
             if (unnamedSinceMs == 0L) unnamedSinceMs = nowMs
+            if (tracker.nameMissing) whileLive { SlengineSessionStore.dropOldDraft() }
             if (nowMs - unnamedSinceMs >= UNNAMED_MS) whileLive {
                 SlengineSessionStore.updateLiveStatus(tx("Draft erkannt · Lese Map …", "Draft detected · Reading map …"), analysis.diagnosticSummary, readingMap = true, mapUnreadable = pace.mapUnreadable)
             }
@@ -1582,7 +1583,7 @@ class LiveOverlayService : Service() {
         lastNotifText = text
         val nm = getSystemService(NotificationManager::class.java) ?: return
         try {
-            nm.notify(NOTIF_ID, buildNotification("${com.slesdrafts.slengine.model.MapCatalog.displayName(snap.mapKey, snap.mapName)} · Slengine", text))
+            nm.notify(NOTIF_ID, buildNotification("${com.slesdrafts.slengine.model.MapCatalog.shownName(snap.mapKey, snap.mapName)} · Slengine", text))
         } catch (_: SecurityException) {
         }
     }

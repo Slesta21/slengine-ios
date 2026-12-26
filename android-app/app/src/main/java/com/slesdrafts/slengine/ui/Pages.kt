@@ -99,7 +99,7 @@ fun HistoryPage(drafts: List<SavedDraft>, onExample: () -> Unit, onOpen: (SavedD
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MapThumb(MapCatalog.mapForKey(d.mapKey), 34.dp)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(d.mapName, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(com.slesdrafts.slengine.model.MapCatalog.shownName(d.mapKey, d.mapName), fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val acc = teamAccuracy(d.history, TeamColor.BLUE)
                         Text(
                             DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.forLanguageTag(lang)).format(Date(d.timeMs)) +

@@ -92,6 +92,9 @@ class DraftStateTracker {
     var isMapOutdated = false
         private set
     private var outdatedFrames = 0
+
+    /** A new draft whose map name was not read in the first pictures (the game in a language the app cannot read yet). */
+    val nameMissing get() = isMapOutdated && outdatedFrames > 4
     /** How long the draft was off the screen before this ban phase (someone left, lobby, a fight). */
     private var awayFrames = 0
     private var banHeaderStreak = 0
@@ -357,8 +360,8 @@ class DraftStateTracker {
 
     private fun buildSnapshotIfMapReady(): DraftSnapshot? {
         val map = currentMap ?: return null
-        // Not with the map of the last draft, unless the new one cannot be read.
-        if (isMapOutdated && ++outdatedFrames <= 4) return null
+        // Never with the map of the last draft: a wrong map means wrong suggestions. See [nameMissing].
+        if (isMapOutdated) { outdatedFrames++; return null }
         val bluePicks = (0 until 3).mapNotNull { if (slots[it].status == SlotStatus.LOCKED) slots[it].brawlerKey else null }
         val redPicks = (3 until 6).mapNotNull { if (slots[it].status == SlotStatus.LOCKED) slots[it].brawlerKey else null }
         val hoveringBlue = selected(0 until 3)

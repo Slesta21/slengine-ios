@@ -41,8 +41,14 @@ class NextDraftTest {
 
     @Test fun anUnreadableMapDoesNotHoldTheOldResultForEver() {
         finished()
-        repeat(7) { bans(null) }
-        assertEquals(DraftPhase.BAN, bans(null)!!.phase)
+        assertFalse(tracker.nameMissing)
+        repeat(8) { bans(null) }
+        // Pinball Dreams stood above a draft on Sneaky Fields (game in Ukrainian): the old map must not come back.
+        repeat(40) { assertEquals(null, bans(null)) }
+        assertTrue("the old result is taken away", tracker.nameMissing)
+        val s = bans(new)!!
+        assertEquals("SAFEZONE" to DraftPhase.BAN, s.mapKey to s.phase)
+        assertFalse(tracker.nameMissing)
     }
 
     @Test fun someoneLeftInTheMiddle() {
