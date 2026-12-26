@@ -204,7 +204,7 @@ object MapCatalog {
     @Volatile
     private var shownNames: JSONObject? = null
 
-    /** Russian and Ukrainian names per map, to recognize them on the screen. "uk+" = not seen in the game yet, so never shown. */
+    /** Russian and Ukrainian names per map, to recognize them on the screen. */
     @Volatile
     var cyrillicNames: Map<String, List<String>> = emptyMap()
         private set
@@ -213,7 +213,7 @@ object MapCatalog {
         val all = JSONObject(json)
         shownNames = all
         val out = HashMap<String, MutableList<String>>()
-        for (lang in listOf("ru", "uk", "uk+")) all.optJSONObject(lang)?.let { names ->
+        for (lang in listOf("ru", "uk")) all.optJSONObject(lang)?.let { names ->
             for (key in names.keys()) out.getOrPut(key) { mutableListOf() }.add(names.getString(key))
         }
         cyrillicNames = out

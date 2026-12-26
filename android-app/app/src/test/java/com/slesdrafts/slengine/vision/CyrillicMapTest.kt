@@ -30,6 +30,29 @@ class CyrillicMapTest {
             }
     }
 
+    /** Small names from a video of the map list, 27 pixels high and a little blurred: never read as another map. Hideout and Layer Cake come out first but just under the limit at this size. */
+    @Test fun ukrainianNamesFromAVideo() {
+        val wrong = ArrayList<String>(); var read = 0; var all = 0
+        for (f in TestAssets.screensDir.listFiles()!!.filter { it.name.startsWith("name-uk-") && !it.name.contains("none") }) {
+            val key = f.name.removePrefix("name-uk-").removeSuffix(".png").substringBefore("-")
+            val mode = MapCatalog.defaultMaps.first { it.key == key }.modeKey
+            for (m in listOf(mode, null)) {
+                val hit = matcher.match(name(f.name.removePrefix("name-uk-").removeSuffix(".png")), m, MapCatalog.defaultMaps)
+                all++
+                if (hit != null && hit.map.key != key) wrong.add("$key ($m) -> ${hit.map.key} ${hit.score}") else if (hit?.sure == true) read++
+            }
+        }
+        assertEquals(emptyList<String>(), wrong)
+        assertTrue("read $read of $all", read >= all - 4)
+    }
+
+    @Test fun otherMapsOfTheGameAreNoOtherMap() {
+        val wrong = ArrayList<String>()
+        for ((file, mode) in listOf("deepend" to "KNOCKOUT", "newperspective" to "KNOCKOUT", "fourlevels" to "KNOCKOUT", "openzone" to "HOTZONE", "superbeach" to "BRAWLBALL", "openspace" to "GEMGRAB"))
+            for (m in listOf(mode, null)) matcher.match(name("none-$file"), m, MapCatalog.defaultMaps)?.takeIf { it.sure }?.let { wrong.add("$file ($m) -> ${it.map.key} ${it.score} ${it.sure}") }
+        assertEquals(emptyList<String>(), wrong)
+    }
+
     /** "Поганкова пастка" and "Кришталева аркада" are not in the list; no other map may stand there instead. */
     @Test fun anUnknownNameIsNoOtherMap() {
         for (file in listOf("none1", "none2")) for (m in listOf("GEMGRAB", null))
