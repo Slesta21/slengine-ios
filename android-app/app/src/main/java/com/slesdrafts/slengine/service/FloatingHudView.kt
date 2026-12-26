@@ -30,6 +30,7 @@ import com.slesdrafts.slengine.model.OverlayStyle
 import com.slesdrafts.slengine.model.PickGrade
 import com.slesdrafts.slengine.model.PickHistoryEntry
 import com.slesdrafts.slengine.model.TeamColor
+import com.slesdrafts.slengine.vision.core.NormRect
 import java.util.Collections
 import java.util.Locale
 import kotlin.math.abs
@@ -69,6 +70,7 @@ class FloatingHudView(
     internal val actions = Actions(onToggleP11, onToggleFav, onNextStyle, onMoveAside, onToggleTapThrough)
     internal val prefs = context.getSharedPreferences("slengine_hud", Context.MODE_PRIVATE)
     internal val styles by lazy { HudStyles(this) }
+    internal val pip = PipGuide(this)
     private val styled get() = !isMinimized && state.settings.overlayStyle != OverlayStyle.KLASSISCH
     internal fun bitmap(id: String): Bitmap? = bitmapCache.get(id)
 
@@ -117,6 +119,14 @@ class FloatingHudView(
         val k = unit()
         return styles.parts(w / k, h / k).map {
             android.graphics.Rect((it.left * k).toInt(), (it.top * k).toInt(), min(w, Math.ceil((it.right * k).toDouble()).toInt()), min(h, Math.ceil((it.bottom * k).toDouble()).toInt()))
+        }
+    }
+
+    internal fun screenRects(x: Int, y: Int, w: Int, h: Int): List<NormRect> {
+        val sw = w.coerceAtLeast(1).toDouble()
+        val sh = h.coerceAtLeast(1).toDouble()
+        return parts().map { r ->
+            NormRect((x + r.left) / sw, (y + r.top) / sh, r.width() / sw, r.height() / sh)
         }
     }
 
@@ -496,6 +506,7 @@ class FloatingHudView(
         // The windows themselves carry how much shines through.
         if (state.settings.tapFade != newState.settings.tapFade) { removeCallbacks(touchMode); post(touchMode) }
         state = newState
+        pip.update(newState)
         motion.ownPick = ownPick()
         if (styleChanged) {
             val st = newState.settings.overlayStyle

@@ -54,6 +54,8 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
     private var scene: PreviewScene? = null
     private var moving = false
     private var since = 0L
+    private var searching = false
+    private val demonstrate = Runnable { invalidate() }
     var onCovered: ((Int) -> Unit)? = null
 
     init {
@@ -72,12 +74,13 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         if (scene != at) since = SystemClock.uptimeMillis()
         scene = at
         moving = moves && !s.reduceMotion && ValueAnimator.areAnimatorsEnabled()
+        hud.pip.previewMotion = moving
+        removeCallbacks(demonstrate)
         val current = live?.copy(settings = s) ?: example(s, at)
-        if (hud.state != current) {
-            hud.updateState(current)
-            updateMarks(current)
-        }
+        val changed = hud.state != current
+        if (changed) hud.updateState(current)
         hud.previewScale(scale ?: hud.prefs.getFloat(style.scaleKey, style.defaultScale))
+        if (changed || style == OverlayStyle.PIP) updateMarks(current)
         invalidate()
         val report = onCovered ?: return
         val area = hud.parts().sumOf { it.width().toDouble() * it.height() } / (W * d * H * d)
@@ -90,6 +93,7 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         val edge = 12f
         return when {
             style == OverlayStyle.SPIEL -> 0f to 0f
+            style == OverlayStyle.PIP -> W * .285f - w to (H - h) / 2
             // Over the picks: that is what this one is about.
             scene == PreviewScene.Scan && w < W * .8f -> 20f to (H - h) / 2
             style == OverlayStyle.INSEL || style == OverlayStyle.KLASSISCH || style == OverlayStyle.STRATEGE -> W - w - edge to edge
@@ -148,6 +152,17 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         // The largest window is the one a finger lands on.
         val main = parts.maxBy { it.width() * it.height() }.let { RectF(x + it.left / d, y + it.top / d, x + it.right / d, y + it.bottom / d) }
         val time = if (moving) (SystemClock.uptimeMillis() - since) % LOOP_MS / LOOP_MS.toFloat() else STILL
+        if (style == OverlayStyle.PIP && hud.pip.choice != null && hud.state.settings.markGrid) {
+            val flying = moving && time < .35f
+            if (searching != flying) {
+                searching = flying
+                updateMarks(hud.state)
+            }
+            if (moving) {
+                removeCallbacks(demonstrate)
+                postDelayed(demonstrate, (((if (flying) .35f else 1f) - time) * LOOP_MS).toLong() + 1)
+            }
+        }
         canvas.save()
         canvas.clipRect(0, 0, width, height)
         if (turned) {
@@ -301,10 +316,14 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         }
         val tips = gridTips(state)
         highlighted = tips.keys
-        val slots = listOf(15, 8, 29, 23, 36, 17, 9, 28)
+        val slots = if (style == OverlayStyle.PIP) listOf(15, 10, 29, 23, 36, 17, 9, 28)
+            else listOf(15, 8, 29, 23, 36, 17, 9, 28)
         val cells = mutableMapOf<String, NormRect>()
         val keys = LIST.toMutableList()
+        val absent = hud.pip.choice?.key?.takeIf { searching && moving && !isolated }
+        if (absent != null) keys.replaceAll { if (it == absent) "SANDY" else it }
         tips.keys.forEachIndexed { index, key ->
+            if (key == absent) return@forEachIndexed
             val slot = slots[index]
             val old = keys.indexOf(key)
             if (old >= 0) keys[old] = keys[slot]
@@ -319,7 +338,13 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
             s.seeThrough -> GridShade.DARK
             else -> GridShade.LIGHT
         }
-        marks.update(cells, tips, shade, style = s.markStyle)
+        val origin = if (style != OverlayStyle.PIP) null else {
+            val (w, h) = hud.desiredSizePx()
+            val (x, y) = place(w / d, h / d)
+            NormRect(x.toDouble() / W, y.toDouble() / H, w.toDouble() / d / W, h.toDouble() / d / H)
+        }
+        val hook = if (origin != null) hud.pip.locate(cells, tips) else null
+        marks.update(cells, tips, shade, style = s.markStyle, hook = hook, pip = origin)
     }
 
     /** The pick screen of the game, only hinted at: our own shapes, no picture of the game. */

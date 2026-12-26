@@ -123,6 +123,7 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
             val choose = { i: Int -> moment = i; demo = null }
             if (compact) Tabs(phases, selected, Modifier.fillMaxWidth(), filled = true, onSelect = choose)
             else Segmented(phases, selected, Modifier.fillMaxWidth(), onSelect = choose)
+            if (style == OverlayStyle.PIP && tab == 0) MarkRows(settings, onUpdate, compact = true)
         }
     }
     Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
@@ -147,7 +148,7 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                 }
                 1 -> {
                     item("size") { SizeCard(style, scale, covered, { scale = it }) { resize(it) } }
-                    item("pictures") {
+                    if (style != OverlayStyle.PIP) item("pictures") {
                         Group(t("Vorschläge", "Suggestions")) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 for ((label, figures, mix) in listOf(Triple(t("Flach", "Flat"), false, false), Triple("Mix", true, true), Triple("3D", true, false))) {
@@ -160,7 +161,7 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                             }
                         }
                     }
-                    item("names") {
+                    if (style != OverlayStyle.PIP) item("names") {
                         Group(t("Brawler-Namen", "Brawler names")) {
                             Pair2(
                                 { m -> ChoiceCard(t("Mit Namen", "With names"), settings.overlayNames, m, settings.copy(overlayNames = true), scale) { onUpdate { it.copy(overlayNames = true) } } },
@@ -408,4 +409,5 @@ private fun purpose(s: OverlayStyle) = when (s) {
     OverlayStyle.FUGE -> t("Schmal", "Narrow")
     OverlayStyle.SPIEL -> t("Direkt am Pick", "Right at the pick")
     OverlayStyle.STRATEGE -> t("Denkt voraus", "Thinks ahead")
+    OverlayStyle.PIP -> t("Zeigt auf den Brawler", "Points to the brawler")
 }

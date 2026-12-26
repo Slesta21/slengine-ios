@@ -838,11 +838,13 @@ class LiveOverlayService : Service() {
     }
 
     private fun clearMarks() {
+        hudView?.pip?.locate(emptyMap(), emptyMap())
         gridMarks?.clear()
         countMarks(emptyMap())
     }
 
     private fun hideMarks() {
+        hudView?.pip?.locate(emptyMap(), emptyMap())
         gridMarks?.hide()
         countMarks(emptyMap())
     }
@@ -908,8 +910,12 @@ class LiveOverlayService : Service() {
             seesThrough -> GridShade.DARK
             else -> GridShade.LIGHT
         }
+        val guide = hudView?.pip?.takeIf { settings.overlayStyle == OverlayStyle.PIP }
+        val origin = hudNormRects.firstOrNull()?.takeIf { guide != null && hudView?.isMinimized == false }
+        val hook = guide?.locate(if (origin != null) at else emptyMap(), gridTipsNow, origin != null && origin.x + origin.width < area.x)
         val shown = (gridMarks ?: GridMarks(this, wm, minOf(throughAlpha, 0.8f)).also { gridMarks = it })
-            .show(at, gridTipsNow, base, recordedScreen.first, recordedScreen.second, area, hudNormRects, shade, dividerButton, settings.markStyle)
+            .show(at, gridTipsNow, base, recordedScreen.first, recordedScreen.second, area, hudNormRects, shade, dividerButton, settings.markStyle, hook, origin)
+        if (!shown) guide?.locate(emptyMap(), emptyMap())
         countMarks(if (shown) at.filterKeys { it in gridTipsNow } else emptyMap())
     }
     private var markCount = 0
@@ -925,7 +931,12 @@ class LiveOverlayService : Service() {
             clearMarks()
             return
         }
-        if (lastAnalysis?.isDraftScreen != true || gridTips(s) == gridTipsNow) return
+        if (lastAnalysis?.isDraftScreen != true) return
+        if (gridTips(s) == gridTipsNow) {
+            if (s.settings.overlayStyle == OverlayStyle.PIP) placeMarks()
+            return
+        }
+        if (s.settings.overlayStyle == OverlayStyle.PIP) hideMarks()
         visionHandler?.post { lastAnalysis?.let { markGrid(it, SystemClock.elapsedRealtime()) } }
     }
 
@@ -944,7 +955,7 @@ class LiveOverlayService : Service() {
         }
         val finder = gridFinder ?: GridFinder(assets.open("grid-ref.json").bufferedReader().use { it.readText() }).also { gridFinder = it }
         gridArea = finder.grid(areas, frameBuffer.width, frameBuffer.height)
-        val button = if (state.settings.markDim) finder.dividerButton(frameBuffer, areas) else null
+        val button = if (state.settings.markDim || state.settings.overlayStyle == OverlayStyle.PIP) finder.dividerButton(frameBuffer, areas) else null
         val tips = if (tipsBelong(state.snapshot, tracker.currentMapInfo?.key, analysis.isBanPhase, analysis.isPickPhase)) gridTips(state) else emptyMap()
         val by = frameScroll - foundScroll
         val dx = frameScrollX - foundScrollX
@@ -1216,6 +1227,7 @@ class LiveOverlayService : Service() {
                 OverlayStyle.SOCKEL -> max(0, freeX - m) to freeY
                 OverlayStyle.KARTEN -> max(0, freeX - m) to max(0, freeY - m)
                 OverlayStyle.SPIEL -> 0 to 0
+                OverlayStyle.PIP -> (minOf(s.y * .65f, s.x * .285f) - w).roundToInt().coerceIn(0, freeX) to freeY / 2
             }
         }
         return (hudPrefs.getFloat(posKey("x"), 1f) * freeX).roundToInt().coerceIn(0, freeX) to
@@ -1254,6 +1266,7 @@ class LiveOverlayService : Service() {
             onToggleTapThrough = { SlengineSessionStore.updateSettings { it.copy(tapThrough = !it.tapThrough) } },
             onTouchModeChanged = { applyWindows() }
         )
+        view.pip.onMenuChanged = ::placeMarks
         view.updateState(SlengineSessionStore.state.value)
         val (w, h) = view.desiredSizePx()
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1424,16 +1437,12 @@ class LiveOverlayService : Service() {
             return
         }
         val s = screenSize()
-        val sw = max(1, s.x).toFloat()
-        val sh = max(1, s.y).toFloat()
         lastHudMoveMs = SystemClock.elapsedRealtime()
         mainHandler.removeCallbacks(redrawAfterMove)
         mainHandler.postDelayed(redrawAfterMove, 320L)
         mainHandler.removeCallbacks(logState)
         mainHandler.postDelayed(logState, 2_000L)
-        val next = hudView!!.parts().map { r ->
-            NormRect((p.x + r.left) / sw.toDouble(), (p.y + r.top) / sh.toDouble(), r.width() / sw.toDouble(), r.height() / sh.toDouble())
-        }
+        val next = hudView!!.screenRects(p.x, p.y, s.x, s.y)
         if (next != hudNormRects) clearMarks()
         hudNormRects = next
         refreshNotice()

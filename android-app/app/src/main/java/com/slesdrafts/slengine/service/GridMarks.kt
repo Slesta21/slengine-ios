@@ -124,8 +124,16 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
     private var windows = emptyList<NormRect>()
 
     fun show(marks: Map<String, NormRect>, tips: Map<String, GridTip>, base: WindowManager.LayoutParams,
-             screenW: Int, screenH: Int, area: NormRect, covered: List<NormRect>, shade: GridShade, button: NormRect?, style: MarkStyle): Boolean {
-        val region = shade.bounds(area, screenW, screenH)
+             screenW: Int, screenH: Int, area: NormRect, covered: List<NormRect>, shade: GridShade, button: NormRect?, style: MarkStyle,
+             hook: String? = null, pip: NormRect? = null): Boolean {
+        val grid = shade.bounds(area, screenW, screenH)
+        // Keep the same non-touchable surface even when the target leaves the grid.
+        val region = if (pip == null) grid else {
+            val left = minOf(grid.x, pip.x + pip.width)
+            val cy = pip.y + pip.height * PipGuide.CORD_Y
+            val top = minOf(grid.y, cy - .01)
+            grid.copy(x = left, width = grid.width + grid.x - left, y = top, height = maxOf(grid.y + grid.height, cy + .01) - top)
+        }
         if (surface != region || windows != covered || views.isEmpty()) {
             clear()
             surface = region
@@ -147,7 +155,7 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
                 if (runCatching { wm.addView(v, lp) }.isSuccess) views.add(v)
             }
         }
-        views.forEach { it.update(marks, tips, shade, button, style) }
+        views.forEach { it.update(marks, tips, shade, button, style, hook, pip) }
         return views.isNotEmpty()
     }
 
@@ -170,6 +178,12 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
         private var shade = GridShade.OFF
         private var button: NormRect? = null
         private var style = MarkStyle.BANNER
+        private var hook: String? = null
+        private var pip: NormRect? = null
+        private val cord = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
         private val ranks by lazy { MarkPainter(context) }
         private val cell = RectF()
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -183,13 +197,16 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
         init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
 
         fun update(next: Map<String, NormRect>, suggestions: Map<String, GridTip>, shade: GridShade, button: NormRect? = null,
-                   style: MarkStyle = this.style) {
-            if (marks == next && tips == suggestions && this.shade == shade && this.button == button && this.style == style) return
+                   style: MarkStyle = this.style, hook: String? = null, pip: NormRect? = null) {
+            if (marks == next && tips == suggestions && this.shade == shade && this.button == button && this.style == style &&
+                this.hook == hook && this.pip == pip) return
             marks = next
             tips = suggestions
             this.shade = shade
             this.button = button
             this.style = style
+            this.hook = hook
+            this.pip = pip
             invalidate()
         }
 
@@ -208,12 +225,7 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
                 path.lineTo(shade.divider(area, screenW, bottom - top), bottom)
                 path.close()
                 c.clipPath(path)
-                button?.let { r ->
-                    path.rewind()
-                    path.addOval((r.x * screenW).toFloat(), (r.y * screenH).toFloat(),
-                        ((r.x + r.width) * screenW).toFloat(), ((r.y + r.height) * screenH).toFloat(), Path.Direction.CW)
-                    c.clipOutPath(path)
-                }
+                excludeButton(c)
                 for (r in marks.values) {
                     c.clipOutRect((r.x * screenW).toFloat(), (r.y * screenH).toFloat(),
                         ((r.x + r.width) * screenW).toFloat(), ((r.y + r.height) * screenH).toFloat())
@@ -221,6 +233,16 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
                 c.drawColor(shade.color)
                 c.restore()
             }
+            val target = hook?.let { marks[it] }
+            val origin = pip
+            if (target != null && origin != null) {
+                c.save()
+                excludeButton(c)
+                drawCord(c, origin, target)
+                c.restore()
+            }
+            // Extending the cord surface must not extend the marks into the header.
+            c.clipRect(0f, (area.y * screenH).toFloat(), screenW.toFloat(), ((area.y + area.height) * screenH).toFloat())
             // The best one last: where two marks touch, it lies on top.
             for ((key, r) in marks.entries.sortedByDescending { tips[it.key]?.rank ?: 0 }) {
                 val tip = tips[key] ?: continue
@@ -237,6 +259,80 @@ class GridMarks(private val context: Context, private val wm: WindowManager, pri
                 drawMark(c, tip, (r.height * screenH / scale).toFloat())
                 c.restore()
             }
+            if (target != null && origin != null) {
+                excludeButton(c)
+                drawHook(c, target, if (tips[hook]?.mark == GridMark.BAN) ORANGE else LIME)
+            }
+            c.restore()
+        }
+
+        private fun excludeButton(c: Canvas) {
+            val r = button ?: return
+            path.rewind()
+            path.addOval((r.x * screenW).toFloat(), (r.y * screenH).toFloat(),
+                ((r.x + r.width) * screenW).toFloat(), ((r.y + r.height) * screenH).toFloat(), Path.Direction.CW)
+            c.clipOutPath(path)
+        }
+
+        private fun lane(y: Float, u: Float) = maxOf(y - 3 * u, (area.y * screenH).toFloat() + 2 * u)
+
+        private fun drawCord(c: Canvas, origin: NormRect, target: NormRect) {
+            val start = ((origin.x + origin.width) * screenW).toFloat()
+            val edge = (area.x * screenW).toFloat()
+            if (start >= edge) return
+            val u = (target.width * screenW / 80).toFloat()
+            val x = (target.x * screenW).toFloat()
+            val lane = lane((target.y * screenH).toFloat(), u)
+            val cy = ((origin.y + origin.height * PipGuide.CORD_Y) * screenH).toFloat()
+            // Turn at the divider, not over the team's ban icons.
+            val divider = button?.let { ((it.x + it.width) * screenW).toFloat() + 4 * u } ?: (edge + 6 * u)
+            val turn = minOf(divider, x - 13 * u)
+            val radius = minOf(9 * u, (turn - start) / 2, kotlin.math.abs(lane - cy) / 2).coerceAtLeast(0f)
+            val dy = if (cy < lane) radius else -radius
+            path.rewind()
+            path.moveTo(start, cy)
+            path.lineTo(turn - radius, cy)
+            path.quadTo(turn, cy, turn, cy + dy)
+            path.lineTo(turn, lane - dy)
+            val end = x - 13 * u
+            path.quadTo(turn, lane, minOf(turn + radius, end), lane)
+            path.lineTo(end, lane)
+            cord.style = Paint.Style.STROKE
+            cord.color = INK
+            cord.strokeWidth = 4 * u
+            c.drawPath(path, cord)
+            cord.color = PipGuide.GOLD
+            cord.strokeWidth = 2 * u
+            c.drawPath(path, cord)
+        }
+
+        private fun drawHook(c: Canvas, target: NormRect, color: Int) {
+            val u = (target.width * screenW / 80).toFloat()
+            val x = (target.x * screenW).toFloat()
+            val y = (target.y * screenH).toFloat()
+            c.save()
+            c.translate(x, y)
+            c.scale(u, u)
+            val eye = (lane(y, u) - y) / u
+            cord.style = Paint.Style.FILL
+            cord.color = INK
+            c.drawCircle(0f, 0f, 6f, cord)
+            cord.color = color
+            c.drawCircle(0f, 0f, 4.5f, cord)
+            path.rewind()
+            path.moveTo(-13f, eye)
+            path.cubicTo(-7f, eye, -7f, 7f, 0f, 7f)
+            path.cubicTo(8f, 7f, 10f, -3f, 4f, -6f)
+            cord.style = Paint.Style.STROKE
+            cord.color = INK
+            cord.strokeWidth = 7f
+            c.drawPath(path, cord)
+            c.drawCircle(-13f, eye, 2f, cord)
+            cord.color = PipGuide.GOLD
+            cord.strokeWidth = 4f
+            c.drawPath(path, cord)
+            cord.strokeWidth = 2.5f
+            c.drawCircle(-13f, eye, 2.5f, cord)
             c.restore()
         }
 

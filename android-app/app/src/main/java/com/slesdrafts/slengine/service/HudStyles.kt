@@ -105,6 +105,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         runCatching { ResourcesCompat.getFont(hud.context, id) }.getOrNull() ?: Typeface.create(Typeface.SANS_SERIF, fallback)
     private val heavy = face(R.font.inter_800, Typeface.BOLD)
     private val bold = face(R.font.inter_700, Typeface.BOLD)
+    private val arcade by lazy { face(R.font.lilita_one, Typeface.BOLD) }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -208,6 +209,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
     val wholeScreen get() = style == OverlayStyle.SPIEL
 
     fun size(): Pair<Float, Float> = when (style) {
+        OverlayStyle.PIP -> 154f to 88f
         OverlayStyle.SOCKEL -> 556f to blockH()
         OverlayStyle.INSEL -> 352f to blockH()
         OverlayStyle.FUGE -> 178f to 319f
@@ -227,6 +229,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
 
     /** [w]×[h] = the whole area in dp (only "In game" needs it). */
     fun parts(w: Float, h: Float): List<RectF> = when (style) {
+        OverlayStyle.PIP -> listOf(RectF(0f, 0f, 154f, 88f))
         OverlayStyle.SOCKEL -> blockW().let { listOf(RectF(it, barY(), 556f, blockH()), RectF(0f, 0f, it, blockH())) }
         OverlayStyle.INSEL -> blockW().let { listOf(RectF(it, barY(), 352f, barY() + barH()), RectF(0f, 0f, it, blockH())) }
         OverlayStyle.FUGE -> listOf(RectF(41f, 44f, 178f, 132f), RectF(0f, 0f, 41f, 319f))
@@ -256,6 +259,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         if (menuOpen == open) return
         menuOpen = open
         hud.relayout()
+        if (style == OverlayStyle.PIP) hud.pip.onMenuChanged?.invoke()
         hud.invalidate()
     }
 
@@ -268,6 +272,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         hits.clear()
         menuAt = null
         when (style) {
+            OverlayStyle.PIP -> pip()
             OverlayStyle.SOCKEL, OverlayStyle.INSEL -> block()
             OverlayStyle.FUGE -> rail()
             OverlayStyle.KARTEN -> cards()
@@ -279,6 +284,34 @@ internal class HudStyles(private val hud: FloatingHudView) {
     }
 
     // Small helpers, all in dp.
+
+    private fun pip() {
+        val bounds = RectF(0f, 0f, 154f, 88f)
+        if (menuOpen) return menu(bounds)
+        notice?.let { return drawNotice(bounds, it) }
+        val m = model()
+        val guide = hud.pip
+        if (m.mode == HudModel.Mode.DONE) {
+            box(RectF(0f, 20f, 154f, 68f), 12f, bg)
+            text(m.title, 62f, 44f, 17f, white, Paint.Align.CENTER, 114f)
+            dots(136f, 44f)
+            return
+        }
+        val label = guide.choice?.label(guide.found) ?: m.title
+        val bubble = RectF(2f, 29f, 85f, 59f)
+        val tail = shape("M80 37 L92 44 L80 51 Z")
+        stroke.strokeJoin = Paint.Join.ROUND
+        stroke.strokeWidth = 4f
+        stroke.color = ink
+        c.drawPath(tail, stroke)
+        c.drawRoundRect(bubble, 8f, 8f, stroke)
+        fill.color = white
+        c.drawPath(tail, fill)
+        c.drawRoundRect(bubble, 8f, 8f, fill)
+        text(label, bubble.centerX(), 44f, 15f, ink, Paint.Align.CENTER, 76f, .63f, arcade)
+        dots(43f, 15f)
+        guide.draw(c)
+    }
 
     private fun box(r: RectF, radius: Float, color: Int, border: Int = 0) {
         fill.color = color

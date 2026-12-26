@@ -450,6 +450,13 @@ class MainScreenShotTest {
             tap(look.labelDe, look.labelEn)
             assertEquals(look, s.overlayStyle)
             if (look == OverlayStyle.UEBERTRAGUNG) picture("stil")
+            if (look == OverlayStyle.PIP) {
+                rule.onNodeWithText(if (en) "Mark in the game" else "Im Spiel markieren").assertIsDisplayed()
+                tap("Anzeige", "Display")
+                rule.onNodeWithText("Mix").assertDoesNotExist()
+                rule.onNodeWithText(if (en) "Without names" else "Ohne Namen").assertDoesNotExist()
+                continue
+            }
             tap("Anzeige", "Display")
             tap("Mix", "Mix"); assertTrue(s.overlayFigures && s.overlayMix); tap("Brawler-Farben", "Brawler colors"); assertTrue(s.overlayColors); picture("mix-${look.id}"); tap("Brawler-Farben", "Brawler colors"); tap("3D", "3D"); assertTrue(s.overlayFigures && !s.overlayMix); tap("Ohne Namen", "Without names")
             if (look == OverlayStyle.SOCKEL) picture("anzeige") else settle()

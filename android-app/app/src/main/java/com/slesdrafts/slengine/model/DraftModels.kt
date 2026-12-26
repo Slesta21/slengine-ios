@@ -319,7 +319,8 @@ enum class OverlayStyle(val id: String, val labelDe: String, val labelEn: String
     SOCKEL("sockel", "Sockel", "Dock"),
     FUGE("fuge", "Seitenleiste", "Side rail"),
     SPIEL("spiel", "Im Spiel", "In game"),
-    STRATEGE("stratege", "Stratege", "Strategist");
+    STRATEGE("stratege", "Stratege", "Strategist"),
+    PIP("pip", "Pip", "Pip");
 
     val next get() = entries[(ordinal + 1) % entries.size]
 
