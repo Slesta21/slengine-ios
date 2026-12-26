@@ -1,6 +1,7 @@
 package com.slesdrafts.slengine.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -58,6 +59,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
 import coil.compose.AsyncImage
 import com.slesdrafts.slengine.model.BrawlerCatalog
 import com.slesdrafts.slengine.model.PickGrade
@@ -101,6 +106,7 @@ enum class Glyph(val d: String, val filled: Boolean = false) {
     Link("M9.5 14.5L14.5 9.5M11 7L13 5A4 4 0 0 1 19 11L17 13M13 17L11 19A4 4 0 0 1 5 13L7 11"),
     Globe("M12 4A8 8 0 1 0 12 20A8 8 0 1 0 12 4ZM4 12H20M12 4C8.6 8.4 8.6 15.6 12 20M12 4C15.4 8.4 15.4 15.6 12 20"),
     Help("M12 4A8 8 0 1 0 12 20A8 8 0 1 0 12 4ZM9.6 9.8A2.4 2.4 0 1 1 13.2 11.9C12.3 12.4 12 12.8 12 13.6M12 16.4V16.5"),
+    Bell("M6 16.5V11A6 6 0 0 1 18 11V16.5L19.5 18.5H4.5ZM10 21H14M12 3V5"),
     Ban("M12 4.5A7.5 7.5 0 1 0 12 19.5A7.5 7.5 0 1 0 12 4.5ZM6.8 6.8L17.2 17.2")
 }
 
@@ -169,7 +175,7 @@ private const val S_PATH = "M16.8 6.6H9.6A2.9 2.9 0 0 0 9.6 12.4H14.4A2.9 2.9 0 
 private const val S_SHORT = "M11.9 6.6H9.6A2.9 2.9 0 0 0 9.6 12.4H14.4A2.9 2.9 0 0 1 14.4 18.2H7.2"
 
 @Composable
-private fun SMark(size: Dp, slengine: Boolean) {
+internal fun SMark(size: Dp, slengine: Boolean) {
     val path = remember(slengine) { PathParser().parsePathString(if (slengine) S_SHORT else S_PATH).toPath() }
     Canvas(Modifier.size(size)) {
         scale(this.size.width / 24f, Offset.Zero) {
@@ -179,11 +185,13 @@ private fun SMark(size: Dp, slengine: Boolean) {
     }
 }
 
+internal val LogoColors = listOf(Color(0xFF3ECF8E), Color(0xFF5B9DFF), Color(0xFFA78BFA), Color(0xFFFB923C), Color(0xFFFF6B81), Color(0xFF3ECF8E))
+
 /** Website logo: white S on black with the coloured ring. */
 @Composable
 fun Logo(size: Dp) {
     val shape = RoundedCornerShape(size * 0.28f)
-    val ring = Brush.sweepGradient(listOf(Color(0xFF3ECF8E), Color(0xFF5B9DFF), Color(0xFFA78BFA), Color(0xFFFB923C), Color(0xFFFF6B81), Color(0xFF3ECF8E)))
+    val ring = Brush.sweepGradient(LogoColors)
     Box(Modifier.size(size).clip(shape).background(Color.Black).border(1.6.dp, ring, shape), contentAlignment = Alignment.Center) { SMark(size * 0.72f, false) }
 }
 
@@ -216,13 +224,36 @@ fun Card(modifier: Modifier = Modifier, padding: Dp = 16.dp, gap: Dp = 12.dp, co
     )
 }
 
+/** Open group on the page: no box, only its content and the space around it. */
+@Composable
+fun Section(modifier: Modifier = Modifier, gap: Dp = 12.dp, content: @Composable ColumnScope.() -> Unit) =
+    Column(modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(gap), content = content)
+
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier) =
+    Text(text, fontSize = 22.sp, lineHeight = 26.sp, letterSpacing = (-0.7).sp, fontWeight = FontWeight.Bold, modifier = modifier)
+
+/** Lets a picture reach both edges of the page although the page has a side margin. */
+fun Modifier.bleed(margin: Dp): Modifier = layout { m, c ->
+    val extra = (margin * 2).roundToPx()
+    val p = m.measure(c.copy(minWidth = c.maxWidth + extra, maxWidth = c.maxWidth + extra))
+    layout(c.maxWidth, p.height) { p.place(-extra / 2, 0) }
+}
+
+/** Room the floating bar takes at the end of a page. */
+@Composable
+fun isWide() = LocalConfiguration.current.screenWidthDp >= 900
+
+@Composable
+fun barSpace(): Dp = 96.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
 @Composable
 fun Hairline(modifier: Modifier = Modifier) = Box(modifier.fillMaxWidth().height(1.dp).background(SlesColors.Hairline))
 
 /** Small spaced caps label. */
 @Composable
 fun Caps(text: String, color: Color = SlesColors.TextMuted, modifier: Modifier = Modifier) =
-    Text(text.uppercase(), color = color, fontSize = 11.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+    Text(text, color = color, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
 
 @Composable
 fun ActionButton(

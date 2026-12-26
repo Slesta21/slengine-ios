@@ -12,14 +12,15 @@ class MatchHiding {
     private var goneSince = -1L
     private var back = 0
 
-    /** For every picture that was read; [draft]: a draft on a known map, [complete]: all picks known. True when [hidden] changed. */
-    fun picture(draft: Boolean, complete: Boolean, nowMs: Long, on: Boolean): Boolean {
+    /** For every picture that was read; [draft]: a draft on a known map, [complete]: all picks known, [named]: the map
+     * name was read since the draft came back. A fight can look like a draft, but names no map. True when [hidden] changed. */
+    fun picture(draft: Boolean, complete: Boolean, nowMs: Long, on: Boolean, named: Boolean = true): Boolean {
         val before = hidden
         if (draft && !complete) {
             seen = true
             goneSince = -1L
             // One odd picture in the middle of a fight must not bring it back.
-            if (++back >= 2) hidden = false
+            if (++back >= 2 && named) hidden = false
             return hidden != before
         }
         back = 0

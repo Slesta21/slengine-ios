@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import coil.Coil
 import coil.ImageLoader
 import coil.map.Mapper
+import com.slesdrafts.slengine.service.GridMark
 import com.slesdrafts.slengine.service.Pictures
 import com.slesdrafts.slengine.engine.PickPool
 import com.slesdrafts.slengine.engine.SlengineApiClient
@@ -146,7 +147,7 @@ class HudStylesTest {
         val pic = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         BitmapFactory.decodeFile(System.getenv("SLES_BACKDROP") ?: File(TestAssets.screensDir, screen).path)?.let { Canvas(pic).drawBitmap(it, null, Rect(0, 0, w, h), null) }
         val (x, y) = when (v.state.settings.overlayStyle) {
-            OverlayStyle.INSEL, OverlayStyle.KLASSISCH -> w - bmp.width - 24 to 24
+            OverlayStyle.INSEL, OverlayStyle.KLASSISCH, OverlayStyle.STRATEGE -> w - bmp.width - 24 to 24
             OverlayStyle.FUGE -> 608 to ((h - bmp.height) * .9f).toInt()
             OverlayStyle.KARTEN -> w - bmp.width - 24 to h - bmp.height - 24
             OverlayStyle.SOCKEL -> w - bmp.width - 24 to h - bmp.height
@@ -261,6 +262,11 @@ class HudStylesTest {
     @Test fun chaosRail() = chaos(OverlayStyle.FUGE, 6)
     @Test fun chaosInGame() = chaos(OverlayStyle.SPIEL, 7)
 
+    @Test fun chaosStrategist() = chaos(OverlayStyle.STRATEGE, 8)
+    @Test fun strategist() = all(OverlayStyle.STRATEGE)
+    @Test fun glass() {
+        for (style in OverlayStyle.entries) for (i in listOf(0, 3)) shot("${style.id}-glas-${states[i].first}", view(style, states[i].second.copy(settings = states[i].second.settings.copy(glass = SlengineSettings.MAX_GLASS))))
+    }
     @Test fun broadcast() = all(OverlayStyle.UEBERTRAGUNG)
     @Test fun dock() = all(OverlayStyle.SOCKEL)
     @Test fun island() = all(OverlayStyle.INSEL)
@@ -295,7 +301,7 @@ class HudStylesTest {
     @Test fun languages() {
         SlesLang.load(File("src/main/assets/sprachen.json").readText())
         try {
-            for (code in listOf("tr", "ja")) {
+            for (code in listOf("tr", "ja", "ru")) {
                 SlesLang.set(code)
                 for (style in OverlayStyle.entries.drop(1)) shot("${style.id}-$code", view(style, base(draft(2, 2), "pick", true).let { it.copy(settings = it.settings.withLanguage(code)) }))
             }
@@ -524,4 +530,99 @@ class HudStylesTest {
         v.updateState(states[0].second.let { it.copy(settings = it.settings.copy(overlayStyle = OverlayStyle.SOCKEL)) })
         assertEquals(1f, v.scale)
     }
+
+    /** The marks in the game's grid, placed by the recognition itself. */
+    @Test fun gridMarks() {
+        com.slesdrafts.slengine.vision.TestAssets.loadReferences()
+        val json = File("src/main/assets/grid-ref.json").readText()
+        for ((name, tips) in listOf(
+            "ipad-ban-empty-gemgrab-hardrockmine" to mapOf("GRIFF" to GridMark.BAN, "GALE" to GridMark.BAN, "PAM" to GridMark.BAN),
+            "phone-wide-pick-brawlball-centerstage" to mapOf("MAX" to GridMark.BEST, "LOU" to GridMark.OTHER, "EDGAR" to GridMark.OTHER, "GUS" to GridMark.OTHER)
+        )) {
+            val f = TestAssets.liveFrame("$name.jpg")
+            val a = com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer().analyze(com.slesdrafts.slengine.vision.core.RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) }).areas!!
+            val finder = com.slesdrafts.slengine.vision.GridFinder(json)
+            fun find(frame: com.slesdrafts.slengine.vision.ArgbFrameBuffer) = finder.find(frame, a, tips.keys, emptyList())
+            repeat(3) { find(f) }
+            val found = find(f)
+            assertEquals(name, tips.keys, found.map { it.key }.toSet())
+            val area = finder.grid(a, f.width, f.height)!!
+            for (style in com.slesdrafts.slengine.model.MarkStyle.entries) for (dim in listOf(false, true)) {
+                val what = "$name $style dark=$dim"
+                fun paint(on: Bitmap) {
+                    fun px(r: com.slesdrafts.slengine.vision.core.NormRect) = android.graphics.RectF((r.x * on.width).toFloat(), (r.y * on.height).toFloat(), ((r.x + r.width) * on.width).toFloat(), ((r.y + r.height) * on.height).toFloat())
+                    val scene = com.slesdrafts.slengine.service.MarkScene(found.map { x ->
+                        val i = tips.keys.indexOf(x.key)
+                        com.slesdrafts.slengine.service.MarkAt(x.key, com.slesdrafts.slengine.service.GridTip(tips.getValue(x.key), 1f - i * .3f, i + 1, "+4.6"), px(x.cell))
+                    }, style, if (dim) px(area) else null)
+                    // Like Android does it with the window: draw all of it, then lay it over the game at 80 %.
+                    val c = Canvas(on)
+                    c.saveLayerAlpha(null, 204)
+                    com.slesdrafts.slengine.service.MarkPainter(ctxForMarks()).draw(c, scene)
+                    c.restore()
+                }
+                System.getenv("SLES_SHOTS")?.let { d ->
+                    val big = BitmapFactory.decodeFile(File(TestAssets.screensDir, "$name.jpg").path).copy(Bitmap.Config.ARGB_8888, true)
+                    paint(big)
+                    File(d, "marks-$name-$style-$dim.png").outputStream().use { big.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                }
+                // The recording shows our marks too: they must not hide the brawlers from the next picture.
+                val small = Bitmap.createBitmap(f.pixels, f.width, f.height, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
+                paint(small)
+                val again = com.slesdrafts.slengine.vision.ArgbFrameBuffer().also { it.width = f.width; it.height = f.height; it.pixels = IntArray(f.width * f.height).also { p -> small.getPixels(p, 0, f.width, 0, 0, f.width, f.height) } }
+                val light = com.slesdrafts.slengine.vision.GridLight(found.associate { it.key to it.cell }, if (dim) 1f - .8f * com.slesdrafts.slengine.service.GridMarks.DIM else 1f)
+                val g = com.slesdrafts.slengine.vision.GridFinder(json)
+                repeat(4) { g.find(again, a, tips.keys, emptyList(), 0, light) }
+                assertEquals(what, tips.keys, g.find(again, a, tips.keys, emptyList(), 0, light).map { it.key }.toSet())
+                // The draft itself is read the same way.
+                fun read(b: com.slesdrafts.slengine.vision.ArgbFrameBuffer) = com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer().analyze(com.slesdrafts.slengine.vision.core.RgbaFrame().also { it.copyFromArgb(b.pixels, b.width, b.height) }).toString().replace(Regex("@[0-9a-f]+"), "")
+                assertEquals(what, read(f), read(again))
+            }
+        }
+    }
+
+    /** Every brawler under every mark: one that is lost would make its mark flicker, and another one must never take its place. */
+    @Test fun marksLoseNobody() {
+        com.slesdrafts.slengine.vision.TestAssets.loadReferences()
+        val json = File("src/main/assets/grid-ref.json").readText()
+        val lost = ArrayList<String>()
+        for ((name, names) in com.slesdrafts.slengine.vision.GridFinderTest().visible) {
+            val f = TestAssets.liveFrame("$name.jpg")
+            val a = com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer().analyze(com.slesdrafts.slengine.vision.core.RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) }).areas!!
+            val all = names.split(" ")
+            val finder = com.slesdrafts.slengine.vision.GridFinder(json)
+            repeat(4) { finder.find(f, a, all, emptyList()) }
+            val found = finder.find(f, a, all, emptyList())
+            for (style in com.slesdrafts.slengine.model.MarkStyle.entries) for (mark in GridMark.entries) {
+                val on = Bitmap.createBitmap(f.pixels, f.width, f.height, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
+                val scene = com.slesdrafts.slengine.service.MarkScene(found.map { x -> com.slesdrafts.slengine.service.MarkAt(x.key, com.slesdrafts.slengine.service.GridTip(mark, 1f, if (mark == GridMark.BEST) 1 else 2, "+4.6"),
+                    android.graphics.RectF((x.cell.x * f.width).toFloat(), (x.cell.y * f.height).toFloat(), ((x.cell.x + x.cell.width) * f.width).toFloat(), ((x.cell.y + x.cell.height) * f.height).toFloat())) }, style, null)
+                val c = Canvas(on)
+                c.saveLayerAlpha(null, 204); com.slesdrafts.slengine.service.MarkPainter(ctxForMarks()).draw(c, scene); c.restore()
+                val again = com.slesdrafts.slengine.vision.ArgbFrameBuffer().also { it.width = f.width; it.height = f.height; it.pixels = IntArray(f.width * f.height).also { p -> on.getPixels(p, 0, f.width, 0, 0, f.width, f.height) } }
+                val g = finder.find(again, a, all, emptyList(), 0, com.slesdrafts.slengine.vision.GridLight(found.associate { it.key to it.cell }, 1f)).associateBy { it.key }
+                for (x in found) {
+                    val y = g[x.key]
+                    if (y == null) lost += "$name $style $mark ${x.key}"
+                    else if (Math.abs(y.cell.x - x.cell.x) > x.cell.width * .06 || Math.abs(y.cell.y - x.cell.y) > x.cell.height * .06) lost += "$name $style $mark ${x.key} moved"
+                }
+            }
+        }
+        assertEquals(emptyList<String>(), lost)
+    }
+
+    /** The layer of the marks never lies over our window or over itself: Android would keep the touches from the game. */
+    @Test fun marksLeaveTheWindowOut() {
+        fun r(l: Int, t: Int, right: Int, b: Int) = android.graphics.Rect(l, t, right, b)
+        val area = r(700, 100, 2000, 900)
+        for (windows in listOf(emptyList(), listOf(r(1200, 200, 1600, 500)), listOf(r(600, 0, 900, 300)), listOf(r(0, 0, 300, 90)), listOf(r(1200, 200, 1600, 500), r(1500, 600, 2100, 1000)))) {
+            val parts = com.slesdrafts.slengine.service.GridMarks.freeParts(area, windows)
+            for (y in 100 until 900 step 7) for (x in 700 until 2000 step 7) {
+                val n = if (windows.any { it.contains(x, y) }) 0 else 1
+                assertEquals("$windows at $x,$y", n, parts.count { it.contains(x, y) })
+            }
+        }
+    }
+
+    private fun ctxForMarks() = ApplicationProvider.getApplicationContext<Application>()
 }

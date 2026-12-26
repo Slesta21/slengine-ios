@@ -4,13 +4,13 @@ import android.content.Context
 import org.json.JSONObject
 
 /**
- * App language. German and English are written in the code; the other nine come from `sprachen.json`
+ * App language. German and English are written in the code; the other ten come from `sprachen.json`
  * (English text → translation, `#` = number, `$` = name), the same format as on the website.
  */
 object SlesLang {
     val all = listOf(
         "de" to "Deutsch", "en" to "English", "es" to "Español", "pt" to "Português", "pl" to "Polski", "fr" to "Français",
-        "it" to "Italiano", "uk" to "Українська", "ja" to "日本語", "tr" to "Türkçe", "ar" to "العربية"
+        "it" to "Italiano", "uk" to "Українська", "ru" to "Русский", "ja" to "日本語", "zh" to "简体中文", "tr" to "Türkçe", "ar" to "العربية"
     )
 
     private class Pattern(val regex: Regex, val tokens: String, val target: String)

@@ -120,7 +120,7 @@ class MapOcrRecognizer {
         }
     }
 
-    private fun matchMapFromLines(lines: List<String>, modeHint: String?): MapRecognitionResult? {
+    internal fun matchMapFromLines(lines: List<String>, modeHint: String?): MapRecognitionResult? {
         val maps = MapCatalog.maps
         if (maps.isEmpty()) return null
 
@@ -145,6 +145,8 @@ class MapOcrRecognizer {
                 } else {
                     val dist = levenshtein(norm, target)
                     sim = 1.0 - dist.toDouble() / maxOf(norm.length, target.length).toDouble()
+                    // A name in another language must not become the English map that happens to look most alike.
+                    if (sim < MIN_ALIKE) continue
                 }
                 if (modeHint != null && m.modeKey == modeHint) {
                     sim += 0.07
@@ -153,6 +155,26 @@ class MapOcrRecognizer {
                     bestScore = sim
                     bestMap = m
                     bestText = rawLine
+                }
+            }
+        }
+        for (rawLine in candidates) {
+            val read = foldLetters(rawLine)
+            if (read.length < 4) continue
+            for (m in maps) {
+                if (modeHint != null && m.modeKey != modeHint) continue
+                for (name in localTargets[m.key] ?: continue) {
+                    // A short name ("Ponte") counts only letter by letter, and only in its own mode.
+                    val alike = if (name.length < 6 || read.length < 6) (if (read == name && modeHint != null) 0.98 else 0.0)
+                        else if (read.contains(name)) 0.98
+                        else 1.0 - levenshtein(read, name).toDouble() / maxOf(read.length, name.length)
+                    if (alike < MIN_ALIKE_LOCAL) continue
+                    val score = alike + if (modeHint != null) 0.07 else 0.0
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestMap = m
+                        bestText = rawLine
+                    }
                 }
             }
         }
@@ -211,6 +233,12 @@ class MapOcrRecognizer {
         if (ratio <= 0.008 || ratio >= 0.65) return null
         return Bitmap.createBitmap(out, outW, outH, Bitmap.Config.ARGB_8888)
     }
+
+    /** Capital letters and digits without accents; the recognizer leaves them out now and then. */
+    private fun foldLetters(raw: String): String =
+        Normalizer.normalize(raw.replace('\u0131', 'i').uppercase(java.util.Locale.ROOT), Normalizer.Form.NFD).filter { it in 'A'..'Z' || it in '0'..'9' }
+
+    private val localTargets by lazy { MapCatalog.localNames.mapValues { (_, names) -> names.map(::foldLetters) } }
 
     private fun normalizePlayerText(raw: String): String {
         val folded = Normalizer.normalize(raw, Normalizer.Form.NFD)
@@ -274,5 +302,8 @@ class MapOcrRecognizer {
 
     private companion object {
         const val IDLE_MS = 8_000L
+        const val MIN_ALIKE = 0.68
+        /** Stricter: many of these names differ in one word only ("Mina rocosa", "Miniera minacciosa"). */
+        const val MIN_ALIKE_LOCAL = 0.8
     }
 }

@@ -216,3 +216,8 @@ nach `android-app/app/src/main/assets/` kopieren (gleiche Dateien, nicht neu erz
 - **Durchtippen (24.12., Nutzerwunsch):** `SlengineSettings.tapThrough`. Alle Fenster bekommen `FLAG_NOT_TOUCHABLE` und werden leicht durchsichtig, weil Android 12+ Tipper
   sonst nicht durchlässt (`maximumObscuringOpacityForTouch`, Fenster einer App zählen zusammen → Teile dürfen sich nicht überlappen). Nur `HudLock` (Schloss an der Stelle
   des Menüknopfs) bleibt bedienbar. Bei Verdeckt-Hinweis, offenem Menü und Randlasche ist das Fenster immer bedienbar (`FloatingHudView.locked`).
+- **Offenes Layout wie die neue Website (25.12.):** keine Karten mehr auf den Seiten. `Section` (`ui/Parts.kt`) = Gruppe ohne Kasten, `SectionTitle` = große Überschrift, `bleed` = Bild bis an
+  beide Ränder (Draft-Bühne), `barSpace()` = Platz unter der schwebenden Leiste, an jedes Seitenende. `Card` nur noch im Hinweis vor dem ersten Start.
+- **An Live erinnern (25.12., Nutzerwunsch, standardmäßig aus):** `service/LiveReminderService` fragt alle 2,5 s die Nutzungsdaten von Android (`GameWatch`), ob Brawl Stars vorne ist, und zeigt dann
+  `LiveOffNotice` über dem Spiel, wenn Live aus ist: einmal je Besuch (`ReminderRule`), 10 s lang. Kein Zugriff auf Bildschirm oder Spiel. Braucht „Über anderen Apps einblenden“ und
+  „Nutzungsdatenzugriff“, startet nach Neustart und App-Update von selbst (`LiveReminderStart`). „Live starten“ öffnet den Aufnahme-Dialog und danach wieder das Spiel. Im Emulator-Test noch nicht enthalten.

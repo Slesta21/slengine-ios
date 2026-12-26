@@ -79,6 +79,47 @@ object MapCatalog {
         "PENALTYKICK" to 15000201
     )
 
+    /**
+     * Names in the game set to German, Spanish, French, Italian, Turkish, Portuguese and Polish: from screenshots of the game
+     * and the official patch notes. No guesses: the game translates freely ("Undermine" is "Erzgrube").
+     */
+    val localNames: Map<String, List<String>> = mapOf(
+        "HARDROCKMINE" to listOf("Mysteriöse Mine", "Mina rocosa", "Mine hard-rock", "Miniera Rocciadura", "Taş Madeni", "Mina rochosa", "Hardrockowa kopalnia"),
+        "DEATHCAPTRAP" to listOf("Giftpilzfalle", "Hiedra venenosa", "Piège vénéneux", "Antro velenoso", "Mantar Tuzağı"),
+        "UNDERMINE" to listOf("Erzgrube", "Cueva subterránea", "Tunnel de mine", "Miniera minacciosa", "Alt Maden", "Ilumina", "Podkop"),
+        "CRYSTALARCADE" to listOf("Kristall-Arcade", "Arcade de cristal", "Arcade cristalline", "Sala giochi di cristallo", "Kristal Macerası"),
+        "GEMFORT" to listOf("Juwelenfort", "Fuerte de gemas", "Fort de gemmes", "Fortino delle gemme", "Elmas Kale", "Forte de gemas", "Fort klejnotów"),
+        "DOUBLESWOOSH" to listOf("Doppelhaken", "Brrrum brrrum", "Bruissements", "Arco doppio", "Çifte Tantana", "Arco duplo", "Podwójny szum"),
+        "DUELINGBEETLES" to listOf("Duellkäfer", "Duelo de Escarabajos", "Duel de scarabées", "Distesa degli scarafaggi", "Savaşan Böcekler", "Besouros brigões", "Pojedynki z chrząszczami"),
+        "OPENBUSINESS" to listOf("Tag der offenen Tür", "Negocios locales", "C'est ouvert !", "Campo aperto", "Açık Dükkan", "Aberto", "Godziny otwarcia"),
+        "PARALLELPLAYS" to listOf("Parallele Plays", "Estrategias Paralelas", "Stratégies parallèles", "Giocate parallele", "Yan Yana Oyun", "Jogadas paralelas", "Równoległa gra"),
+        "RINGOFFIRE" to listOf("Feuerring", "Pista Ardiente", "Cercle de feu", "Ring di fuoco", "Ateşten Halka", "Anel de fogo", "Ognisty krąg"),
+        "INTHELIMINAL" to listOf("In der Zwischenzone", "Al límite", "Dans l'espace liminaire", "Spazio liminale", "Eşikte", "No liminar", "Na pograniczu"),
+        "QUICKTRAVEL" to listOf("Schnellreise", "Viaje rápido", "Voyage instantané", "Scorrimento veloce", "Hızlı Yolculuk", "Viagem rápida", "Szybka podróż"),
+        "SAFEZONE" to listOf("Sichere Zone", "Refugio", "Zone sécurisée", "Santuario", "Güvenli Bölge", "Zona segura", "Bezpieczna strefa"),
+        "SAFERZONE" to listOf("Sichere(re) Zone", "Refugio (casi) seguro", "Zone très sécurisée", "Santuario dei santuari", "Güvenli Alan", "Zona de proteção", "Bezpieczniejsza strefa"),
+        "HOTPOTATO" to listOf("Heißes Eisen", "Patata Caliente", "C'est chaud patate", "Battigia ustionante", "Sıcak Patates", "Batata quente", "Gorący ziemniak"),
+        "BRIDGETOOFAR" to listOf("Brückenschlagen", "Aguas Turbulentas", "Pont au loin", "Ponte", "Uzaktaki Köprü", "Ponte inalcançável", "O jeden most za daleko"),
+        "KABOOMCANYON" to listOf("Kabumm-Canyon", "Cañón Explosivo", "Canyon boum-boum", "Canyon Bum Bum", "Bomba Kanyonu", "Ravina kabum", "Wybuchowy kanion"),
+        "PITSTOP" to listOf("Boxenstopp", "Neumáticos Maniáticos", "Arrêt au stand", "Serwis"),
+        "RUSTICARCADE" to listOf("Urige Arcade", "Salón recreativo rústico", "Arcade rustique", "Sala giochi rustica", "Kırsal Macera", "Fliperama rústico", "Rustykalna arkada"),
+        "SNEAKYFIELDS" to listOf("Gewiefte Wiesen", "Campos furtivos", "Champs sournois", "Campetto incolto", "Sinsi Tarla", "Campos ardilosos", "Zdradliwe pola"),
+        "CENTERSTAGE" to listOf("Im Mittelpunkt", "Palco Central", "Milieu de scène", "Stamford Brawl", "Orta Saha", "Centro do palco", "Scena główna"),
+        "PINBALLDREAMS" to listOf("Flipperträume", "Pinball", "Flipper", "Brawlacanã", "Tilt Alanı", "Pintando o pinball", "Pinballowe marzenia"),
+        "TRIPLEDRIBBLE" to listOf("Tripeldribbel", "Triple drible", "Brawl Trafford", "Top Sürme", "Drible triplo", "Potrójny drybling"),
+        "SPIRALINGOUT" to listOf("Spaßspirale", "Efecto envolvente", "Spirale infernale", "Spirale della vittoria", "Kontrolden Çıkış", "Espiralada", "Po spirali"),
+        "SHOOTINGSTAR" to listOf("Shootingstar", "Tiroteo Estelar", "Étoile filante", "Piana delle stelle", "Kayan Yıldız", "Campo de tiro", "Spadająca gwiazda"),
+        "HIDEOUT" to listOf("Unterschlupf", "Escondite", "Cachette secrète", "Nascondiglio", "Sığınak", "Tocaia", "Kryjówka"),
+        "LAYERCAKE" to listOf("Sahnetorte", "Tarta en Capas", "Mille-feuilles", "Arena stratificata", "Katmanlı Kek", "Bolo em camadas", "Przekładaniec"),
+        "DRYSEASON" to listOf("Trockenzeit", "Sequía Sanguinaria", "Saison sèche", "Steppa arida", "Kurak Sezon", "Estação seca", "Susza"),
+        "BELLESROCK" to listOf("Belles Fels", "Roca de Belle", "Rocher de la belle", "Rupe di Belle", "Belle'in Kayaları", "Rocha da Belle", "Skała Belle"),
+        "OUTINTHEOPEN" to listOf("Auf weiter Flur", "A la Intemperie", "À découvert", "Alla luce del sole", "Açıkta", "Descampado", "Na otwartym polu"),
+        "GOLDARMGULCH" to listOf("Goldarm-Schlucht", "Barranco del brazo de oro", "Ravin du bras d'or", "Burrone di Bracciodoro", "Altın Kol Geçidi", "Garganta do braço dourado", "Wąwóz złotorękiego"),
+        "FLARINGPHOENIX" to listOf("Brennender Phönix", "Fénix en llamas", "Phénix flamboyant", "Fenice sfolgorante", "Alevli Anka Kuşu", "Fênix flamejante", "Płonący feniks"),
+        "NEWHORIZONS" to listOf("Neue Horizonte", "Nuevos Horizontes", "Nouveaux horizons", "Nuovi orizzonti", "Yeni Ufuklar", "Novos horizontes", "Nowe horyzonty"),
+        "FLOWINGSPRINGS" to listOf("Sprudelnde Quellen", "Manantial caudaloso", "Sources abondantes", "Sorgente di confine", "Su Pınarı", "Fontes fartas", "Pływające źródła")
+    )
+
     // Last value: games seen, only to tell the played maps from the ones that hardly ever come up.
     val defaultMaps: List<DraftMapInfo> = listOf(
         DraftMapInfo("BELLESROCK", "Belle's Rock", "KNOCKOUT", 20_000),

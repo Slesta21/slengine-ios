@@ -9,7 +9,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -31,8 +30,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -77,6 +78,8 @@ import com.slesdrafts.slengine.model.SlengineEvaluation
 import com.slesdrafts.slengine.model.TeamColor
 import com.slesdrafts.slengine.model.formatPoints
 import com.slesdrafts.slengine.model.teamAccuracy
+import com.slesdrafts.slengine.update.AppUpdate
+import com.slesdrafts.slengine.update.AppUpdater
 
 private data class Slot(val team: TeamColor, val index: Int, val ban: Boolean)
 
@@ -93,20 +96,26 @@ class MainActions(
     val onStopLive: () -> Unit = {},
     val onPickScreenshot: () -> Unit = {},
     val onOpenGame: () -> Unit = {},
-    val onOpenUrl: (String) -> Unit = {}
+    val onOpenUrl: (String) -> Unit = {},
+    val onReminder: (Boolean) -> Unit = {},
+    val onUpdate: () -> Unit = {},
+    val onUpdateLater: () -> Unit = {},
+    val onUpdateSeen: () -> Unit = {}
 )
 
 @Composable
-fun MainScreen(hasOverlayPermission: Boolean, screenshotFeedback: String?, actions: MainActions) {
+fun MainScreen(hasOverlayPermission: Boolean, screenshotFeedback: String?, actions: MainActions, canSeeGame: Boolean) {
     val state by SlengineSessionStore.state.collectAsState()
-    MainContent(state, hasOverlayPermission, screenshotFeedback, actions)
+    MainContent(state, hasOverlayPermission, screenshotFeedback, actions, canSeeGame = canSeeGame)
 }
 
 /** The whole screen for one state, without own data access (also used by the screenshot tests). */
 @Composable
 fun MainContent(
     state: OverlayHudState, hasOverlayPermission: Boolean, screenshotFeedback: String?, actions: MainActions,
-    initialPanel: Panel = Panel.None, initialManual: Boolean = false, initialTab: Tab = Tab.Draft
+    initialPanel: Panel = Panel.None, initialManual: Boolean = false, initialTab: Tab = Tab.Draft,
+    /** Android tells us which app is open: needed for the reminder. */
+    canSeeGame: Boolean = false
 ) {
     val store = SlengineSessionStore
     var tab by rememberSaveable { mutableStateOf(initialTab) }
@@ -114,24 +123,25 @@ fun MainContent(
     var manual by rememberSaveable { mutableStateOf(initialManual) }
     var slot by remember { mutableStateOf<Slot?>(null) }
 
+    val page = rememberGlassSource()
     val snap = state.snapshot
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     Box(Modifier.fillMaxSize().background(SlesColors.Background)) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Header(state, actions) { tab = Tab.Me }
-            Hairline()
-            Box(Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth()) {
+        Column(Modifier.fillMaxSize().glassSource(page).statusBarsPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            val wide = isWide()
+            Box(Modifier.widthIn(max = if (wide) 1180.dp else 720.dp)) { Header(state, actions) { tab = Tab.Me } }
+            Box(Modifier.weight(1f).widthIn(max = if (wide && tab == Tab.Draft) 1180.dp else 720.dp).fillMaxWidth()) {
                 when (tab) {
                     Tab.Draft -> DraftPage(state, hasOverlayPermission, screenshotFeedback, actions, manual, { manual = it }, { panel = Panel.Map }, { tab = Tab.Overlay }) { slot = it }
                     Tab.Overlay -> OverlayPage(state.settings, store::updateSettings)
                     Tab.History -> HistoryPage(state.savedDrafts, { manual = true; store.applyManualDraft(EXAMPLE); tab = Tab.Draft }, { store.openSaved(it); tab = Tab.Draft }, store::deleteSaved)
                     Tab.Me -> MePage(state, store::connectAccount, { store.refreshAccount(onlyIfOld = false) }, store::disconnectAccount, store::updateSettings, { panel = Panel.Favorites }) { panel = Panel.Comfort }
-                    Tab.Settings -> SettingsPage(state, store::updateSettings, actions.onOpenUrl, { tab = Tab.Me }, { tab = Tab.Overlay }) { panel = Panel.Language }
+                    Tab.Settings -> SettingsPage(state, store::updateSettings, actions.onOpenUrl, { tab = Tab.Draft }, hasOverlayPermission && canSeeGame, actions.onReminder, { tab = Tab.Me }, { tab = Tab.Overlay }) { panel = Panel.Language }
                 }
             }
-            if (typing) Spacer(Modifier.height(0.dp)) else BottomBar(tab) { tab = it }
         }
+        if (!typing) BottomBar(tab, page, state.settings.reduceMotion, Modifier.align(Alignment.BottomCenter)) { tab = it }
         if (tab != Tab.Draft) BackHandler { tab = Tab.Draft }
 
         val close = { panel = Panel.None }
@@ -148,6 +158,10 @@ fun MainContent(
             }
             Panel.Comfort -> ChooseBrawlersSheet(t("Komfort-Brawler", "Comfort brawlers"), state.comfortKeys, emptySet(), store::toggleComfort, null, null, close)
         }
+
+        // Not over a draft: whoever is in one sees it afterwards.
+        val drafting = snap != null && (snap.totalPicks > 0 || snap.bans.isNotEmpty())
+        state.update?.let { if (it.popup && !state.isLiveActive && !drafting) UpdateWindow(it, !state.settings.reduceMotion, actions) }
 
         val s = slot
         if (s != null && snap != null) {
@@ -180,15 +194,20 @@ private fun DraftPage(
     val finished = snap != null && snap.totalPicks >= 6
     fun startManual() { setManual(true); store.setBanPhase(true) }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 14.dp, 12.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val space = barSpace()
+    val gap = Arrangement.spacedBy(12.dp)
+    fun LazyListScope.intro(): Boolean {
         if (snap == null || (!hasDraft && !manual)) {
             if (state.isLiveActive) item("wait") { LiveWaiting(state, actions) }
             else item("start") { StartHero(state, hasOverlayPermission, feedback, actions, ::startManual) }
-            item("look") { OverlayRow(state.settings, onOverlay) }
-            state.updateUrl?.let { url -> item("update") { UpdateRow(state.updateName, url, actions.onOpenUrl) } }
+            if (!state.isLiveActive) state.update?.takeIf { !it.popup && it.step != AppUpdate.Step.DONE }?.let { u -> item("update") { UpdateCard(u, actions) } }
             if (!state.isLiveActive) item("example") { Example { setManual(true); store.applyManualDraft(EXAMPLE) } }
-            return@LazyColumn
+            item("look") { Box(Modifier.padding(top = 8.dp)) { OverlayRow(state.settings, onOverlay) } }
+            return true
         }
+        return false
+    }
+    fun LazyListScope.stage(snap: DraftSnapshot) {
         item("tools") {
             DraftTools(state, onNew = { store.resetDraft(); if (!state.isLiveActive) startManual() }) { setManual(false); query = ""; store.resetDraft() }
         }
@@ -202,21 +221,23 @@ private fun DraftPage(
                 if (!finished) TurnLine(state, snap, eval)
             }
         }
+    }
+    fun LazyListScope.advice(snap: DraftSnapshot) {
         if (finished) {
-            if (eval != null) item("result") { Card(padding = 16.dp) { SetResult(eval, state) } }
+            if (eval != null) item("result") { Section(Modifier.padding(vertical = 8.dp)) { SetResult(eval, state) } }
             item("buttons") { FinishButtons(snap, eval) { store.resetDraft(); if (!state.isLiveActive) startManual() } }
             if (state.pickHistory.isNotEmpty()) item("report") { ReportCard(state.pickHistory) }
-            if (eval?.matchups?.cells?.isNotEmpty() == true) item("duels") { Card(padding = 14.dp) { Matchups(eval, snap) } }
-            return@LazyColumn
+            if (eval?.matchups?.cells?.isNotEmpty() == true) item("duels") { Section(Modifier.padding(top = 12.dp)) { Matchups(eval, snap) } }
+            return
         }
         if (eval != null) item("tips") { Suggestions(state, snap, eval) }
-        if (state.isLiveActive) return@LazyColumn
+        if (state.isLiveActive) return
         val used = (snap.bluePicks + snap.redPicks + snap.bans).map(BrawlerCatalog::canonicalKey).toSet()
         val banTurn = snap.phase == DraftPhase.BAN && snap.totalPicks == 0
         val chance = eval?.picks.orEmpty().associate { it.key to it.winPercent }
         val rank = eval?.picks.orEmpty().withIndex().associate { (i, p) -> p.key to i }
         item("search") {
-            Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val n = if (banTurn) "Ban ${snap.bans.size + 1}" else "Pick ${snap.totalPicks + 1}"
                     SearchField(query, "$n · " + t("Brawler suchen", "Search brawler"), Modifier.weight(1f)) { query = it }
@@ -238,6 +259,22 @@ private fun DraftPage(
                 repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
+    }
+    // On a wide screen the draft stays in view while the suggestions scroll next to it.
+    if (isWide() && snap != null && (hasDraft || manual)) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(36.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, space), verticalArrangement = gap) { stage(snap) }
+        LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, space), verticalArrangement = gap) { advice(snap) }
+    }
+    else if (isWide()) Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 24.dp, bottom = space), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
+        Column(Modifier.weight(0.85f)) {
+            if (state.isLiveActive) LiveWaiting(state, actions) else StartHero(state, hasOverlayPermission, feedback, actions, ::startManual)
+            if (!state.isLiveActive) state.update?.takeIf { !it.popup && it.step != AppUpdate.Step.DONE }?.let { UpdateCard(it, actions) }
+            Box(Modifier.padding(top = 20.dp)) { OverlayRow(state.settings, onOverlay) }
+        }
+        if (!state.isLiveActive) Box(Modifier.weight(1f)) { Example { setManual(true); store.applyManualDraft(EXAMPLE) } }
+    }
+    else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, space), verticalArrangement = gap) {
+        if (!intro() && snap != null) { stage(snap); advice(snap) }
     }
 }
 
@@ -298,51 +335,24 @@ private fun Header(state: OverlayHudState, actions: MainActions, openMe: () -> U
     }
 }
 
-/** Same bar as on the mobile website. */
-@Composable
-private fun BottomBar(tab: Tab, onSelect: (Tab) -> Unit) {
-    Column(Modifier.fillMaxWidth().background(SlesColors.Surface).navigationBarsPadding()) {
-        Hairline()
-        Row(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 6.dp)) {
-            for (x in Tab.entries.filter { it.inBar }) {
-                val on = x == tab || (tab == Tab.Me && x == Tab.Settings)
-                val (icon, label) = when (x) {
-                    Tab.Draft -> Glyph.Swords to t("Draften", "Draft")
-                    Tab.Overlay -> Glyph.Layers to t("Overlay", "Overlay")
-                    Tab.History -> Glyph.History to t("Verlauf", "History")
-                    Tab.Me -> Glyph.Person to t("Ich", "Me")
-                    Tab.Settings -> Glyph.Sliders to t("Einstellungen", "Settings")
-                }
-                Column(
-                    Modifier.weight(1f).selectable(on, role = Role.Tab) { onSelect(x) }.padding(top = 7.dp, bottom = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Box(Modifier.size(50.dp, 30.dp).clip(CircleShape).background(if (on) Color(0xFF2A2A2A) else Color.Transparent), contentAlignment = Alignment.Center) {
-                        GlyphIcon(icon, 20.dp, if (on) SlesColors.TextPrimary else SlesColors.TextSecondary)
-                    }
-                    Text(label, color = if (on) SlesColors.TextPrimary else SlesColors.TextSecondary, fontSize = 11.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun StartHero(state: OverlayHudState, hasPermission: Boolean, feedback: String?, actions: MainActions, onManual: () -> Unit) {
-    Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(t("Dein Draft.\nLive gelesen.", "Your draft.\nRead live."), fontSize = 44.sp, lineHeight = 47.sp, letterSpacing = (-2).sp, fontWeight = FontWeight.Bold)
+    Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 26.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        val small = LocalConfiguration.current.screenWidthDp < 360
+        Text(t("Live-Draft", "Live draft"), fontSize = if (small) 42.sp else 54.sp, lineHeight = if (small) 44.sp else 54.sp, letterSpacing = if (small) (-1.8).sp else (-2.8).sp, fontWeight = FontWeight.Bold)
         Text(
-            t("Die Slengine liest mit und zeigt dir über dem Spiel den besten Pick.", "Slengine reads along and shows you the best pick on top of the game."),
+            t("Zeigt dir über dem Spiel den besten Pick.", "Shows the best pick on top of the game."),
             color = SlesColors.TextSecondary, fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.padding(bottom = 6.dp)
         )
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 66.dp).clip(RoundedCornerShape(18.dp)).background(SlesColors.TextPrimary)
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(CircleShape).background(SlesColors.TextPrimary)
                 .clickable { if (hasPermission) actions.onStartLive() else actions.onRequestOverlayPermission() }.padding(horizontal = 24.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             GlyphIcon(Glyph.Play, 24.dp, Color.Black)
             Text(t("Live starten", "Start live"), color = Color.Black, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
         }
+        EnglishTip()
         if (!hasPermission) Text(
             t("Beim ersten Mal fragt Android nach „Über anderen Apps einblenden“.", "The first time, Android asks for “Display over other apps”."),
             color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp
@@ -355,16 +365,23 @@ private fun StartHero(state: OverlayHudState, hasPermission: Boolean, feedback: 
     }
 }
 
+/** The game shows map names in its own language; Slengine knows the English ones. */
+@Composable
+private fun EnglishTip() = Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    GlyphIcon(Glyph.Globe, 20.dp, SlesColors.TextPrimary)
+    Text(t("Stell Brawl Stars auf Englisch, sonst erkennt die Slengine manche Maps nicht.", "Set Brawl Stars to English, otherwise Slengine misses some maps."), fontSize = 14.sp, lineHeight = 19.sp)
+}
+
 /** Live is running, no draft on the screen yet. */
 @Composable
 private fun LiveWaiting(state: OverlayHudState, actions: MainActions) {
     Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SlengineMark(52.dp)
-        Text(t("Live läuft.\nAb ins Spiel.", "Live is on.\nOpen the game."), fontSize = 40.sp, lineHeight = 43.sp, letterSpacing = (-1.8).sp, fontWeight = FontWeight.Bold)
+        Text(t("Live läuft", "Live is on"), fontSize = 40.sp, lineHeight = 43.sp, letterSpacing = (-1.8).sp, fontWeight = FontWeight.Bold)
         Text(
             t("Sobald der Draft beginnt, zeigt das schwebende Fenster den besten Pick.", "As soon as the draft starts, the floating window shows the best pick."),
             color = SlesColors.TextSecondary, fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.padding(bottom = 6.dp)
         )
+        EnglishTip()
         ActionButton(t("Brawl Stars öffnen", "Open Brawl Stars"), Modifier.fillMaxWidth(), Glyph.Play, primary = true, height = 58.dp, onClick = actions.onOpenGame)
         ActionButton(t("Live stoppen", "Stop live"), Modifier.fillMaxWidth(), Glyph.Stop, onClick = actions.onStopLive)
         Feedback(state, null)
@@ -379,22 +396,64 @@ private val EXAMPLE = DraftSnapshot(
 /** A real position to try out; tapping opens it with the Slengine's numbers. */
 @Composable
 private fun Example(onOpen: () -> Unit) {
-    Box(Modifier.clip(RoundedCornerShape(20.dp)).clickable(onClickLabel = t("Beispiel öffnen", "Open example"), onClick = onOpen)) {
+    Box(Modifier.clickable(onClickLabel = t("Beispiel öffnen", "Open example"), onClick = onOpen)) {
         DraftStage(EXAMPLE, StageChance(null), emptyList(), badge = t("Beispiel testen", "Try example"))
     }
 }
 
+internal val AppUpdate.label get() = name + if (megabytes > 0) " · $megabytes MB" else ""
+
 @Composable
-private fun UpdateRow(name: String?, url: String, open: (String) -> Unit) {
-    Card(Modifier.clickable { open(url) }, padding = 14.dp) {
+internal fun updateText(u: AppUpdate): String {
+    return when (u.step) {
+        AppUpdate.Step.LOADING -> t("Wird geladen … ${u.percent} %", "Downloading … ${u.percent}%")
+        AppUpdate.Step.DONE -> t("Viel Spaß beim Draften.", "Have fun drafting.")
+        AppUpdate.Step.INSTALLING -> t("Wird installiert. Die App schließt sich dabei kurz.", "Installing. The app closes for a moment.")
+        AppUpdate.Step.RIGHT -> t("Android fragt nur einmal: Schalte auf der nächsten Seite den Schalter bei Slengine ein und geh zurück.", "Android asks only once: turn on the switch for Slengine on the next page, then go back.")
+        AppUpdate.Step.OFFER -> when (u.problem) {
+            null -> if (u.ready) t("Schon geladen. Ein Tipp genügt.", "Already loaded. One tap is enough.") else t("Einmal tippen, den Rest macht die App.", "One tap, the app does the rest.")
+            AppUpdate.Problem.NET -> t("Keine Verbindung. Versuch es noch einmal.", "No connection. Try again.")
+            AppUpdate.Problem.SPACE -> t("Zu wenig Speicher. Mach etwa 100 MB frei.", "Not enough storage. Free up about 100 MB.")
+            AppUpdate.Problem.DAMAGED -> t("Der Download war unvollständig. Versuch es noch einmal.", "The download was incomplete. Try again.")
+            AppUpdate.Problem.BLOCKED -> t("Dein Handy hat die Installation blockiert.", "Your phone blocked the installation.")
+            AppUpdate.Problem.OTHER -> t("Das hat nicht geklappt.", "That did not work.")
+        }
+    }
+}
+
+@Composable
+private fun UpdateBar(percent: Int) = Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(SlesColors.HairlineStrong)) {
+    Box(Modifier.fillMaxWidth(percent / 100f).fillMaxHeight().background(SlesColors.TextPrimary))
+}
+
+/** The old way stays for phones that do not let the app install. */
+@Composable
+internal fun UpdateByHand(u: AppUpdate, actions: MainActions) {
+    if (!u.busy && (u.problem != null || u.step == AppUpdate.Step.RIGHT)) Text(
+        t("Lieber im Browser laden", "Download in the browser instead"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.clickable { actions.onOpenUrl(AppUpdater.APK) }.padding(vertical = 6.dp)
+    )
+}
+
+/** A newer version of the app: one tap, the rest happens by itself. Never while Live runs, the app ends for it. */
+@Composable
+private fun UpdateCard(u: AppUpdate, actions: MainActions) {
+    val text = updateText(u)
+    Section(Modifier.padding(vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GlyphIcon(Glyph.Download, 20.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(t("Neue Version da", "New version available"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text(name.orEmpty(), color = SlesColors.TextSecondary, fontSize = 13.sp)
+                Text(u.label, color = SlesColors.TextSecondary, fontSize = 13.sp)
             }
-            Text(t("Laden", "Download"), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            if (!u.busy) ActionButton(
+                if (u.step == AppUpdate.Step.RIGHT) t("Weiter", "Continue") else if (u.problem != null) t("Nochmal", "Try again") else t("Aktualisieren", "Update"),
+                primary = true, height = 44.dp, onClick = actions.onUpdate
+            )
         }
+        Text(text, color = if (u.problem != null || u.step == AppUpdate.Step.RIGHT) SlesColors.TextPrimary else SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 19.sp)
+        if (u.step == AppUpdate.Step.LOADING) UpdateBar(u.percent)
+        UpdateByHand(u, actions)
     }
 }
 
@@ -412,8 +471,7 @@ private fun Feedback(state: OverlayHudState, feedback: String?) {
 private fun DraftTools(state: OverlayHudState, onNew: () -> Unit, onClose: () -> Unit) {
     val live = state.isLiveActive
     Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        if (LocalConfiguration.current.screenWidthDp < 360) Spacer(Modifier.weight(1f))
-        else Text(if (live) "Live" else t("Von Hand", "Manual"), fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(if (live) "Live" else t("Von Hand", "Manual"), fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.9).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (!live) SquareButton(Glyph.Undo, t("Rückgängig", "Undo")) { SlengineSessionStore.undo() }
         SquareButton(Glyph.Plus, t("Neuer Draft", "New draft"), onClick = onNew)
         if (!live) SquareButton(Glyph.Close, t("Schließen", "Close"), onClick = onClose)
@@ -430,8 +488,8 @@ private fun TurnLine(state: OverlayHudState, snap: DraftSnapshot, eval: Slengine
     Row(Modifier.padding(horizontal = 4.dp).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                if (banTurn) "Ban ${minOf(6, snap.bans.size + 1)}/6" else "Pick ${snap.totalPicks + 1}/6",
-                color = if (banTurn) SlesColors.TextPrimary else if (turn == TeamColor.RED) SlesColors.Red else SlesColors.Blue, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1
+                if (banTurn) "Ban ${minOf(6, snap.bans.size + 1)}/6".let { t(it, it) } else "Pick ${snap.totalPicks + 1}/6".let { t(it, it) },
+                color = if (banTurn) SlesColors.TextPrimary else if (turn == TeamColor.RED) SlesColors.Red else SlesColors.Blue, fontSize = 22.sp, letterSpacing = (-0.6).sp, fontWeight = FontWeight.Bold, maxLines = 1
             )
             Text(
                 if (state.isEvaluating) t("Rechnet …", "Calculating …") else if (banTurn) t("Bans eintragen", "Enter bans") else if (turn == TeamColor.RED) t("Gegner dran", "Enemy turn") else t("Ihr seid dran", "Your turn"),
@@ -464,7 +522,7 @@ private fun WinCurve(history: List<PickHistoryEntry>, forecast: Double?) {
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
             )
             pts.forEachIndexed { i, p ->
-                drawCircle(SlesColors.Surface, 5.dp.toPx(), Offset(x(i + 1), y(vals[i + 1])))
+                drawCircle(SlesColors.Background, 5.dp.toPx(), Offset(x(i + 1), y(vals[i + 1])))
                 drawCircle(Color(p.grade.colorHex), 3.6.dp.toPx(), Offset(x(i + 1), y(vals[i + 1])))
             }
         }
@@ -490,14 +548,14 @@ private fun SetResult(eval: SlengineEvaluation, state: OverlayHudState) {
             buildAnnotatedString {
                 append("$verdict · ${if (en) L("most likely") else "am ehesten"} ")
                 withStyle(SpanStyle(color = if (top < 2) SlesColors.Blue else SlesColors.Red, fontWeight = FontWeight.Bold)) { append(Bo3.LABELS[top]) }
-            }, color = SlesColors.TextSecondary, fontSize = 15.sp, modifier = Modifier.align(Alignment.CenterHorizontally)
+            }, fontSize = 22.sp, lineHeight = 27.sp, letterSpacing = (-0.7).sp, fontWeight = FontWeight.Bold
         )
         val stakes = state.eloEstimate?.stakes?.takeIf { it.size == 4 }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
             val colors = listOf(SlesColors.Blue, Color(0xFF3A5F96), Color(0xFF96404E), SlesColors.Red)
             for (i in 0..3) Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("${probs[i]} %", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Box(Modifier.fillMaxWidth().height((90f * probs[i] / probs.max()).coerceAtLeast(4f).dp).clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)).background(colors[i]))
+                Box(Modifier.fillMaxWidth().height((120f * probs[i] / probs.max()).coerceAtLeast(4f).dp).clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)).background(colors[i]))
                 Text(Bo3.LABELS[i], color = if (i == top) SlesColors.TextPrimary else SlesColors.TextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 if (stakes != null) Text(signed(stakes[i]), color = signColor(stakes[i].toDouble()), fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
@@ -534,10 +592,10 @@ private fun Suggestions(state: OverlayHudState, snap: DraftSnapshot, eval: Sleng
     val best = eval.picks.firstOrNull()
     // In a live draft the screen decides what is picked, not a tap here.
     fun tap(p: PickRecommendation): (() -> Unit)? = if (state.isLiveActive) null else { -> applyPick(snap, p) }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
         val hasFilters = state.account?.ownedP11Keys?.isNotEmpty() == true || state.settings.favoriteBrawlerKeys.isNotEmpty()
         if (hasFilters && snap.phase != DraftPhase.BAN) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (state.account?.ownedP11Keys?.isNotEmpty() == true) Pill("Power 11", state.settings.onlyPower11) { SlengineSessionStore.updateSettings { it.copy(onlyPower11 = !it.onlyPower11) } }
+            if (state.account?.ownedP11Keys?.isNotEmpty() == true) Pill(t("Power 11", "Power 11"), state.settings.onlyPower11) { SlengineSessionStore.updateSettings { it.copy(onlyPower11 = !it.onlyPower11) } }
             if (state.settings.favoriteBrawlerKeys.isNotEmpty()) Pill(t("Favoriten", "Favorites"), state.settings.onlyFavorites) { SlengineSessionStore.updateSettings { it.copy(onlyFavorites = !it.onlyFavorites) } }
         }
         if (best == null) {
@@ -551,9 +609,9 @@ private fun Suggestions(state: OverlayHudState, snap: DraftSnapshot, eval: Sleng
         val before = teamChance(eval)
         BestMove(best, before, eval, snap, tap(best))
         val more = eval.picks.drop(1).take(5)
-        if (more.isNotEmpty()) Card(padding = 14.dp, gap = 0.dp) {
-            Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(t("Weitere Picks", "More picks"), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+        if (more.isNotEmpty()) Section(gap = 0.dp) {
+            Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SectionTitle(t("Weitere Picks", "More picks"))
                 Text(t("Abstand zum besten Pick", "Gap to the best pick"), color = SlesColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             more.forEachIndexed { i, p ->
@@ -561,7 +619,7 @@ private fun Suggestions(state: OverlayHudState, snap: DraftSnapshot, eval: Sleng
                 PickRow(i + 2, p, before, eval, tap(p))
             }
         }
-        if (eval.matchups?.cells?.isNotEmpty() == true) Card(padding = 14.dp) { Matchups(eval, snap) }
+        if (eval.matchups?.cells?.isNotEmpty() == true) Section { Matchups(eval, snap) }
     }
 }
 
@@ -578,7 +636,7 @@ private fun Next(p: PickRecommendation, eval: SlengineEvaluation, size: Int) {
 private fun Portraits(p: PickRecommendation, size: Int, corner: Int) {
     Row(horizontalArrangement = Arrangement.spacedBy((-size / 5).dp)) {
         BrawlerPortrait(p.key, size = size.dp, corner = corner.dp)
-        p.partnerKey?.let { BrawlerPortrait(it, size = size.dp, corner = corner.dp, borderColor = SlesColors.Surface, borderWidth = 2.dp) }
+        p.partnerKey?.let { BrawlerPortrait(it, size = size.dp, corner = corner.dp, borderColor = SlesColors.Background, borderWidth = 2.dp) }
     }
 }
 
@@ -589,25 +647,19 @@ private fun title(p: PickRecommendation) = if (p.partnerName != null) "${p.displ
 private fun BestMove(p: PickRecommendation, before: Double, eval: SlengineEvaluation, snap: DraftSnapshot, onClick: (() -> Unit)?) {
     val en = LocalEnglish.current
     val gain = p.shownChance - before
-    val shape = RoundedCornerShape(20.dp)
     val double = p.partnerKey != null
-    Column(Modifier.fillMaxWidth().clip(shape).background(SlesColors.SurfaceElevated).border(1.dp, Color(0xFF343437), shape).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)) {
-        Row(Modifier.fillMaxWidth().height(134.dp).padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.width(if (double) 154.dp else 126.dp).fillMaxHeight().clipToBounds(), horizontalArrangement = Arrangement.Center) {
-                BrawlerFigure(p.key, Modifier.weight(1f).fillMaxHeight().padding(top = 8.dp), if (double) 0.145f else 0.17f, 126.dp)
-                p.partnerKey?.let { BrawlerFigure(it, Modifier.weight(1f).fillMaxHeight().padding(top = 8.dp), 0.145f, 126.dp) }
+    Column(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)) {
+        Row(Modifier.fillMaxWidth().height(212.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.weight(if (double) 1.15f else 0.85f).fillMaxHeight(), horizontalArrangement = Arrangement.Center) {
+                BrawlerFigure(p.key, Modifier.weight(1f).fillMaxHeight(), if (double) 0.17f else 0.27f, 200.dp)
+                p.partnerKey?.let { BrawlerFigure(it, Modifier.weight(1f).fillMaxHeight(), 0.17f, 200.dp) }
             }
-            Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GlyphIcon(Glyph.Crown, 13.dp, SlesColors.Yellow)
-                    Caps(if (eval.activeTeam == TeamColor.RED) t("Gegner", "Enemy") else eval.pool?.takeIf { !eval.poolMissed }?.let { p -> if (p.power11 && p.favorites) t("Favorit mit P11", "Favorite with P11") else if (p.favorites) t("Dein Favorit", "Your favorite") else t("Dein Power 11", "Your Power 11") } ?: t("Bester Zug", "Best move"), SlesColors.TextSecondary)
-                }
-                Text(title(p), fontSize = if (double) 17.sp else 22.sp, lineHeight = if (double) 20.sp else 25.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                p.reasons.firstOrNull()?.let { Text(it, color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-            }
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(formatPoints(gain, en), color = signColor(gain), fontSize = 32.sp, letterSpacing = (-1.4).sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                Text((if (en) L("to ") else "auf ") + "${p.winPercent} %", color = SlesColors.TextSecondary, fontSize = 13.sp, maxLines = 1)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Caps(if (eval.activeTeam == TeamColor.RED) t("Gegner", "Enemy") else eval.pool?.takeIf { !eval.poolMissed }?.let { p -> if (p.power11 && p.favorites) t("Favorit mit P11", "Favorite with P11") else if (p.favorites) t("Dein Favorit", "Your favorite") else t("Dein Power 11", "Your Power 11") } ?: t("Bester Zug", "Best move"), SlesColors.TextSecondary)
+                Text(title(p), fontSize = if (double) 21.sp else 32.sp, lineHeight = if (double) 24.sp else 34.sp, fontWeight = FontWeight.Bold, letterSpacing = if (double) (-0.7).sp else (-1.4).sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                p.reasons.firstOrNull()?.let { Text(it, color = SlesColors.TextSecondary, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                Text(formatPoints(gain, en), color = signColor(gain), fontSize = 46.sp, lineHeight = 50.sp, letterSpacing = (-2.4).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text((if (en) L("to ") else "auf ") + "${p.winPercent} %", color = SlesColors.TextSecondary, fontSize = 14.sp, maxLines = 1)
             }
         }
         val notes = buildList {
@@ -620,7 +672,7 @@ private fun BestMove(p: PickRecommendation, before: Double, eval: SlengineEvalua
             val red = eval.activeTeam == TeamColor.RED
             val other = if (red) SlesColors.Blue else SlesColors.Red
             FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (p.replies.isNotEmpty()) FooterPart {
@@ -638,7 +690,7 @@ private fun BestMove(p: PickRecommendation, before: Double, eval: SlengineEvalua
         }
         if (notes.isNotEmpty()) {
             Hairline()
-            Text(notes.joinToString("\n"), color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            Text(notes.joinToString("\n"), color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp))
         }
     }
 }
@@ -649,38 +701,43 @@ private fun FooterPart(content: @Composable RowScope.() -> Unit) =
 
 @Composable
 private fun PickRow(n: Int, p: PickRecommendation, before: Double, eval: SlengineEvaluation, onClick: (() -> Unit)?) {
-    val gain = com.slesdrafts.slengine.model.pointsOf(eval.picks, p, before)
+    val gain = com.slesdrafts.slengine.model.pointsOf(p, before)
     Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("$n", color = SlesColors.TextMuted, fontSize = 12.sp, modifier = Modifier.width(12.dp))
         Portraits(p, 40, 12)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title(p), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            p.reasons.firstOrNull()?.let { Text(it, color = SlesColors.TextMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Text(title(p), fontSize = 16.sp, lineHeight = 19.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            p.reasons.firstOrNull()?.let { Text(it, color = SlesColors.TextSecondary, fontSize = 12.5.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         }
         Next(p, eval, 24)
-        Text(formatPoints(gain, LocalEnglish.current), color = if (gain <= -0.03) SlesColors.Red else SlesColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text(formatPoints(gain, LocalEnglish.current), color = if (gain <= -0.03) SlesColors.Red else SlesColors.TextPrimary, fontSize = 19.sp, letterSpacing = (-0.5).sp, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
 private fun BanTips(eval: SlengineEvaluation, canPlace: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(t("Gute Bans", "Good bans"), color = SlesColors.TextSecondary, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
-        eval.bans.take(6).chunked(3).forEach { row ->
-            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val tips = eval.bans.take(6)
+    // The same reason under every brawler says it once, next to the title.
+    val shared = tips.first().reason.takeIf { r -> r.isNotBlank() && tips.all { it.reason == r } }
+    val columns = if (tips.size == 4) 4 else 3
+    Section(gap = 14.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            SectionTitle(t("Gute Bans", "Good bans"))
+            if (shared != null) Text(shared, color = SlesColors.TextSecondary, fontSize = 13.sp)
+        }
+        tips.chunked(columns).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { b ->
-                    val shape = RoundedCornerShape(16.dp)
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().clip(shape).background(SlesColors.Surface).border(1.dp, SlesColors.Hairline, shape)
-                            .then(if (canPlace) Modifier.clickable { SlengineSessionStore.placeNext(b.key, true) } else Modifier).padding(bottom = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)
+                        Modifier.weight(1f).then(if (canPlace) Modifier.clickable { SlengineSessionStore.placeNext(b.key, true) } else Modifier),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        BrawlerFigure(b.key, Modifier.fillMaxWidth().height(100.dp).clipToBounds(), 0.12f, 94.dp)
-                        Text(b.displayName, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 6.dp))
-                        Text(b.reason, color = SlesColors.TextSecondary, fontSize = 11.5.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 6.dp))
+                        BrawlerFigure(b.key, Modifier.fillMaxWidth().height(116.dp).clipToBounds(), if (columns == 4) 0.115f else 0.14f, 112.dp)
+                        Text(b.displayName, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        if (shared == null) Text(b.reason, color = SlesColors.TextSecondary, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                     }
                 }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -693,19 +750,19 @@ private fun Matchups(eval: SlengineEvaluation, snap: DraftSnapshot) {
     val narrow = LocalConfiguration.current.screenWidthDp < 360
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Matchups", fontWeight = FontWeight.Bold)
+            SectionTitle(t("Matchups", "Matchups"))
             Text(t("Punkte je Duell", "Points per duel"), color = SlesColors.TextMuted, fontSize = 12.5.sp)
         }
         for (own in snap.bluePicks.map(BrawlerCatalog::canonicalKey)) {
             val row = cells.filter { it.blueKey == own }
             if (row.isEmpty()) continue
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                BrawlerPortrait(own, size = 32.dp, corner = 10.dp)
+                BrawlerPortrait(own, size = 38.dp, corner = 12.dp)
                 for (c in row) Row(
-                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).border(1.dp, SlesColors.Hairline, RoundedCornerShape(10.dp)).padding(if (narrow) 2.dp else 3.dp),
+                    Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
                 ) {
-                    BrawlerPortrait(c.redKey, size = if (narrow) 18.dp else 22.dp, corner = 7.dp)
+                    BrawlerPortrait(c.redKey, size = if (narrow) 22.dp else 28.dp, corner = 9.dp)
                     Text(formatPoints(c.points / 100, en), color = signColor(c.points / 100), fontSize = if (narrow) 11.sp else 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -719,11 +776,11 @@ private fun Matchups(eval: SlengineEvaluation, snap: DraftSnapshot) {
 @Composable
 private fun ReportCard(history: List<PickHistoryEntry>) {
     val en = LocalEnglish.current
-    Card(padding = 14.dp, gap = 0.dp) {
+    Section(Modifier.padding(top = 12.dp), gap = 0.dp) {
         Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(t("Draft-Zeugnis", "Draft report"), fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            SectionTitle(t("Draft-Zeugnis", "Draft report"), Modifier.weight(1f))
             for ((team, c) in listOf(TeamColor.BLUE to SlesColors.Blue, TeamColor.RED to SlesColors.Red)) teamAccuracy(history, team)?.let {
-                Text("$it %", color = c, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 14.dp))
+                Text("$it %", color = c, fontSize = 22.sp, letterSpacing = (-0.6).sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 14.dp))
             }
         }
         history.sortedBy { it.pickNumber }.forEach { h ->

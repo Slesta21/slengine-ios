@@ -14,6 +14,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.slesdrafts.slengine.model.*
 import com.slesdrafts.slengine.service.FloatingHudView
+import com.slesdrafts.slengine.service.MarkAt
+import com.slesdrafts.slengine.service.MarkMotion
+import com.slesdrafts.slengine.service.MarkPainter
+import com.slesdrafts.slengine.service.MarkScene
+import com.slesdrafts.slengine.service.gridTips
 import com.slesdrafts.slengine.vision.core.DraftAreas
 import com.slesdrafts.slengine.vision.core.NormRect
 import kotlin.math.roundToInt
@@ -23,20 +28,20 @@ enum class PreviewScene { Ban, Next, Rated, Tap, Scan }
 
 /**
  * The floating window as it lies over the game, drawn by the very same view, on a sketched draft in landscape.
- * [picture]: only the brawler of the suggestion. [close]: only the window and what is around it, for small pictures. [onCovered]: per cent of the screen under it.
+ * [picture]: only the brawler of the suggestion. [grid]: only brawlers to choose from, without the window. [close]: only the window and what is around it, for small pictures. [onCovered]: per cent of the screen under it.
  */
 @Composable
 fun OverlayPreview(
     settings: SlengineSettings, style: OverlayStyle, scale: Float?, modifier: Modifier = Modifier, turned: Boolean = false,
-    scene: PreviewScene = PreviewScene.Next, close: Boolean = false, moving: Boolean = false, picture: Boolean = false, onCovered: ((Int) -> Unit)? = null,
-) = AndroidView({ PreviewView(it, turned, close, picture) }, modifier, update = {
+    scene: PreviewScene = PreviewScene.Next, close: Boolean = false, moving: Boolean = false, picture: Boolean = false, grid: Boolean = false, onCovered: ((Int) -> Unit)? = null,
+) = AndroidView({ PreviewView(it, turned, close, picture, grid) }, modifier, update = {
     it.onCovered = onCovered
     it.show(settings.copy(overlayStyle = style, compactOverlay = false), scale, scene, moving)
 })
 
 /** The window view is a hidden child, so that its own transitions run like over the game. */
 @SuppressLint("ViewConstructor")
-internal class PreviewView(context: Context, private val turned: Boolean, private val close: Boolean, private val picture: Boolean = false) : FrameLayout(context) {
+internal class PreviewView(context: Context, private val turned: Boolean, private val close: Boolean, private val picture: Boolean = false, private val grid: Boolean = false) : FrameLayout(context) {
     private val d = resources.displayMetrics.density
     private val hud = FloatingHudView(context, { _, _ -> }, { _, _ -> }, {}, {}, {}, {}).also {
         it.previewScreen = Point((W * d).toInt(), (H * d).toInt())
@@ -45,6 +50,8 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         it.visibility = INVISIBLE
     }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val painter = MarkPainter(context)
+    private val motion = MarkMotion()
     private var style = OverlayStyle.KLASSISCH
     private var scene: PreviewScene? = null
     private var moving = false
@@ -73,7 +80,15 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         val area = hud.parts().sumOf { it.width().toDouble() * it.height() } / (W * d * H * d)
         val percent = Math.round(area * 100).toInt().coerceIn(1, 100)
         if (percent != covered) { covered = percent; onCovered?.invoke(percent) }
+        motion.set(marks(s), SystemClock.uptimeMillis())
         invalidate()
+    }
+
+    /** The very marks of the game, on the brawlers of the list. */
+    private fun marks(s: SlengineSettings): MarkScene {
+        val tips = if (s.markGrid && scene != PreviewScene.Rated) gridTips(hud.state) else emptyMap()
+        val at = tips.mapNotNull { (k, tip) -> LIST.indexOf(k).takeIf { it >= 0 }?.let { MarkAt(k, tip, cell(it % 7, it / 7)) } }
+        return MarkScene(at, s.markStyle, if (s.markDim && at.isNotEmpty()) RectF(296f, 46f, W, H) else null)
     }
 
     /** Where the window lies on the screen, in layout units. */
@@ -83,7 +98,7 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
             style == OverlayStyle.SPIEL -> 0f to 0f
             // Over the picks: that is what this one is about.
             scene == PreviewScene.Scan && w < W * .8f -> 20f to (H - h) / 2
-            style == OverlayStyle.INSEL || style == OverlayStyle.KLASSISCH -> W - w - edge to edge
+            style == OverlayStyle.INSEL || style == OverlayStyle.KLASSISCH || style == OverlayStyle.STRATEGE -> W - w - edge to edge
             style == OverlayStyle.FUGE -> 304f to (H - h) * .9f
             style == OverlayStyle.KARTEN -> W - w - edge to H - h - edge
             style == OverlayStyle.SOCKEL -> W - w - edge to H - h
@@ -118,6 +133,16 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
             canvas.drawColor(0xFF1F1F22.toInt())
             return hud.drawSample(canvas, RectF(0f, 0f, width.toFloat(), height.toFloat()))
         }
+        if (grid) {
+            // Two and a half columns: enough to see the best one, another one and the rest.
+            canvas.save()
+            val k = width / 262f
+            canvas.scale(k, k)
+            canvas.translate(-292f, -50f)
+            game(canvas, k)
+            canvas.restore()
+            return
+        }
         val (w, h) = hud.desiredSizePx()
         val (x, y) = place(w / d, h / d)
         val parts = hud.parts()
@@ -134,7 +159,7 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         val k = (if (turned) height else width) / cut.width()
         canvas.scale(k, k)
         canvas.translate(-cut.left, -cut.top)
-        game(canvas)
+        game(canvas, k)
         when (scene) {
             PreviewScene.Tap -> {
                 val at = target(main)
@@ -252,7 +277,7 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
     }
 
     /** The pick screen of the game, only hinted at: our own shapes, no picture of the game. */
-    private fun game(c: Canvas) {
+    private fun game(c: Canvas, scale: Float) {
         fun box(l: Float, t: Float, r: Float, b: Float, color: Long, radius: Float = 0f) {
             fill.color = color.toInt()
             c.drawRoundRect(RectF(l, t, r, b), radius, radius, fill)
@@ -271,9 +296,17 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         for (row in 0..5) for (col in 0..6) {
             val r = cell(col, row)
             box(r.left, r.top, r.right, r.bottom, 0xFF383844, 6f)
-            // Quieter than the window: this is only the game behind it.
-            LIST.getOrNull(row * 7 + col)?.let { portrait(c, it, r, 120, "s") }
+            val key = LIST.getOrNull(row * 7 + col) ?: continue
+            if (snap != null && (key in snap.bluePicks || key in snap.redPicks || key in snap.bans)) continue
+            // Quieter than the window: this is only the game behind it. With marks the grid itself is what matters.
+            portrait(c, key, r, if (hud.state.settings.markGrid || grid) 235 else 120, "s")
         }
+        val now = SystemClock.uptimeMillis()
+        // As over the game: the layer lets a fifth through.
+        c.saveLayerAlpha(null, 204)
+        painter.draw(c, motion.marks(now), motion.darkArea(now), motion.darkness(now), hud.state.settings.markStyle, scale)
+        c.restore()
+        if (motion.moves(now)) postInvalidateOnAnimation()
     }
 
     companion object {
@@ -299,11 +332,11 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
             NormRect(0.4158, 0.0157, 0.1736, 0.0874)
         )
 
-        /** The list of brawlers behind the window, without those already picked. */
+        /** The list of brawlers behind the window. The suggested ones stand in the first two columns, where no window hides them. */
         private val LIST = listOf(
-            "SHELLY", "NITA", "COLT", "BULL", "BROCK", "ELPRIMO", "BARLEY", "POCO", "ROSA", "JESSIE", "DYNAMIKE", "TICK", "8BIT", "RICO",
-            "DARRYL", "PENNY", "CARL", "JACKY", "GUS", "BO", "EMZ", "STU", "PIPER", "PAM", "FRANK", "BIBI", "BEA", "NANI",
-            "EDGAR", "GRIFF", "GROM", "BONNIE", "GALE", "COLETTE", "BELLE", "ASH", "LOLA", "SAM", "MANDY", "MAISIE", "HANK", "PEARL",
+            "SHELLY", "BROCK", "NITA", "BULL", "ELPRIMO", "BARLEY", "PENNY", "ROSA", "MAX", "JESSIE", "DYNAMIKE", "TICK", "8BIT", "RICO",
+            "COLT", "VINCE", "CARL", "JACKY", "GUS", "BO", "EMZ", "NAJIA", "BYRON", "POCO", "FRANK", "BIBI", "BEA", "NANI",
+            "PIPER", "GRIFF", "GROM", "BONNIE", "GALE", "COLETTE", "BELLE", "ASH", "LOLA", "SAM", "MANDY", "MAISIE", "HANK", "PEARL",
         )
         private const val LOOP_MS = 4_200L
         private const val TAP_AT = .42f
