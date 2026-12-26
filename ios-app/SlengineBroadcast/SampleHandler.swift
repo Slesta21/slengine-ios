@@ -379,7 +379,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     statusUpdateToSend = .statusOnly(
                         isActive: true,
                         isDraft: false,
-                        text: "Live aktiv (\(bw)×\(bh)) · Warte auf Brawl Stars oder Discord-Stream …"
+                        text: "Live läuft (\(bw)×\(bh)) · Öffne das Spiel"
                     )
                 }
                 return

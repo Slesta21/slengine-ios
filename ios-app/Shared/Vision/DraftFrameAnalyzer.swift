@@ -72,6 +72,7 @@ final class DraftFrameAnalyzer {
     private var cachedFrameHeight: Int = 0
     private var cachedIsWidePhone: Bool = false
     private var cachedProbeCount: Int = 0
+    private var rescanNextFrame = false
     private var consecutiveProbeFailures: Int = 0
     /// Exponential moving average of normal draft screen luma (`~75–110`) to detect sudden relative
     /// brightness surges (+26 luma) the instant the screen starts brightening — long before pure whiteout!
@@ -98,6 +99,7 @@ final class DraftFrameAnalyzer {
         cachedFrameHeight = 0
         cachedProbeCount = 0
         consecutiveProbeFailures = 0
+        rescanNextFrame = false
         baselineDraftLuma = nil
         flashCooldownFrames = 0
         consecutiveFlashFrames = 0
@@ -185,6 +187,9 @@ final class DraftFrameAnalyzer {
             }
         }
 
+        let forceRescanRect = forceRescanRect || rescanNextFrame
+        rescanNextFrame = false
+
         // Reuse cached game rect ONLY if it still passes strong probe matching AND isn't a stale sub-rect
         // when a full-screen iPad draft (`vollTab`) is directly visible!
         var gameRect: GameRect?
@@ -233,6 +238,7 @@ final class DraftFrameAnalyzer {
             }
         }
 
+        let isKeptRect = gameRect != nil
         if gameRect == nil {
             gameRect = findGameRect(frame: frame)
             if let found = gameRect {
@@ -256,12 +262,31 @@ final class DraftFrameAnalyzer {
             return Self.emptyResult
         }
 
-        let result = readDraft(
+        var result = readDraft(
             frame: frame,
             rect: R,
             lockedPicksBySlot: lockedPicksBySlot,
             lockedBanKeys: lockedBanKeys
         )
+        // The draft slides in. A place found in the middle of that can still fit the points but not the boxes, and it used
+        // to be kept for good: the window said "Waiting for Brawl Stars" for the whole draft.
+        if isKeptRect && !result.isDraftScreen {
+            if isColorCorrected {
+                rescanNextFrame = true // the colors of this frame were changed for the wrong place
+            } else if let found = findGameRect(frame: frame) {
+                _ = correctColors(frame: frame, rect: found)
+                let fresh = readDraft(frame: frame, rect: found, lockedPicksBySlot: lockedPicksBySlot, lockedBanKeys: lockedBanKeys)
+                if fresh.isDraftScreen {
+                    result = fresh
+                    cachedNormalizedRect = found.normalized(frameWidth: w, frameHeight: h)
+                    cachedFrameWidth = w
+                    cachedFrameHeight = h
+                    cachedIsWidePhone = found.isWidePhone
+                    cachedProbeCount = countProbesAndEdges(frame: frame, rect: found)
+                    consecutiveProbeFailures = 0
+                }
+            }
+        }
         // Update running normal-draft luma EMA strictly inside the locked game rect on clean confirmed draft frames!
         if result.isDraftScreen {
             let gameLuma = (activeCropRect != nil)

@@ -970,7 +970,9 @@ final class FloatingPiPController: NSObject, ObservableObject {
             let pausedNow = payload.statusText == SlesdraftsApp.pausedText(english: eng)
             let subText = pausedNow
                 ? (eng ? L("Paused on the server · next try in 5 min") : "Vom Server pausiert · neuer Versuch in 5 Min.")
-                : payload.statusText
+                : payload.isBroadcastActive && !payload.isDraftScreen
+                ? (eng ? L("Live is on. Open the game.") : "Live läuft. Öffne das Spiel.")
+                : (eng && payload.isDraftScreen ? "" : payload.statusText)
             (subText as NSString).draw(
                 in: CGRect(x: heroCard.minX + 16, y: heroCard.minY + 72, width: heroCard.width - 32, height: 42),
                 withAttributes: [.font: OverlayFont.ui(14, .medium), .foregroundColor: cLightMuted]

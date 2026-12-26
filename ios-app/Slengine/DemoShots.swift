@@ -182,7 +182,33 @@ enum DemoShots {
             }
             out.append("\(wrong.isEmpty ? (missing.isEmpty ? "OK" : "LÜCKE") : "FALSCH") \(file) falsch=\(wrong) offen=\(missing) \(r.diagnosticSummary)")
         }
+        // The draft slides in: a place found in the middle of that must not stay. (iPhone: "Waiting for Brawl Stars" all draft long)
+        for file in ["phone-wide-pick-brawlball-centerstage.jpg", "phone-pick-gemgrab-empty.jpg"] {
+            guard let cg = UIImage(contentsOfFile: "\(dir)/\(file)")?.cgImage,
+                  let still = PixelBufferExtractor().extractRGBA(from: cg)?.buffer else { out.append("FEHLT \(file)"); continue }
+            for shift in [-240, -90, -40, -15, 15, 40] {
+                let analyzer = DraftFrameAnalyzer(matcher: .shared)
+                for _ in 0..<3 { _ = analyzer.analyze(frame: slid(still, by: shift)) }
+                let seen = (0..<3).contains { _ in analyzer.analyze(frame: slid(still, by: 0)).isDraftScreen }
+                out.append("\(seen ? "OK" : "FALSCH") \(file) nach \(shift) px")
+            }
+        }
         try? out.joined(separator: "\n").write(toFile: "\(env["SLES_SHOTS"] ?? "/tmp")/erkennung.txt", atomically: true, encoding: .utf8)
+    }
+
+    private static func slid(_ source: RGBAFrameBuffer, by dx: Int) -> RGBAFrameBuffer {
+        let out = RGBAFrameBuffer()
+        out.copy(from: source)
+        guard dx != 0 else { return out }
+        let w = source.width
+        for y in 0..<source.height {
+            for x in 0..<w {
+                let i = (y * w + x) * 4
+                let from = x - dx
+                for c in 0..<3 { out.pixels[i + c] = from >= 0 && from < w ? source.pixels[(y * w + from) * 4 + c] : [70, 20, 20][c] }
+            }
+        }
+        return out
     }
 
     private static func screen(_ name: String, _ vm: SlengineViewModel, _ size: CGSize, tab: AppTab = .draft) async {
