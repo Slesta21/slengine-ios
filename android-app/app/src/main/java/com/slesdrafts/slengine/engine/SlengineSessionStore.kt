@@ -168,7 +168,6 @@ object SlengineSessionStore {
 
         scope.launch {
             launch { SlengineApiClient.refreshMapCatalog() }
-            launch { Updates.check(SlesdraftsApp.versionCode)?.let { n -> _state.update { it.copy(updateName = n, updateUrl = Updates.APK) } } }
             launch { SlengineApiClient.loadBanPlansIfNeeded() }
             launch { refreshAccount(onlyIfOld = true) }
             launch { MapCatalog.refreshMapImageUrls(appContext) }
@@ -177,7 +176,11 @@ object SlengineSessionStore {
         triggerEvaluate(initialDraft, force = true)
     }
 
+    fun setUpdate(change: (com.slesdrafts.slengine.update.AppUpdate?) -> com.slesdrafts.slengine.update.AppUpdate?) =
+        _state.update { it.copy(update = change(it.update)) }
+
     fun setLiveActive(active: Boolean, statusText: String) {
+        com.slesdrafts.slengine.update.AppUpdater.used()
         _state.update {
             // A board without a single pick or ban is only the start of the page. Over the game it looked like a (wrong) reading.
             val empty = it.snapshot == null || it.snapshot.totalPicks == 0 && it.snapshot.bans.isEmpty()
@@ -663,6 +666,7 @@ object SlengineSessionStore {
             put("markDim", s.markDim)
             put("liveReminder", s.liveReminder)
             put("reduceMotion", s.reduceMotion)
+            put("autoUpdate", s.autoUpdate)
             put("overlayStyle", s.overlayStyle.id)
         }
         prefs.edit().putString("json", obj.toString()).apply()
@@ -704,6 +708,7 @@ object SlengineSessionStore {
                 markDim = o.optBoolean("markDim", true),
                 liveReminder = o.optBoolean("liveReminder", false),
                 reduceMotion = o.optBoolean("reduceMotion", false),
+                autoUpdate = o.optBoolean("autoUpdate", true),
                 overlayStyle = com.slesdrafts.slengine.model.OverlayStyle.of(o.optString("overlayStyle", ""))
             )
         } catch (_: Exception) {

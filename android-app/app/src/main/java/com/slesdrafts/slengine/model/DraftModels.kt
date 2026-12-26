@@ -401,6 +401,8 @@ data class SlengineSettings(
     val liveReminder: Boolean = false,
     /** For slow phones: the floating window and its pictures in the app change at once, without transitions. */
     val reduceMotion: Boolean = false,
+    /** New versions install themselves while the phone is not used (`update/AppUpdater`). */
+    val autoUpdate: Boolean = true,
     val overlayStyle: OverlayStyle = OverlayStyle.KLASSISCH
 ) {
     val language: String get() = if (!english) "de" else if (lang != "de" && SlesLang.all.any { it.first == lang }) lang else "en"
@@ -483,8 +485,7 @@ data class OverlayHudState(
     val comfortKeys: Set<String> = emptySet(),
     /** Something hides a place of the draft (mostly our own window). */
     val notice: com.slesdrafts.slengine.service.HudNotice? = null,
-    /** Newer release found: its name and the download link. */
-    val updateName: String? = null,
-    val updateUrl: String? = null,
+    /** Newer release found. */
+    val update: com.slesdrafts.slengine.update.AppUpdate? = null,
     val savedDrafts: List<com.slesdrafts.slengine.engine.SavedDraft> = emptyList()
 )

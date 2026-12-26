@@ -36,6 +36,7 @@ import com.slesdrafts.slengine.ui.MainActions
 import com.slesdrafts.slengine.ui.MainScreen
 import com.slesdrafts.slengine.ui.OwnRiskNotice
 import com.slesdrafts.slengine.ui.SlengineTheme
+import com.slesdrafts.slengine.update.AppUpdater
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -113,7 +114,8 @@ class MainActivity : ComponentActivity() {
                         onPickScreenshot = { screenshotPickerLauncher.launch("image/*") },
                         onOpenGame = { openGame() },
                         onOpenUrl = { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) },
-                        onReminder = { setReminder(it) }
+                        onReminder = { setReminder(it) },
+                        onUpdate = { AppUpdater.tapped(::allowInstalls) }
                     ),
                     canSeeGame = canSeeGame
                 )
@@ -150,6 +152,26 @@ class MainActivity : ComponentActivity() {
         }
         askForReminder = false
         if (!GameWatch.allowed(this)) open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppUpdater.onVisible()
+    }
+
+    override fun onStop() {
+        AppUpdater.onHidden()
+        super.onStop()
+    }
+
+    /** Android's page with the switch "Allow from this source". */
+    private fun allowInstalls() {
+        val page = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+        try {
+            startActivity(page)
+        } catch (_: Exception) { // Some phones hide it: then the file is loaded by hand.
+            open(Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdater.APK)))
+        }
     }
 
     override fun onResume() {

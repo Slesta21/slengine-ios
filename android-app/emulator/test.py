@@ -218,11 +218,12 @@ GROUPS = {
              "hidden during the match", "read through the window"),
     "looks": ("other looks", "marks in the game", "tap through"),
     "devices": ("screens of other devices", "nothing to see says so"),
+    "update": ("updates itself by one tap", "opens again after the update", "updates itself quietly"),
     "again-1": ("again and again",),
     "again-2": ("again and again",),
 }
 GROUP = os.environ.get("GROUP", "")
-WANTED = GROUPS[GROUP] + ("start live", "stop live") if GROUP else None
+WANTED = GROUPS[GROUP] + (() if GROUP == "update" else ("start live", "stop live")) if GROUP else None
 
 
 def part(name):
@@ -264,6 +265,131 @@ if os.path.exists("old.apk") and GROUP in ("", "start"):
         need("Start live|Live starten", 60)
         shot("updated")
     adb("uninstall", PKG, check=False)
+
+
+# ── The app updates itself: version 1 of this app has to become the published one, from the real release page ──
+
+def version():
+    m = re.search(r"versionCode=(\d+)", sh(f"dumpsys package {PKG}", check=False))
+    return int(m.group(1)) if m else 0
+
+
+def updated(wait):
+    end = time.time() + wait
+    while time.time() < end:
+        if version() > 1:
+            return True
+        time.sleep(2)
+    return False
+
+
+def update_log():
+    return adb("logcat", "-d", "-s", "SlengineUpdate", check=False)[-2500:]
+
+
+def old_version():
+    adb("uninstall", PKG, check=False)
+    adb("logcat", "-c", check=False)
+    install("-r", "Slengine-old.apk")
+    app()
+    need("Before you start", 60)
+    tap("I have read this and use Slengine at my own risk."); tap("Continue")
+    need("Start live", 60)
+    if version() != 1:
+        raise SystemExit(f"The old version has the number {version()}")
+
+
+API = int(sh("getprop ro.build.version.sdk").strip())
+
+
+@part("updates itself by one tap")
+def _():
+    old_version()
+    need("New version available", 40); shot("update-offer")
+    tap("Update")
+    need("Android asks only once.*"); shot("update-right")
+    tap("Continue")
+    time.sleep(3); shot("update-switch")
+    x, y = need("Allow from this source", 20)
+    sh(f"input tap {x} {y}"); time.sleep(2)
+    if "allow" not in sh(f"appops get {PKG} REQUEST_INSTALL_PACKAGES", check=False):
+        raise SystemExit(f"The right was not given: {texts()}")
+    sh("input keyevent 4")  # back in the app it goes on without another tap
+    asked = False
+    end = time.time() + 150
+    while time.time() < end and version() == 1:
+        p = find("(?i)install|update", 2) if "packageinstaller" in sh("dumpsys window | grep mCurrentFocus", check=False).lower() else None
+        if p:
+            asked = True
+            shot("update-dialog")
+            sh(f"input tap {p[0]} {p[1]}")
+        time.sleep(1)
+    print("  now version", version(), "| Android asked:", asked)
+    if version() == 1:
+        shot("update-stuck")
+        raise SystemExit(f"Not updated. Visible: {texts()}\n{update_log()}")
+    if asked and API >= 31:
+        raise SystemExit("Android 12+ should not ask when the app updates itself")
+
+
+@part("opens again after the update")
+def _():
+    old_version()
+    sh(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow")
+    sh("input keyevent 3"); time.sleep(2)
+    adb("root", check=False); adb("wait-for-device"); time.sleep(2)
+    p = f"/data/data/{PKG}/shared_prefs/slengine_update.xml"
+    sh(f"am kill {PKG}"); time.sleep(2)
+    now = int(sh("date +%s").strip()) * 1000
+    # As after a tap on "Update"; Android starts the new version itself once it is installed.
+    sh(f"o=$(stat -c %u:%g /data/data/{PKG}); echo '<?xml version=\"1.0\" encoding=\"utf-8\"?><map><long name=\"reopen\" value=\"{now}\" /></map>' > {p}; chown $o {p}; restorecon {p}")
+    install("-r", APK)
+    end = time.time() + 40
+    while time.time() < end and PKG not in sh("dumpsys window | grep mCurrentFocus", check=False):
+        time.sleep(1)
+    shot("update-open-again")
+    if PKG not in sh("dumpsys window | grep mCurrentFocus", check=False):
+        raise SystemExit("The app did not open again")
+
+
+@part("updates itself quietly")
+def _():
+    old_version()
+    sh(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
+    sh("input keyevent 3"); time.sleep(3)
+    job = f"cmd jobscheduler run -f {PKG} 4711"
+    print(" ", sh(job, check=False).strip())
+    time.sleep(40)  # the app was in use just now and the screen is on: it only loads
+    if version() != 1:
+        raise SystemExit("Updated while the phone was in use")
+    if "the phone is in use" not in update_log() and "waits for a tap" not in update_log():
+        raise SystemExit("Not loaded:\n" + update_log())
+    adb("root", check=False); adb("wait-for-device"); time.sleep(2)
+    sh("settings put global auto_time 0")
+    sh(f"date @{int(sh('date +%s').strip()) + 26 * 3600}")  # a day later nobody uses the phone
+    sh("input keyevent 223"); time.sleep(4)
+    print(" ", sh(job, check=False).strip())
+    ok = updated(90 if API >= 31 else 20)
+    sh("input keyevent 224; wm dismiss-keyguard", check=False); time.sleep(2)
+    shot("update-quiet")
+    print("  now version", version())
+    if API >= 31 and not ok:
+        raise SystemExit("Not updated:\n" + update_log())
+    if API < 31:
+        if ok:
+            raise SystemExit("Android 10 cannot do that without asking")
+        app(); need("New version available", 40)
+        if "packageinstaller" in sh("dumpsys window | grep mCurrentFocus", check=False).lower():
+            raise SystemExit("A dialog came out of nowhere")
+
+
+if not GROUP:
+    adb("uninstall", PKG, check=False)
+if GROUP == "update":
+    if failed:
+        raise SystemExit("FAILED: " + ", ".join(failed))
+    print("ALL OK")
+    raise SystemExit(0)
 install("-r", APK)
 install("-r", SCREEN)
 adb("logcat", "-c", check=False)

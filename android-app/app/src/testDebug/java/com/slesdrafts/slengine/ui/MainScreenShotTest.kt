@@ -110,8 +110,13 @@ class MainScreenShotTest {
     }
 
     @Test fun connect() = shot("ich-neu", OverlayHudState(), "Dein Profil", tab = Tab.Me)
-    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun waiting() = shot("warten", OverlayHudState(isLiveActive = true, updateName = "1.1.99", updateUrl = "x"), "Live läuft")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun waiting() = shot("warten", OverlayHudState(isLiveActive = true, update = com.slesdrafts.slengine.update.AppUpdate("1.1.99")), "Live läuft")
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun startPhone() = shot("start-handy", OverlayHudState(), "Live-Draft")
+    private fun update(name: String, u: com.slesdrafts.slengine.update.AppUpdate, expect: String) = shot("update-$name", OverlayHudState(update = u), expect)
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun updateOffer() = update("da", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18), "Aktualisieren")
+    @Test @Config(qualifiers = "w320dp-h700dp-xhdpi") fun updateRight() = update("recht", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, com.slesdrafts.slengine.update.AppUpdate.Step.RIGHT), "Weiter")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun updateLoads() = update("laden", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, com.slesdrafts.slengine.update.AppUpdate.Step.LOADING, 43), "43 %")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun updateFails() = update("fehler", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, problem = com.slesdrafts.slengine.update.AppUpdate.Problem.BLOCKED), "Nochmal")
     @Test @Config(qualifiers = "w820dp-h1180dp-xhdpi") fun tablet() = draft(2, 2).let { shot("tablet", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4)), "Matchups") }
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWide() = draft(2, 2).let { shot("tablet-quer", OverlayHudState(snapshot = it, evaluation = eval("pick", it), pickHistory = history.take(4), account = account), "Matchups") }
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideStart() = shot("tablet-quer-start", OverlayHudState(), "Live-Draft")

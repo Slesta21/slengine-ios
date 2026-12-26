@@ -79,6 +79,8 @@ import com.slesdrafts.slengine.model.SlengineEvaluation
 import com.slesdrafts.slengine.model.TeamColor
 import com.slesdrafts.slengine.model.formatPoints
 import com.slesdrafts.slengine.model.teamAccuracy
+import com.slesdrafts.slengine.update.AppUpdate
+import com.slesdrafts.slengine.update.AppUpdater
 
 private data class Slot(val team: TeamColor, val index: Int, val ban: Boolean)
 
@@ -96,7 +98,8 @@ class MainActions(
     val onPickScreenshot: () -> Unit = {},
     val onOpenGame: () -> Unit = {},
     val onOpenUrl: (String) -> Unit = {},
-    val onReminder: (Boolean) -> Unit = {}
+    val onReminder: (Boolean) -> Unit = {},
+    val onUpdate: () -> Unit = {}
 )
 
 @Composable
@@ -133,7 +136,7 @@ fun MainContent(
                     Tab.Overlay -> OverlayPage(state.settings, store::updateSettings)
                     Tab.History -> HistoryPage(state.savedDrafts, { manual = true; store.applyManualDraft(EXAMPLE); tab = Tab.Draft }, { store.openSaved(it); tab = Tab.Draft }, store::deleteSaved)
                     Tab.Me -> MePage(state, store::connectAccount, { store.refreshAccount(onlyIfOld = false) }, store::disconnectAccount, store::updateSettings, { panel = Panel.Favorites }) { panel = Panel.Comfort }
-                    Tab.Settings -> SettingsPage(state, store::updateSettings, actions.onOpenUrl, hasOverlayPermission && canSeeGame, actions.onReminder, { tab = Tab.Me }, { tab = Tab.Overlay }) { panel = Panel.Language }
+                    Tab.Settings -> SettingsPage(state, store::updateSettings, actions.onOpenUrl, { tab = Tab.Draft }, hasOverlayPermission && canSeeGame, actions.onReminder, { tab = Tab.Me }, { tab = Tab.Overlay }) { panel = Panel.Language }
                 }
             }
         }
@@ -192,7 +195,7 @@ private fun DraftPage(
         if (snap == null || (!hasDraft && !manual)) {
             if (state.isLiveActive) item("wait") { LiveWaiting(state, actions) }
             else item("start") { StartHero(state, hasOverlayPermission, feedback, actions, ::startManual) }
-            state.updateUrl?.let { url -> item("update") { UpdateRow(state.updateName, url, actions.onOpenUrl) } }
+            if (!state.isLiveActive) state.update?.let { u -> item("update") { UpdateCard(u, actions) } }
             if (!state.isLiveActive) item("example") { Example { setManual(true); store.applyManualDraft(EXAMPLE) } }
             item("look") { Box(Modifier.padding(top = 8.dp)) { OverlayRow(state.settings, onOverlay) } }
             return true
@@ -260,7 +263,7 @@ private fun DraftPage(
     else if (isWide()) Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 24.dp, bottom = space), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
         Column(Modifier.weight(0.85f)) {
             if (state.isLiveActive) LiveWaiting(state, actions) else StartHero(state, hasOverlayPermission, feedback, actions, ::startManual)
-            state.updateUrl?.let { UpdateRow(state.updateName, it, actions.onOpenUrl) }
+            if (!state.isLiveActive) state.update?.let { UpdateCard(it, actions) }
             Box(Modifier.padding(top = 20.dp)) { OverlayRow(state.settings, onOverlay) }
         }
         if (!state.isLiveActive) Box(Modifier.weight(1f)) { Example { setManual(true); store.applyManualDraft(EXAMPLE) } }
@@ -393,17 +396,44 @@ private fun Example(onOpen: () -> Unit) {
     }
 }
 
+/** A newer version of the app: one tap, the rest happens by itself. Never while Live runs, the app ends for it. */
 @Composable
-private fun UpdateRow(name: String?, url: String, open: (String) -> Unit) {
-    Section(Modifier.clickable { open(url) }.padding(vertical = 8.dp)) {
+private fun UpdateCard(u: AppUpdate, actions: MainActions) {
+    val size = if (u.megabytes > 0) " · ${u.megabytes} MB" else ""
+    val text = when (u.step) {
+        AppUpdate.Step.LOADING -> t("Wird geladen … ${u.percent} %", "Downloading … ${u.percent}%")
+        AppUpdate.Step.INSTALLING -> t("Wird installiert. Die App schließt sich dabei kurz.", "Installing. The app closes for a moment.")
+        AppUpdate.Step.RIGHT -> t("Android fragt nur einmal: Schalte auf der nächsten Seite den Schalter bei Slengine ein und geh zurück.", "Android asks only once: turn on the switch for Slengine on the next page, then go back.")
+        AppUpdate.Step.OFFER -> when (u.problem) {
+            null -> t("Einmal tippen, den Rest macht die App.", "One tap, the app does the rest.")
+            AppUpdate.Problem.NET -> t("Keine Verbindung. Versuch es noch einmal.", "No connection. Try again.")
+            AppUpdate.Problem.SPACE -> t("Zu wenig Speicher. Mach etwa 100 MB frei.", "Not enough storage. Free up about 100 MB.")
+            AppUpdate.Problem.DAMAGED -> t("Der Download war unvollständig. Versuch es noch einmal.", "The download was incomplete. Try again.")
+            AppUpdate.Problem.BLOCKED -> t("Dein Handy hat die Installation blockiert.", "Your phone blocked the installation.")
+            AppUpdate.Problem.OTHER -> t("Das hat nicht geklappt.", "That did not work.")
+        }
+    }
+    Section(Modifier.padding(vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GlyphIcon(Glyph.Download, 20.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(t("Neue Version da", "New version available"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text(name.orEmpty(), color = SlesColors.TextSecondary, fontSize = 13.sp)
+                Text(u.name + size, color = SlesColors.TextSecondary, fontSize = 13.sp)
             }
-            Text(t("Laden", "Download"), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            if (!u.busy) ActionButton(
+                if (u.step == AppUpdate.Step.RIGHT) t("Weiter", "Continue") else if (u.problem != null) t("Nochmal", "Try again") else t("Aktualisieren", "Update"),
+                primary = true, height = 44.dp, onClick = actions.onUpdate
+            )
         }
+        Text(text, color = if (u.problem != null || u.step == AppUpdate.Step.RIGHT) SlesColors.TextPrimary else SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 19.sp)
+        if (u.step == AppUpdate.Step.LOADING) Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(SlesColors.HairlineStrong)) {
+            Box(Modifier.fillMaxWidth(u.percent / 100f).fillMaxHeight().background(SlesColors.TextPrimary))
+        }
+        // The old way stays for phones that do not let the app install.
+        if (!u.busy && (u.problem != null || u.step == AppUpdate.Step.RIGHT)) Text(
+            t("Lieber im Browser laden", "Download in the browser instead"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.clickable { actions.onOpenUrl(AppUpdater.APK) }.padding(vertical = 6.dp)
+        )
     }
 }
 

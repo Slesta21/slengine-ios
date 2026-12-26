@@ -50,7 +50,7 @@ import com.slesdrafts.slengine.engine.AccountEloService
 import com.slesdrafts.slengine.engine.PickPool
 import com.slesdrafts.slengine.engine.SavedDraft
 import com.slesdrafts.slengine.engine.SlesdraftsApp
-import com.slesdrafts.slengine.engine.Updates
+import com.slesdrafts.slengine.update.AppUpdater
 import com.slesdrafts.slengine.model.ConnectedAccount
 import com.slesdrafts.slengine.model.L
 import com.slesdrafts.slengine.model.MapCatalog
@@ -292,7 +292,7 @@ private fun Stat(label: String, value: String, modifier: Modifier) {
 
 @Composable
 fun SettingsPage(
-    state: OverlayHudState, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onOpenUrl: (String) -> Unit,
+    state: OverlayHudState, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onOpenUrl: (String) -> Unit, onStart: () -> Unit,
     reminderAllowed: Boolean, onReminder: (Boolean) -> Unit,
     onProfile: () -> Unit, onOverlay: () -> Unit, onLanguage: () -> Unit
 ) {
@@ -384,8 +384,21 @@ fun SettingsPage(
             Section(gap = 0.dp) {
                 LinkRow("slesdrafts.com", null) { onOpenUrl("https://slesdrafts.com") }
                 Hairline()
-                val url = state.updateUrl
-                LinkRow("Version ${SlesdraftsApp.versionName}", if (url != null) t("Neue Version da", "New version available") else "GitHub") { onOpenUrl(url ?: Updates.PAGE) }
+                // The button for it is on the start page.
+                val new = state.update != null && !state.isLiveActive
+                LinkRow("Version ${SlesdraftsApp.versionName}", if (new) t("Neue Version da", "New version available") else "GitHub") { if (new) onStart() else onOpenUrl(AppUpdater.PAGE) }
+                Hairline()
+                Row(Modifier.fillMaxWidth().toggleable(settings.autoUpdate, role = Role.Switch, onValueChange = { v -> onUpdate { it.copy(autoUpdate = v) } }).padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        GroupTitle(t("Automatisch aktualisieren", "Update automatically"))
+                        Text(
+                            if (android.os.Build.VERSION.SDK_INT >= 31) t("Im WLAN und nur, wenn du dein Handy gerade nicht benutzt.", "On Wi-Fi and only while you are not using your phone.")
+                            else t("Lädt im WLAN vor. Zum Installieren tippst du einmal auf der Startseite.", "Downloads on Wi-Fi. To install, tap once on the start page."),
+                            color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp
+                        )
+                    }
+                    Toggle(settings.autoUpdate)
+                }
             }
         }
         item("legal") {

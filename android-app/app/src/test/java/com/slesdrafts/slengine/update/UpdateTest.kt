@@ -1,0 +1,60 @@
+package com.slesdrafts.slengine.update
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class UpdateTest {
+    private val sum = "ab".repeat(32)
+
+    @Test fun onlyNewerReleasesAreOffered() {
+        assertEquals("1.1.90", Release.newer("""{"code":90,"name":"1.1.90"}""", 89)?.name)
+        assertNull(Release.newer("""{"code":90,"name":"1.1.90"}""", 90))
+        assertNull(Release.newer("""{"code":90,"name":"1.1.90"}""", 91))
+        assertNull(Release.newer("Not Found", 1))
+    }
+
+    @Test fun readsTheFileOfTheRelease() {
+        val r = Release.newer("""{"code":90,"name":"1.1.90","sha256":"${sum.uppercase()}","size":17513233,"time":1798135200}""", 89)!!
+        assertEquals(sum, r.sha256)
+        assertEquals(18, r.megabytes)
+        assertEquals(1798135200L, r.time)
+        // The file of version 1.1.124 had neither.
+        assertNull(Release.newer("""{"code":90,"name":"1.1.90"}""", 89)!!.sha256)
+        // A broken sum is not "no sum".
+        assertNull(Release.newer("""{"code":90,"name":"1.1.90","sha256":""}""", 89))
+        assertNull(Release.newer("""{"code":90,"name":"1.1.90","sha256":null}""", 89))
+    }
+
+    @Test fun sumOfAFile() {
+        val f = File.createTempFile("sum", null).apply { writeText("abc"); deleteOnExit() }
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", Release.sha256(f))
+    }
+
+    private val hour = 3_600_000L
+    private val released = 1_798_135_200L
+    private val now = released * 1000 + 30 * hour
+    private fun quiet(at: Long = now, stage: Int = 5, used: Long = 0, live: Boolean = false, front: Boolean = false, on: Boolean = false, time: Long = released) =
+        QuietTime.now(at, time, stage, used, live, front, on)
+
+    @Test fun neverWhileThePhoneIsUsed() {
+        assertTrue(quiet())
+        assertFalse("Live", quiet(live = true))
+        assertFalse("app open", quiet(front = true))
+        assertFalse("screen on, maybe a match", quiet(on = true))
+        assertFalse("used a moment ago", quiet(used = now - 10 * 60_000L))
+        assertTrue(quiet(used = now - 31 * 60_000L))
+        assertTrue("clock set back", quiet(used = now + hour))
+    }
+
+    @Test fun notAllDevicesAtOnce() {
+        assertFalse(quiet(at = released * 1000 + 4 * hour))
+        assertTrue(quiet(at = released * 1000 + 5 * hour))
+        assertTrue("first devices at once", quiet(at = released * 1000 + 1, stage = 0))
+        assertTrue("all after a day", quiet(at = released * 1000 + 24 * hour, stage = 23))
+        assertTrue("time not known", quiet(time = 0))
+    }
+}
