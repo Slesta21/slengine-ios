@@ -37,7 +37,7 @@ class MapNameMatcher(private val render: (String) -> SoftText?) {
         return Hit(map, s, gap, s > 0.885 && gap > 0.06 || s > 0.87 && gap > 0.1)
     }
 
-    /** The Arabic, Korean or Chinese name that surely stands there. Right ones reach 0.80 and more, 0.21 ahead; maps that are not in the list at most 0.76. */
+    /** The Arabic, Korean or Chinese name that surely stands there. Right ones reach 0.84 and more, 0.19 ahead; maps that are not in the list at most 0.77. */
     private fun pictured(name: SoftText, modeKey: String?, maps: List<DraftMapInfo>): Hit? {
         val names = MapCatalog.namePictures
         if (names.isEmpty()) return null
@@ -46,7 +46,7 @@ class MapNameMatcher(private val render: (String) -> SoftText?) {
             .mapNotNull { m -> names[m.key]?.maxOfOrNull(seen::similarity)?.let { m to it } }.sortedByDescending { it.second }
         val (map, s) = scores.firstOrNull() ?: return null
         val gap = s - (scores.getOrNull(1)?.second ?: 0.0)
-        return if (s > 0.79 && gap > 0.2) Hit(map, s, gap, true) else null
+        return if (s > 0.79 && gap > 0.2 || s > 0.88 && gap > 0.12) Hit(map, s, gap, true) else null
     }
 
     private fun latin(name: SoftText, modeKey: String?, maps: List<DraftMapInfo>): Hit? {

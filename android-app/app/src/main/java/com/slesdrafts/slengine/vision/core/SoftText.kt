@@ -97,7 +97,9 @@ class SoftText private constructor(val w: Int, private val d: FloatArray) {
             val u = base + (white - base) * 0.25f
             val o = base + (white - base) * 0.95f
             for (j in m.indices) m[j] = ((m[j] - u) / (o - u)).coerceIn(0f, 1f)
-            return fromAlpha(m, w, h)?.also { t -> t.makePicture = { NamePicture.fromMask(m, w, h) } }
+            fromAlpha(m, w, h)?.let { t -> t.makePicture = { NamePicture.fromMask(m, w, h) }; return t }
+            // "开门营业" is all straight strokes: no line can be cut out, but the word is there. Similar to no written name.
+            return NamePicture.fromMask(m, w, h)?.let { p -> SoftText(0, FloatArray(0)).also { it.makePicture = { p } } }
         }
 
         /** A name written by ourselves, with its [otherCuts]. */

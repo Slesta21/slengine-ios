@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-/** Arabic, Korean and Chinese (traditional) map names cut out of real pictures of the game: a video of the Arabic list, scaled-down Korean lists and one draft each. */
+/** Arabic, Korean and Chinese map names cut out of real pictures of the game: a video of the Arabic list, scaled-down Korean lists and one draft each. */
 class PictureNameTest {
     private val matcher = MapNameMatcher(TestAssets::renderGameFont)
 
@@ -27,7 +27,7 @@ class PictureNameTest {
 
     @Test fun namesAreReadAndOthersAreNot() {
         val wrong = ArrayList<String>()
-        for (lang in listOf("ar", "ko", "zh")) for (f in files(lang)) {
+        for (lang in listOf("ar", "ko", "zh", "hans")) for (f in files(lang)) {
             val key = f.name.removePrefix("name-$lang-").removeSuffix(".png").substringBefore("-")
             val map = MapCatalog.defaultMaps.firstOrNull { it.key == key }
             for (mode in listOfNotNull(map?.modeKey, "ANY")) {
@@ -37,7 +37,7 @@ class PictureNameTest {
             }
         }
         assertEquals(emptyList<String>(), wrong)
-        assertTrue(files("ar").size >= 37 && files("ko").size >= 27 && files("zh").size >= 38)
+        assertTrue(files("ar").size >= 37 && files("ko").size >= 27 && files("zh").size >= 38 && files("hans").size >= 70)
     }
 
     /** Latin and Cyrillic names never look like one of the pictures. */
