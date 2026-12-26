@@ -105,6 +105,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         runCatching { ResourcesCompat.getFont(hud.context, id) }.getOrNull() ?: Typeface.create(Typeface.SANS_SERIF, fallback)
     private val heavy = face(R.font.inter_800, Typeface.BOLD)
     private val bold = face(R.font.inter_700, Typeface.BOLD)
+    private val arcade by lazy { face(R.font.lilita_one, Typeface.BOLD) }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -197,8 +198,8 @@ internal class HudStyles(private val hud: FloatingHudView) {
         val it = HudMove(key, BrawlerCatalog.displayName(key), null, null, hud.formatPoints(rating.second), rating.second * 100, rating.first.colorHex.toInt(), null, emptyList(), gradeText(rating.first))
         return HudModel(m.mode, m.title, "", tx("Auswahl", "Selected"), if (m.enemy) red else white, m.enemy, m.blue, listOf(it) + m.moves, null)
     }
-    /** Broadcast style: the full-width message after a pick. */
-    private val interlude get() = style == OverlayStyle.UEBERTRAGUNG && fresh != null && model().mode != HudModel.Mode.DONE
+    /** Never replace a ready recommendation with the previous pick's grade. */
+    private val interlude get() = style == OverlayStyle.UEBERTRAGUNG && fresh != null && model().mode == HudModel.Mode.WAIT
     /** Notices that replace the content; a pick that merely cannot be read only colours the menu dots. */
     private val notice get() = hud.state.notice?.takeIf { it.canMove || it.blocking }
 
@@ -208,6 +209,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
     val wholeScreen get() = style == OverlayStyle.SPIEL
 
     fun size(): Pair<Float, Float> = when (style) {
+        OverlayStyle.PIP -> 154f to 88f
         OverlayStyle.SOCKEL -> 556f to blockH()
         OverlayStyle.INSEL -> 352f to blockH()
         OverlayStyle.FUGE -> 178f to 319f
@@ -227,6 +229,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
 
     /** [w]×[h] = the whole area in dp (only "In game" needs it). */
     fun parts(w: Float, h: Float): List<RectF> = when (style) {
+        OverlayStyle.PIP -> listOf(RectF(0f, 0f, 154f, 88f))
         OverlayStyle.SOCKEL -> blockW().let { listOf(RectF(it, barY(), 556f, blockH()), RectF(0f, 0f, it, blockH())) }
         OverlayStyle.INSEL -> blockW().let { listOf(RectF(it, barY(), 352f, barY() + barH()), RectF(0f, 0f, it, blockH())) }
         OverlayStyle.FUGE -> listOf(RectF(41f, 44f, 178f, 132f), RectF(0f, 0f, 41f, 319f))
@@ -256,6 +259,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         if (menuOpen == open) return
         menuOpen = open
         hud.relayout()
+        if (style == OverlayStyle.PIP) hud.pip.onMenuChanged?.invoke()
         hud.invalidate()
     }
 
@@ -267,8 +271,8 @@ internal class HudStyles(private val hud: FloatingHudView) {
         c = canvas
         hits.clear()
         menuAt = null
-        hud.motion.travels = !wholeScreen
         when (style) {
+            OverlayStyle.PIP -> pip()
             OverlayStyle.SOCKEL, OverlayStyle.INSEL -> block()
             OverlayStyle.FUGE -> rail()
             OverlayStyle.KARTEN -> cards()
@@ -276,10 +280,38 @@ internal class HudStyles(private val hud: FloatingHudView) {
             OverlayStyle.SPIEL -> inGame(w, h).forEach { it.draw() }
             else -> if (interlude) interlude(fresh!!) else if (model().mode == HudModel.Mode.DONE) endScreen() else band()
         }
-        hud.motion.travellers(canvas, 1f, bg)
+        hud.motion.landing(canvas, 1f)
     }
 
     // Small helpers, all in dp.
+
+    private fun pip() {
+        val bounds = RectF(0f, 0f, 154f, 88f)
+        if (menuOpen) return menu(bounds)
+        notice?.let { return drawNotice(bounds, it) }
+        val m = model()
+        val guide = hud.pip
+        if (m.mode == HudModel.Mode.DONE) {
+            box(RectF(0f, 20f, 154f, 68f), 12f, bg)
+            text(m.title, 62f, 44f, 17f, white, Paint.Align.CENTER, 114f)
+            dots(136f, 44f)
+            return
+        }
+        val label = guide.choice?.label(guide.found) ?: m.title
+        val bubble = RectF(2f, 29f, 85f, 59f)
+        val tail = shape("M80 37 L92 44 L80 51 Z")
+        stroke.strokeJoin = Paint.Join.ROUND
+        stroke.strokeWidth = 4f
+        stroke.color = ink
+        c.drawPath(tail, stroke)
+        c.drawRoundRect(bubble, 8f, 8f, stroke)
+        fill.color = white
+        c.drawPath(tail, fill)
+        c.drawRoundRect(bubble, 8f, 8f, fill)
+        text(label, bubble.centerX(), 44f, 15f, ink, Paint.Align.CENTER, 76f, .63f, arcade)
+        dots(43f, 15f)
+        guide.draw(c)
+    }
 
     private fun box(r: RectF, radius: Float, color: Int, border: Int = 0) {
         fill.color = color
@@ -316,14 +348,14 @@ internal class HudStyles(private val hud: FloatingHudView) {
         return type.measureText(s)
     }
 
-    private fun picture(key: String, clip: Path, r: RectF, focusY: Float = .3f, alpha: Int = 255, radius: Float = 0f, skew: Float = 0f, remark: Boolean = false, own: Boolean = false) {
+    private fun picture(key: String, clip: Path, r: RectF, focusY: Float = .3f, alpha: Int = 255, radius: Float = 0f, skew: Float = 0f, own: Boolean = false) {
         val k = BrawlerCatalog.canonicalKey(key)
         // Cut to a band the frame would be lost, so there it stays the plain picture.
         val bmp = if (skew == 0f) hud.portrait(k) else hud.bitmap("b:$k")
         c.save()
         c.clipPath(clip)
         if (alpha > 0) c.drawColor(el)
-        if (bmp != null) hud.motion.portrait(c, bmp, HudMotion.Place(r, radius, skew, focusY, remark = remark, own = own), 1f, alpha)
+        if (bmp != null) hud.motion.portrait(c, bmp, HudMotion.Place(r, radius, skew, focusY, own = own), 1f, alpha)
         else text(k.take(2), r.centerX(), r.centerY(), min(r.height(), r.width()) * .34f, muted, Paint.Align.CENTER)
         c.restore()
     }
@@ -349,7 +381,6 @@ internal class HudStyles(private val hud: FloatingHudView) {
         val k = BrawlerCatalog.canonicalKey(key)
         val bmp = hud.bitmap("f:$k") ?: return false
         val f = FigureCatalog.of(k) ?: return false
-        // Fading over, the old picture is drawn by the new call: both kinds have the same shape and bring their own look.
         hud.motion.figure(Triple(bmp, f, if (tile) hud.iconColor(k) else if (ground) el else null), r.centerX(), r.bottom, 1f) { (b, f, color), a ->
             if (color != null && mix) return@figure drawMix(c, b, f, color, r, a, fill, image)
             if (color != null) {
@@ -557,7 +588,6 @@ internal class HudStyles(private val hud: FloatingHudView) {
 
     /** Rating of the pick just made; [r] has room for two or three lines. */
     private fun message(r: RectF, h: PickHistoryEntry, withIcon: Boolean) {
-        hud.keepFading()
         var x = r.left + 10f
         if (withIcon) {
             val s = min(r.height() - 10f, 56f)
@@ -610,8 +640,18 @@ internal class HudStyles(private val hud: FloatingHudView) {
         } else text(top.name, r.left, r.centerY(), size * 1.2f, white, room = r.width())
     }
 
+    private fun recentPick(h: PickHistoryEntry, cx: Float, cy: Float) {
+        val team = if (h.team == TeamColor.BLUE) blue else red
+        round(h.brawlerKey, cx, cy - 7f, 21f, team)
+        gradeIcon(h.grade, cx + 10f, cy + 1f, 10f)
+        text(hud.formatPoints(h.shownPoints / 100.0), cx, cy + 13f, 11f, h.grade.colorHex.toInt(), Paint.Align.CENTER, 36f)
+    }
+
     private fun columns(m: HudModel, h: Float): List<Col> {
         val cols = ArrayList<Col>()
+        if (m.mode == HudModel.Mode.PICK) fresh?.let { grade ->
+            cols.add(Col(46f) { r -> recentPick(grade, r.centerX(), r.centerY()) })
+        }
         val foe = if (m.enemy) blue else red
         fun small(key: String, label: String, color: Int, w: Float = 50f) = Col(w) { r ->
             round(key, r.centerX(), r.top + h * .36f, 21f, foe)
@@ -667,13 +707,26 @@ internal class HudStyles(private val hud: FloatingHudView) {
         stroke.strokeWidth = 1f
         c.drawPath(body, stroke)
 
-        val msg = fresh
+        val msg = fresh?.takeIf { m.mode == HudModel.Mode.WAIT }
         val label = !dock && (named || msg != null)
-        val s = if (dock) 60f else if (label || m.moves.firstOrNull()?.partner != null) 51f else 62f
-        val iy = (if (label) h / 2 - 15f else h / 2) + lift / 2
-        fun label(t: String, cx: Float, room: Float) = text(t, cx, h - 21f, 11f, white, Paint.Align.CENTER, room)
+        val paired = m.moves.firstOrNull()?.partner != null
+        val s = when {
+            dock -> 60f
+            paired || msg != null -> 51f
+            label -> 61f
+            else -> 66f
+        }
+        val iy = (if (label) h / 2 - 13f else h / 2) + lift / 2
+        fun label(t: String, cx: Float, room: Float) {
+            val size = if (paired) 13f else 15f
+            if (' ' in t && width(t, size) > room) {
+                t.split(" ", limit = 2).forEachIndexed { j, part ->
+                    text(part, cx, h - 21f + j * 13f, 12.5f, white, Paint.Align.CENTER, room)
+                }
+            } else text(t, cx, h - 15f, size, white, Paint.Align.CENTER, room, .65f)
+        }
         when {
-            msg != null && m.mode != HudModel.Mode.DONE -> {
+            msg != null -> {
                 icon(msg.brawlerKey, square(b / 2, iy, s), ring = if (msg.team == TeamColor.BLUE) blue else red, own = hud.isOwnPick(msg))
                 if (!dock) label(hud.formatPoints(msg.shownPoints / 100.0), b / 2, b - 8f)
             }
@@ -689,8 +742,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
                     val cx = b / 2 + (i - (keys.size - 1) / 2f) * step
                     val stands = figures && figure(k, if (label) RectF(cx - s / 2 - 5f, 1f, cx + s / 2 + 5f, h - 30f) else RectF(cx - s / 2 - 7f, 1f, cx + s / 2 + 7f, h - 2f), if (label) 1f else 1.15f, out = OUT)
                     if (!stands) icon(k, square(cx, iy, s))
-                    if (label) if (keys.size == 1 || m.top.names[i].length < 10 || ' ' !in m.top.names[i]) label(m.top.names[i], cx, if (keys.size == 1) b - 8f else s + 2f)
-                        else m.top.names[i].split(" ", limit = 2).forEachIndexed { j, part -> text(part, cx, h - 27f + j * 12f, 11f, white, Paint.Align.CENTER, s + 2f) }
+                    if (label) label(m.top.names[i], cx, if (paired) s + 2f else b - 8f)
                 }
                 // The long label of the ban phase would cut through the head: it lies over the feet.
                 if (figures && m.mode == HudModel.Mode.BAN) tag(m, b / 2 - min(b - 8f, width(m.tag, 10f) + 9f) / 2, if (label) h - 45f else h - 19f, b - 8f)
@@ -703,7 +755,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         when {
             menuOpen -> { menu(bar, 13f); return }
             notice != null -> { drawNotice(bar, notice!!, 13f); return }
-            msg != null && m.mode != HudModel.Mode.DONE -> message(inner, msg, false)
+            msg != null -> message(inner, msg, false)
             m.mode == HudModel.Mode.WAIT -> waiting(inner, m)
             m.mode == HudModel.Mode.DONE -> {
                 val colW = if (dock) 56f else 38f
@@ -732,7 +784,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
                 val picked = m.mode == HudModel.Mode.PICK
                 if (dock || !picked) text(top.gain, gain.centerX() + 2f, cy, if (dock) 33f else 24f, top.color, Paint.Align.CENTER, gw - 10f)
                 else {
-                    text(top.gain, gain.centerX() + 2f, cy - 7f, 26f, top.color, Paint.Align.CENTER, gw - 8f)
+                    text(top.gain, gain.centerX() + 2f, cy - 7f, 18f, top.color, Paint.Align.CENTER, gw - 8f)
                     text(if (top.chance != null) tx("Sieg", "Win") + " ${chance(top.chance)}%" else top.reason, gain.centerX() + 2f, cy + 13f, 10.5f, if (top.chance != null) white else top.color, Paint.Align.CENTER, gw - 6f, face = bold, counts = top.chance != null)
                 }
                 val cols = columns(m, bar.height()).toMutableList()
@@ -757,8 +809,9 @@ internal class HudStyles(private val hud: FloatingHudView) {
 
     private fun rail() {
         val m = shown()
-        val msg = fresh?.takeIf { m.mode != HudModel.Mode.DONE }
+        val msg = fresh?.takeIf { m.mode == HudModel.Mode.WAIT }
         val flag = RectF(41f, 44f, 178f, 132f)
+        val widePortrait = !menuOpen && notice == null && m.moves.firstOrNull()?.partner == null
         val body = Path().apply {
             addRoundRect(RectF(.5f, .5f, 41f, 318.5f), 13f, 13f, Path.Direction.CW)
             op(Path().apply { addRoundRect(RectF(20f, 44.5f, 177.5f, 131.5f), 15f, 15f, Path.Direction.CW) }, Path.Op.UNION)
@@ -781,7 +834,8 @@ internal class HudStyles(private val hud: FloatingHudView) {
                     text("$p%", cx, y + 8f, 11.5f, white, Paint.Align.CENTER, 37f)
                 }
             }
-            HudModel.Mode.WAIT -> glyph(Glyph.Scan, cx, 88f, 24f, if (m.calculating) green else muted)
+            HudModel.Mode.WAIT -> if (msg == null) glyph(Glyph.Scan, cx, 88f, 24f, if (m.calculating) green else muted)
+                else icon(msg.brawlerKey, square(cx, 88f, 37f), ring = if (msg.team == TeamColor.BLUE) blue else red, own = hud.isOwnPick(msg))
             else -> {
                 val top = m.top
                 if (m.mode == HudModel.Mode.BAN) {
@@ -792,14 +846,25 @@ internal class HudStyles(private val hud: FloatingHudView) {
                     percent(chance(top.chance), cx, 16f, 15f, white, Paint.Align.CENTER)
                     text(tx("statt", "from") + " ${m.blue}", cx, 32f, 10f, muted, Paint.Align.CENTER, 38f, face = bold)
                 }
-                if (msg != null) icon(msg.brawlerKey, square(cx, 88f, 37f), ring = if (msg.team == TeamColor.BLUE) blue else red, own = hud.isOwnPick(msg)) else top.keys.forEachIndexed { i, k ->
-                    val half = 84f / top.keys.size
-                    if (!(figures && figure(k, RectF(1f, 47f + i * half, 45f, 47f + (i + 1) * half), if (top.partner != null) 1.25f else 1f, out = OUT, ground = true))) icon(k, square(cx, if (top.partner != null) 67f + i * 42f else 88f, 37f))
+                // The portrait can use the flag's left edge without widening either window.
+                top.keys.forEachIndexed { i, k ->
+                    val r = when {
+                        widePortrait -> square(33f, if (m.mode == HudModel.Mode.BAN) 88f else 92f, 58f)
+                        top.partner != null -> square(cx, 67f + i * 42f, 40f)
+                        else -> square(cx, 88f, 37f)
+                    }
+                    val standing = if (widePortrait && figures) {
+                        RectF(r.left, if (m.mode == HudModel.Mode.BAN) 47f else 62f, r.right, 129f)
+                    } else r
+                    if (!figures || !figure(k, standing, if (top.partner != null) 1.25f else 1f, ground = true)) icon(k, r)
                 }
-                if (msg == null && m.mode != HudModel.Mode.BAN) tag(m, 1.5f, if (top.partner != null || figures) 45f else 66f, 38f)
-                // Below the flag: as much as fits, the reply first.
+                if (m.mode != HudModel.Mode.BAN && widePortrait) tag(m, 4f, 47f, 58f)
+                // Reserve the flag for the live pick; keep the previous grade below it.
                 val foe = if (m.enemy) blue else red
                 val cells = ArrayList<(Float) -> Unit>()
+                if (m.mode == HudModel.Mode.PICK) fresh?.let { grade ->
+                    cells.add { y -> recentPick(grade, cx, y + 22f) }
+                }
                 top.replies.firstOrNull()?.let { k -> cells.add { y -> round(k, cx, y + 17f, 28f, foe); text(tx("danach", "next"), cx, y + 39f, 10f, muted, Paint.Align.CENTER, 38f, face = bold) } }
                 m.counter?.let { k -> cells.add { y -> round(k, cx, y + 17f, 28f, foe); text(tx("Konter", "Counter"), cx, y + 39f, 10f, red, Paint.Align.CENTER, 38f, face = bold) } }
                 for (a in m.moves.drop(1)) cells.add { y ->
@@ -833,14 +898,19 @@ internal class HudStyles(private val hud: FloatingHudView) {
                 if (elo != null) text(elo, 51f, 119f, 11.5f, muted, room = 118f, face = bold)
             }
             m.mode == HudModel.Mode.BAN -> {
-                text(m.title, 51f, 58f, 17f, red, room = 120f)
-                banned(51f, 71f, 18f, 1.8f, false)
-                text(if (named) m.top.name else tx("Bester Ban", "Best ban"), 51f, 103f, 14f, white, room = 120f)
-                text(if (named) tx("Bester Ban", "Best ban") else m.top.reason, 51f, 119f, 11f, muted, room = 120f, face = bold)
+                text(if (named) tx("Bester Ban", "Best ban") else m.title, 69f, 58f, 12f, red, room = 102f)
+                lines(if (named) m.top.name else m.top.reason, 69f, 84f, 16f, 102f, white, 2)
+                banned(69f, 108f, 15f, 1.5f, false)
             }
             else -> {
-                text(m.top.gain, 50f, 69f, 44f, m.top.color, room = 122f)
-                names(RectF(51f, 90f, 171f, 128f), m, 13f)
+                val x = if (widePortrait) 69f else 49f
+                val top = m.top
+                if (named && top.partner == null) {
+                    lines(top.name, x, 69f, 19f, 171f - x, white, 2)
+                    text(top.reason, x, 96f, 11.5f, muted, room = 171f - x, face = bold)
+                } else names(RectF(x, 46f, 171f, 103f), m, 17f)
+                text(top.gain, x, 115f, 18f, top.color, room = 62f)
+                if (!widePortrait) tag(m, 114f, 108f, 56f)
             }
         }
     }
@@ -884,6 +954,14 @@ internal class HudStyles(private val hud: FloatingHudView) {
         val m = shown()
         box(RectF(0f, 0f, 368f, 212f), 14f, bg, line)
         fun across(y: Float) { fill.color = line; c.drawRect(12f, y - .5f, 356f, y + .5f, fill) }
+        fun lead(move: HudMove): Float {
+            move.keys.forEachIndexed { i, key ->
+                val x = 12f + 60f * i
+                val r = RectF(x, 26f, x + 56f, 82f)
+                if (!figures || !figure(key, r)) icon(key, r, 12f)
+            }
+            return 78f + 60f * (move.keys.size - 1)
+        }
         val snap = hud.state.snapshot
         if (m.mode == HudModel.Mode.WAIT) {
             glyph(Glyph.Scan, 184f, 74f, 34f, if (m.calculating) green else muted)
@@ -907,16 +985,17 @@ internal class HudStyles(private val hud: FloatingHudView) {
                 }
                 HudModel.Mode.BAN -> {
                     val t = m.top
-                    icon(t.key, RectF(12f, 26f, 68f, 82f), 12f)
-                    text(tx("Bester Ban", "Best ban"), 78f, 34f, 10.5f, red, room = 270f, face = bold)
-                    text(t.name, 78f, 53f, 23f, white, room = 270f)
+                    lead(t)
+                    val bestBan = tx("Bester Ban", "Best ban")
+                    if (named) text(bestBan, 78f, 34f, 10.5f, red, room = 270f, face = bold)
+                    text(if (named) t.name else bestBan, 78f, if (named) 53f else 46f, 23f, white, room = 270f)
                     text(t.reason, 78f, 74f, 11.5f, muted, room = 270f, face = bold)
                     across(91f)
                     m.moves.drop(1).forEachIndexed { i, v ->
                         val y = 113f + i * 33f
                         icon(v.key, square(26f, y, 27f))
-                        text(v.name, 48f, y - 6f, 13f, white, room = 180f)
-                        text(v.reason, 48f, y + 8f, 10.5f, muted, room = 180f, face = bold)
+                        if (named) text(v.name, 48f, y - 6f, 13f, white, room = 180f)
+                        text(v.reason, 48f, if (named) y + 8f else y, if (named) 10.5f else 12f, muted, room = 180f, face = bold)
                     }
                     rule(240f, 99f, 160f)
                     banned(254f, 103f, 24f, 6f, true)
@@ -928,9 +1007,8 @@ internal class HudStyles(private val hud: FloatingHudView) {
                     val t = m.top
                     val eval = hud.state.evaluation!!
                     val best = eval.picks.first()
-                    icon(t.key, RectF(12f, 26f, 68f, 82f), 12f)
-                    text(t.names.joinToString(" + "), 78f, 45f, 22f, white, room = 190f, low = .6f)
-                    text(t.reason, 78f, 68f, 11.5f, muted, room = 190f, face = bold)
+                    val start = lead(t)
+                    names(RectF(start, 26f, 264f, 82f), m, if (named && t.partner == null) 17f else 15f)
                     if (t.chance != null) {
                         val w = if (m.enemy) 1 - best.winChance else best.winChance
                         percent(hud.motion.roll("plan", Math.round(w * 100).toInt()), 356f, 45f, 31f, if (w >= .5) green else red, Paint.Align.RIGHT)
@@ -945,13 +1023,16 @@ internal class HudStyles(private val hud: FloatingHudView) {
                         val cost = if (v.key == best.key && v.partner == best.partnerKey?.takeIf { duo }) "Top" else if (kotlin.math.abs(gap) < .1) tx("gleich", "even") else hud.formatPoints(gap / 100)
                         val left = if (v.partner == null) 34f else 50f
                         if (v.partner == null) icon(v.key, RectF(x, 169f, x + 28f, 197f), 7f) else pair(v, x + 22f, 183f, 24f)
-                        text(v.names.joinToString(" + "), x + left, 176f, 12f, white, room = cell - left - 8f, low = .75f)
-                        val cw = text(cost, x + left, 192f, 12f, if (gap <= -3) red else if (cost == "Top") green else muted, room = 40f)
+                        if (named) text(v.names.joinToString(" + "), x + left, 176f, 12f, white, room = cell - left - 8f, low = .75f)
+                        val cy = if (named) 192f else 183f
+                        val cw = text(cost, x + left, cy, if (named) 12f else 14f, if (gap <= -3) red else if (cost == "Top") green else muted, room = 40f)
                         // Who the other team most likely takes then.
                         v.replies.forEachIndexed { n, k ->
                             val at = x + left + cw + 24f + n * 18f
-                            if (n == 0) text("\u2192", at - 14f, 192f, 11f, muted, Paint.Align.CENTER, face = bold)
-                            if (at + 8f <= x + cell - 4f) icon(k, square(at, 192f, 15f), 4f)
+                            if (at + 8f <= x + cell - 4f) {
+                                if (n == 0) glyph(Glyph.Next, at - 14f, cy, 13f, muted)
+                                icon(k, square(at, cy, 15f), 4f)
+                            }
                         }
                     }
                 }
@@ -1065,7 +1146,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         for ((k, d) in now.entries.toList().reversed()) {
             val (v, i, at) = d
             dealt[k] = d
-            card(k, v, i, hud.motion.glide("card $k", at, at.copyOf().also { it[1] = 210f }), m)
+            card(k, v, i, hud.motion.glide("card $k", at, at.copyOf().also { it[1] += 8f }), m)
         }
         if (m.mode != HudModel.Mode.BAN) tag(m, 12f, 16f)
         val hover = hud.hovered()
@@ -1115,12 +1196,12 @@ internal class HudStyles(private val hud: FloatingHudView) {
                 figure(k, RectF(p.left + 2f, p.top - over + (if (j == 0) 1f else 5f), p.right - 2f, p.bottom), if (v.keys.size > 1) 1.5f else 1.12f, tile = false, out = if (j == 0 && v.keys.size == 1) OUT else 0f)
                 c.restore()
                 c.clipPath(Path().apply { addRoundRect(r, 12f, 12f, Path.Direction.CW) })
-            } else picture(k, Path().apply { addRect(p, Path.Direction.CW) }, p, .32f, remark = true)
+            } else picture(k, Path().apply { addRect(p, Path.Direction.CW) }, p, .32f)
             if (named && first > .02f) {
                 val nw = min(width(v.names[j], 11.5f), w - 14f) + 11f
                 box(RectF(p.left - 6f, p.bottom - 17f, p.left + nw, p.bottom + 6f), 6f, ColorUtils.setAlphaComponent(bg, (first * 255).toInt()))
                 if (j == v.keys.size - 1) { fill.color = ColorUtils.blendARGB(el, light, first); c.drawRect(p.left, p.bottom, p.right, p.bottom + 7f, fill) }
-                else if (!stands) { part("edge $j"); picture(v.keys[j + 1], Path().apply { addRect(RectF(r.left, p.bottom + 1.5f, r.right, p.bottom + 7f), Path.Direction.CW) }, RectF(r.left, p.bottom + 1.5f, r.right, p.bottom + ph), .32f, remark = true) }
+                else if (!stands) { part("edge $j"); picture(v.keys[j + 1], Path().apply { addRect(RectF(r.left, p.bottom + 1.5f, r.right, p.bottom + 7f), Path.Direction.CW) }, RectF(r.left, p.bottom + 1.5f, r.right, p.bottom + ph), .32f) }
                 part("name $j")
                 text(v.names[j], p.left + 5f, p.bottom - 8f, 11.5f, ColorUtils.setAlphaComponent(white, (first * 255).toInt()), room = w - 14f)
             }
@@ -1287,8 +1368,8 @@ internal class HudStyles(private val hud: FloatingHudView) {
     }
 
     /** [seen] = width of the picture inside the plate (plates at the right edge run out of the window). */
-    private fun head(key: String, x: Float, w: Float, y: Float, h: Float, focusY: Float = .3f, seen: Float = w, remark: Boolean = false) =
-        picture(key, slanted(x, w, y, h), RectF(at(x, y + h), y, at(x + seen, y), y + h), focusY, skew = h * slant, remark = remark)
+    private fun head(key: String, x: Float, w: Float, y: Float, h: Float, focusY: Float = .3f, seen: Float = w) =
+        picture(key, slanted(x, w, y, h), RectF(at(x, y + h), y, at(x + seen, y), y + h), focusY, skew = h * slant)
 
     private class Tab(val label: String, val face: String?, val grade: PickGrade? = null, val color: Int = 0)
 
@@ -1297,7 +1378,10 @@ internal class HudStyles(private val hud: FloatingHudView) {
         out.add(Tab(if (m.mode == HudModel.Mode.WAIT) "Slengine" else m.title, null))
         if (m.mode == HudModel.Mode.BAN) out.add(Tab(m.sub + " " + tx("Bans", "Bans"), null))
         val hover = hud.hovered()
+        val grade = fresh
         if (hover != null) out.add(Tab(gradeText(hover.second.first) + " " + hud.formatPoints(hover.second.second), hover.first, hover.second.first))
+        else if (grade != null && m.mode == HudModel.Mode.PICK)
+            out.add(Tab(gradeText(grade.grade) + " " + hud.formatPoints(grade.shownPoints / 100.0), grade.brawlerKey, grade.grade))
         else if (m.mode == HudModel.Mode.PICK) {
             m.top.replies.firstOrNull()?.let { out.add(Tab(if (m.enemy) tx("Blau danach", "Blue next") else tx("Rot danach", "Red next"), it)) }
             m.counter?.let { out.add(Tab(tx("Konter", "Counter"), it, color = red)) }

@@ -83,4 +83,36 @@ class NextDraftTest {
         val held = finished()
         assertTrue(SlengineSessionStore.shouldKeepHeld(held, held.copy(phase = DraftPhase.PICK, bluePicks = held.bluePicks.take(1), redPicks = emptyList(), mapRecognized = false)))
     }
+
+    /** The bans were missed (late from the lobby, or their headline was not read): the picks must not stay on the old result. */
+    @Test fun aDraftThatIsFirstSeenInThePicks() {
+        finished()
+        away(60)
+        repeat(8) { picks(2, old) }
+        assertFalse(tracker.isFinished)
+        assertEquals(2, picks(2, old)!!.totalPicks)
+    }
+
+    @Test fun aFightThatOnceLookedLikeADraftDoesNotHideTheNextOne() {
+        finished()
+        away(60)
+        picks(0, null)
+        away(5)
+        repeat(8) { picks(1, old) }
+        assertFalse(tracker.isFinished)
+    }
+
+    @Test fun picksWithoutAMapNameKeepTheResult() {
+        finished()
+        away(60)
+        repeat(40) { picks(0, null) }
+        assertTrue(tracker.isFinished)
+    }
+
+    @Test fun lostCheckmarksRightAfterTheDraftKeepTheResult() {
+        finished()
+        away(8)
+        repeat(40) { picks(0, old) }
+        assertTrue(tracker.isFinished)
+    }
 }

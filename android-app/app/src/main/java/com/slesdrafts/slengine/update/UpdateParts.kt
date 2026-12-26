@@ -15,28 +15,32 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.slesdrafts.slengine.MainActivity
 import com.slesdrafts.slengine.R
+import com.slesdrafts.slengine.engine.SlengineSessionStore
 import com.slesdrafts.slengine.model.tx
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /** Looks for a new version now and then, in a Wi-Fi network only. */
 class UpdateJob : JobService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val jobs = mutableMapOf<Int, Job>()
 
     override fun onStartJob(params: JobParameters): Boolean {
-        scope.launch {
+        jobs[params.jobId] = scope.launch {
             AppUpdater.init(applicationContext)
             AppUpdater.quietly()
+            jobs.remove(params.jobId)
             jobFinished(params, false)
         }
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        scope.cancel()
+        jobs.remove(params.jobId)?.cancel()
         return true
     }
 
@@ -54,7 +58,7 @@ class UpdateAnswer : BroadcastReceiver() {
         Log.i("SlengineUpdate", "answer $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}, by tap $byTap")
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             val ask = @Suppress("DEPRECATION") intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-            if (byTap && AppUpdater.inFront && ask != null) {
+            if (byTap && AppUpdater.inFront && !SlengineSessionStore.state.value.isLiveActive && ask != null) {
                 if (runCatching { context.startActivity(ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
                 AppUpdater.failed(AppUpdate.Problem.BLOCKED)
             } else {

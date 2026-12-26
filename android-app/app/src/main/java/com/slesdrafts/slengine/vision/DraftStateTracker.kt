@@ -53,6 +53,8 @@ class DraftStateTracker {
     private var nonDraftStreak = 0
     private var banPhaseStreak = 0
     private var emptyBoardStreak = 0
+    /** Pictures in a row with an open pick although the draft was finished. */
+    private var openBoardStreak = 0
     /** Frames in a row a pick was locked in the game but no brawler could be read. */
     private val unreadStreak = IntArray(6)
     /** The own place in the blue team (0..2), once it is known. */
@@ -98,7 +100,6 @@ class DraftStateTracker {
     /** How long the draft was off the screen before this ban phase (someone left, lobby, a fight). */
     private var awayFrames = 0
     private var banHeaderStreak = 0
-    private var freshBoardStreak = 0
     /** A map name was read since the draft came back to the screen: the player search looks like a ban phase, but names no map. */
     var mapNamed = false
         private set
@@ -111,7 +112,7 @@ class DraftStateTracker {
      * the "Final preparation" after the last pick, which looks the same but for the headline.
      */
     private fun isNewDraft(): Boolean = when {
-        phase == DraftPhase.FINISHED -> banHeaderStreak >= 3 || mapNamed && awayFrames >= 30 && banPhaseStreak >= 18
+        phase == DraftPhase.FINISHED -> banHeaderStreak >= 3 || mapNamed && awayFrames >= MATCH_FRAMES && banPhaseStreak >= 18
         awayFrames >= 6 -> banHeaderStreak >= 3 || banPhaseStreak >= 18
         // In a running draft one picture may flicker.
         else -> banPhaseStreak >= 18
@@ -161,11 +162,11 @@ class DraftStateTracker {
         isMapOutdated = false
         awayFrames = 0
         banHeaderStreak = 0
-        freshBoardStreak = 0
         clearSlots()
         nonDraftStreak = 0
         banPhaseStreak = 0
         emptyBoardStreak = 0
+        openBoardStreak = 0
     }
 
     private fun clearSlots() {
@@ -195,6 +196,7 @@ class DraftStateTracker {
 
         if (!analysis.isDraftScreen) {
             nonDraftStreak++
+            openBoardStreak = 0
             if (nonDraftStreak >= 4) { mapNamed = false; banPhaseStreak = 0 }
             // Without a map there was no draft: the red "Exit" of the player search was once read as three bans of
             // the enemy, which then stood in the real draft.
@@ -299,13 +301,12 @@ class DraftStateTracker {
             }
         } else if (analysis.isPickPhase) {
             banPhaseStreak = 0
-            // A finished draft is frozen (prep / loadout frames drop the checkmarks). After a match, with the map name read
-            // and free places on the board, it is the next draft whose ban phase was not seen: without this the window
-            // stayed hidden and the old picks stood for the whole draft.
+            // A finished draft is frozen (prep / loadout frames drop the checkmarks), until a match was played and the
+            // picks are open again: whoever missed the bans of the next draft would keep the old result for good.
             if (phase == DraftPhase.FINISHED && !immediate) {
-                val fresh = awayFrames >= 30 && mapNamed && analysis.picks.size == 6 && analysis.picks.count { it.isEmpty && !it.isHidden } >= 3
-                freshBoardStreak = if (fresh) freshBoardStreak + 1 else 0
-                if (freshBoardStreak < 4) {
+                val open = analysis.picks.size == 6 && analysis.picks.count { it.isEmpty && !it.isHidden } >= 1
+                openBoardStreak = if (open) openBoardStreak + 1 else 0
+                if (!mapNamed || awayFrames < MATCH_FRAMES || openBoardStreak < 4) {
                     enforceUniqueness()
                     return buildSnapshotIfMapReady()
                 }
@@ -404,11 +405,16 @@ class DraftStateTracker {
         outdatedFrames = 0
         awayFrames = 0
         banHeaderStreak = 0
-        freshBoardStreak = 0
         banPhaseStreak = 0
         emptyBoardStreak = 0
+        openBoardStreak = 0
         nonDraftStreak = 0
         phase = DraftPhase.BAN
+    }
+
+    private companion object {
+        /** The draft was away at least this long: a match was played, not only the preparation before it. */
+        const val MATCH_FRAMES = 30
     }
 
     private fun pushVote(map: HashMap<String, MutableList<Vote>>, id: String, key: String, score: Float): List<Vote> {

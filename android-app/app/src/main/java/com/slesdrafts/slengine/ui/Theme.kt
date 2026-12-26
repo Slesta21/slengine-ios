@@ -9,11 +9,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import com.slesdrafts.slengine.R
 
@@ -71,7 +73,10 @@ fun t(de: String, en: String): String { LocalLang.current; return if (LocalEngli
 
 @Composable
 fun SlengineTheme(english: Boolean = false, lang: String = if (english) "en" else "de", content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalEnglish provides english, LocalLang provides lang, LocalContentColor provides SlesColors.TextPrimary) {
+    CompositionLocalProvider(
+        LocalEnglish provides english, LocalLang provides lang, LocalContentColor provides SlesColors.TextPrimary,
+        LocalLayoutDirection provides if (lang == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr
+    ) {
         MaterialTheme(colorScheme = DarkScheme, typography = Typography(bodyLarge = Base, bodyMedium = Base, labelLarge = Base), content = content)
     }
 }

@@ -171,7 +171,7 @@ fun pointsOf(pick: PickRecommendation, before: Double): Double = pick.shownChanc
 /** How the marks in the grid of the game look: every suggestion with its rank, or one that stands out with what it gains. */
 enum class MarkStyle(val id: String) {
     RANK("rank"), BANNER("banner");
-    companion object { fun of(id: String) = entries.firstOrNull { it.id == id } ?: RANK }
+    companion object { fun of(id: String) = entries.firstOrNull { it.id == id } ?: BANNER }
 }
 
 /** `lvGenau`: 0..100 per team, null without a rated pick. */
@@ -182,9 +182,10 @@ fun teamAccuracy(history: List<PickHistoryEntry>, team: TeamColor): Int? {
 }
 
 /** `lvPkt`: "+4,2", "\u22122,1", "\u00b10,0". [value] is a win chance difference (0.042). */
-fun formatPoints(value: Double, english: Boolean): String {
+fun formatPoints(value: Double, english: Boolean, compact: Boolean = false): String {
     val r = Math.round(value * 1000.0) / 10.0
     val sign = if (r > 0) "+" else if (r < 0) "\u2212" else "\u00b1"
+    if (compact && kotlin.math.abs(r) >= 10) return sign + Math.round(kotlin.math.abs(r))
     val s = String.format(java.util.Locale.US, "%.1f", kotlin.math.abs(r))
     return sign + if (english) s else s.replace('.', ',')
 }
@@ -311,7 +312,8 @@ enum class OverlayStyle(val id: String, val labelDe: String, val labelEn: String
     SOCKEL("sockel", "Sockel", "Dock"),
     FUGE("fuge", "Seitenleiste", "Side rail"),
     SPIEL("spiel", "Im Spiel", "In game"),
-    STRATEGE("stratege", "Stratege", "Strategist");
+    STRATEGE("stratege", "Stratege", "Strategist"),
+    PIP("pip", "Pip", "Pip");
 
     val next get() = entries[(ordinal + 1) % entries.size]
 
@@ -387,9 +389,9 @@ data class SlengineSettings(
     val seeThrough: Boolean = false,
     /** Marks around the suggested brawlers in the grid of the game (`service/GridMarks`). */
     val markGrid: Boolean = false,
-    val markStyle: MarkStyle = MarkStyle.RANK,
-    /** Everything in the grid but the marked brawlers gets dark. */
-    val markDim: Boolean = true,
+    val markStyle: MarkStyle = MarkStyle.BANNER,
+    /** The grid gets darker around the marked brawlers. */
+    val markDim: Boolean = false,
     /** A notice over Brawl Stars when Live is off (`service/LiveReminderService`). */
     val liveReminder: Boolean = false,
     /** For slow phones: the floating window and its pictures in the app change at once, without transitions. */

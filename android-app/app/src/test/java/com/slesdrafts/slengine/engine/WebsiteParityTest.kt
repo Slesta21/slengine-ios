@@ -83,6 +83,21 @@ class WebsiteParityTest {
         assertTrue(DraftArchive(prefs).drafts.isEmpty())
     }
 
+    @Test fun confirmedPickPhaseReleasesFinishedBoardEvenOnSameMap() {
+        val store = SlengineSessionStore
+        store.init(ctx)
+        store.resetDraft()
+        val draft = store.state.value.snapshot!!.copy(phase = DraftPhase.PICK, bluePicks = listOf("MANDY"))
+        val finished = draft.copy(phase = DraftPhase.FINISHED,
+            bluePicks = listOf("MANDY", "MAX", "VINCE"), redPicks = listOf("NAJIA", "BERRY", "BROCK"))
+        store.applyManualDraft(finished)
+        store.onLiveSnapshot(draft, "partial")
+        assertEquals(finished, store.state.value.snapshot)
+        store.onLiveSnapshot(draft, "next draft", resumedAtPicks = true)
+        assertEquals(draft, store.state.value.snapshot)
+        assertTrue(store.state.value.pickHistory.isEmpty())
+    }
+
     @Test fun byHandFromBansToFinishAndBack() {
         val s = SlengineSessionStore
         s.init(ctx)

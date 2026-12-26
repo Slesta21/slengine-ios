@@ -27,6 +27,21 @@ class UpdateTest {
         // A broken sum is not "no sum".
         assertNull(Release.newer("""{"code":90,"name":"1.1.90","sha256":""}""", 89))
         assertNull(Release.newer("""{"code":90,"name":"1.1.90","sha256":null}""", 89))
+        assertNull(Release.newer("""{"code":90,"name":"1.1.90","size":-1}""", 89))
+        assertNull(Release.newer("""{"code":90,"name":"1.1.90","size":null}""", 89))
+    }
+
+    @Test fun onlyTheAnnouncedApkCanReplaceThisApp() {
+        val f = File.createTempFile("apk", null).apply { writeText("abc"); deleteOnExit() }
+        val r = Release(90, "1.1.90", Release.sha256(f), f.length(), 0)
+        assertTrue(r.matchesFile(f))
+        assertFalse(r.copy(size = 4).matchesFile(f))
+        f.writeText("abd")
+        assertFalse(r.matchesFile(f))
+        assertTrue(r.matchesPackage("app", "app", 90, 89))
+        assertFalse(r.matchesPackage("other", "app", 90, 89))
+        assertFalse(r.matchesPackage("app", "app", 91, 89))
+        assertFalse(r.matchesPackage("app", "app", 90, 90))
     }
 
     @Test fun sumOfAFile() {

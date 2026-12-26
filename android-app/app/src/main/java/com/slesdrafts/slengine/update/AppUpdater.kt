@@ -239,7 +239,7 @@ object AppUpdater {
             if (QuietTime.needsUser(Build.VERSION.SDK_INT, canInstall(), auto, tries(r.code)) && !busy &&
                 QuietTime.ripe(System.currentTimeMillis(), r.time, stage()) && prefs.getLong("noted", 0) != r.code && UpdateNote.show(app, r.name)
             ) prefs.edit().putLong("noted", r.code).apply()
-            if (!auto || !canInstall()) return
+            if (!auto || !canInstall() || state.isLiveActive) return
             if (tries(r.code) >= QuietTime.MAX_TRIES) { Log.i(TAG, "${r.name} failed too often, waits for a tap"); return }
             // The look is tiny, the file is not: only on Wi-Fi.
             if (metered()) { Log.i(TAG, "waits for Wi-Fi"); soon(); return }
@@ -326,11 +326,10 @@ object AppUpdater {
 
     /** The announced file, whole, and really our app in a newer version. The signature is checked by Android itself. */
     private fun isGood(f: File, r: Release): Boolean {
-        if (r.size > 0 && f.length() != r.size) return false
-        if (r.sha256 != null && Release.sha256(f) != r.sha256) return false
+        if (!r.matchesFile(f)) return false
         val p = app.packageManager.getPackageArchiveInfo(f.path, 0) ?: return false
         val code = if (Build.VERSION.SDK_INT >= 28) p.longVersionCode else @Suppress("DEPRECATION") p.versionCode.toLong()
-        return p.packageName == app.packageName && code == r.code && code > SlesdraftsApp.versionCode
+        return r.matchesPackage(p.packageName, app.packageName, code, SlesdraftsApp.versionCode)
     }
 
     /** Removes files of versions up to [code], and everything half loaded. */
@@ -355,7 +354,11 @@ object AppUpdater {
                     s.fsync(to)
                 }
                 // The last look: from here on Android ends the app whenever it is ready.
-                if (SlengineSessionStore.state.value.isLiveActive) throw Failed(AppUpdate.Problem.OTHER, "Live was started")
+                val state = SlengineSessionStore.state.value
+                if (state.isLiveActive || !byTap && (!state.settings.autoUpdate || inFront || metered() ||
+                        app.getSystemService(PowerManager::class.java)?.isInteractive != false)) {
+                    throw Failed(AppUpdate.Problem.OTHER, "Update deferred")
+                }
                 val answer = Intent(app, UpdateAnswer::class.java).putExtra(UpdateAnswer.BY_TAP, byTap)
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
                 s.commit(PendingIntent.getBroadcast(app, id, answer, flags).intentSender)
