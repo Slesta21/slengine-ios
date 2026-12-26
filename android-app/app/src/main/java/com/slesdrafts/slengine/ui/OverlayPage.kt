@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.slesdrafts.slengine.model.MarkStyle
 import com.slesdrafts.slengine.model.OverlayStyle
 import com.slesdrafts.slengine.model.SlengineSettings
 
@@ -92,7 +93,11 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                 Segmented(listOf(t("Ban-Phase", "Ban phase"), t("Dein Pick", "Your pick"), t("Bewertung", "Rating")), if (demo == null) moment else -1, Modifier.fillMaxWidth(), 40.dp) { moment = it; held = true; demo = null }
             }
         }
-        item("tabs") { Tabs(listOf(t("Stil", "Style"), t("Anzeige", "Display"), t("Verhalten", "Behavior")), tab) { tab = it; demo = null } }
+        item("tabs") { Tabs(listOf(t("Stil", "Style"), t("Markieren", "Marks"), t("Anzeige", "Display"), t("Verhalten", "Behavior")), tab) {
+            tab = it; demo = null
+            // The marks belong to the own pick: that moment stays while they are chosen.
+            if (it == 1) { moment = 1; held = true }
+        } }
         when (tab) {
             0 -> items(OverlayStyle.entries.chunked(2), { it[0].id }) { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -100,7 +105,8 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-            1 -> {
+            1 -> item("marks") { MarkCards(settings, scale) { change -> onUpdate(change); moment = 1; held = true; demo = null } }
+            2 -> {
                 item("size") { SizeCard(style, scale, covered, { scale = it }) { resize(it) } }
                 item("pictures") {
                     Group(t("Vorschläge", "Suggestions")) {
@@ -110,48 +116,56 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                                 ChoiceCard(label, on, Modifier.weight(1f), settings.copy(overlayFigures = figures, overlayMix = mix), scale, true) { onUpdate { it.copy(overlayFigures = figures, overlayMix = mix) } }
                             }
                         }
-                        Section(gap = 0.dp) {
-                            SwitchRow(t("Brawler-Farben", "Brawler colors"), t("Jeder Brawler bekommt seine eigene Farbe als Rahmen.", "Every brawler gets a frame in its own color."), settings.overlayColors) { v -> onUpdate { it.copy(overlayColors = v) } }
-                        }
                     }
                 }
-                item("names") {
-                    Group(t("Brawler-Namen", "Brawler names")) {
-                        Pair2(
-                            { m -> ChoiceCard(t("Mit Namen", "With names"), settings.overlayNames, m, settings.copy(overlayNames = true), scale) { onUpdate { it.copy(overlayNames = true) } } },
-                            { m -> ChoiceCard(t("Ohne Namen", "Without names"), !settings.overlayNames, m, settings.copy(overlayNames = false), scale) { onUpdate { it.copy(overlayNames = false) } } },
-                        )
+                item("looks") {
+                    Section(gap = 0.dp) {
+                        SwitchRow(t("Brawler-Namen", "Brawler names"), null, settings.overlayNames) { v -> onUpdate { it.copy(overlayNames = v) } }
+                        Hairline()
+                        SwitchRow(t("Brawler-Farben", "Brawler colors"), t("Jeder Brawler bekommt seine eigene Farbe als Rahmen.", "Every brawler gets a frame in its own color."), settings.overlayColors) { v -> onUpdate { it.copy(overlayColors = v) } }
+                        Hairline()
+                        Text(t("Durchsichtiger Hintergrund", "See-through background"), fontSize = 15.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 17.dp))
+                        FadeRow(settings.glass, t("Hintergrund", "Background"), 0..SlengineSettings.MAX_GLASS) { v -> onUpdate { it.copy(glass = v) }; demo = null }
                     }
                 }
             }
-            else -> item("behavior") {
+            else -> {
                 fun play(on: Boolean, s: PreviewScene) { demo = if (on) s else null }
-                Section(gap = 0.dp) {
-                    SwitchRow(t("Meldung nach jedem Pick", "Message after each pick"), t("Sagt sofort, wie gut der Pick war.", "Says at once how good the pick was."), settings.pickMessage, Tag.Recommended) { v ->
+                item("game") {
+                    Section(gap = 0.dp) {
+                        SwitchRow(t("Meldung nach jedem Pick", "Message after each pick"), t("Sagt sofort, wie gut der Pick war.", "Says at once how good the pick was."), settings.pickMessage) { v ->
                         onUpdate { it.copy(pickMessage = v) }; demo = null; moment = MOMENTS.indexOf(PreviewScene.Rated); held = true
                     }
-                    Hairline()
-                    SwitchRow(t("Im Match ausblenden", "Hide during the match"), t("Nach dem Draft verschwindet das Overlay und kommt beim nächsten zurück.", "After the draft the overlay disappears and comes back with the next one."), settings.hideInMatch, Tag.Recommended) { v -> onUpdate { it.copy(hideInMatch = v) } }
-                    Hairline()
-                    Text(t("Durchsichtiger Hintergrund", "See-through background"), fontSize = 15.sp, color = SlesColors.TextPrimary, modifier = Modifier.padding(top = 14.dp))
-                    FadeRow(settings.glass, t("Hintergrund", "Background"), 0..SlengineSettings.MAX_GLASS) { v -> onUpdate { it.copy(glass = v) }; demo = null }
-                    Hairline()
-                    SwitchRow(t("Durchtippen", "Tap through"), t("Tipper gehen durch das Fenster ins Spiel. Zum Bedienen auf das Schloss am Fenster tippen.", "Taps go through the window into the game. To use the window, tap its lock."), settings.tapThrough, Tag.Recommended) { v ->
+                        Hairline()
+                        SwitchRow(t("Im Match ausblenden", "Hide during the match"), t("Nach dem Draft verschwindet das Overlay und kommt beim nächsten zurück.", "After the draft the overlay disappears and comes back with the next one."), settings.hideInMatch) { v -> onUpdate { it.copy(hideInMatch = v) } }
+                        Hairline()
+                        SwitchRow(t("Durchtippen", "Tap through"), t("Tipper gehen durch das Fenster ins Spiel. Zum Bedienen auf das Schloss am Fenster tippen.", "Taps go through the window into the game. To use the window, tap its lock."), settings.tapThrough) { v ->
                         onUpdate { it.copy(tapThrough = v) }; play(v, PreviewScene.Tap)
                     }
-                    if (settings.tapThrough) FadeRow(settings.tapFade, t("Transparenz", "Transparency"), SlengineSettings.MIN_FADE..SlengineSettings.MAX_FADE) { v -> onUpdate { it.copy(tapFade = v) }; play(true, PreviewScene.Tap) }
-                    Hairline()
-                    MarkRows(settings, onUpdate)
-                    if (Build.VERSION.SDK_INT >= 34) {
-                        Hairline()
-                        SwitchRow(
+                        if (settings.tapThrough) FadeRow(settings.tapFade, t("Transparenz", "Transparency"), SlengineSettings.MIN_FADE..SlengineSettings.MAX_FADE) { v -> onUpdate { it.copy(tapFade = v) }; play(true, PreviewScene.Tap) }
+                    }
+                }
+                item("device") {
+                    Group(t("Für dein Gerät", "For your device")) {
+                        Section(gap = 0.dp) {
+                            SwitchRow(t("Reduzierte Animationen", "Reduced animations"), t("Für langsame Geräte: Das Fenster wechselt sofort, ohne Übergänge.", "For slow devices: the window changes at once, without transitions."), settings.reduceMotion) { v -> onUpdate { it.copy(reduceMotion = v) } }
+                            if (Build.VERSION.SDK_INT >= 34) {
+                                Hairline()
+                                SwitchRow(
                             t("Durch das Fenster lesen", "Read through the window"),
                             if (settings.seeThrough) t("Beim nächsten Live-Start in Android „Eine App“ und dann Brawl Stars wählen. So verdeckt das Fenster nichts mehr.", "At the next Live start, choose “A single app” in Android, then Brawl Stars. The window then hides nothing.")
                             else t("Liest den Draft auch unter dem Fenster.", "Also reads the draft underneath the window."),
                             settings.seeThrough, Tag.Trial) { v -> onUpdate { it.copy(seeThrough = v) }; play(v, PreviewScene.Scan) }
+                            }
+                        }
                     }
-                    Hairline()
-                    SwitchRow(t("Reduzierte Animationen", "Reduced animations"), t("Für langsame Geräte: Das Fenster wechselt sofort, ohne Übergänge.", "For slow devices: the window changes at once, without transitions."), settings.reduceMotion) { v -> onUpdate { it.copy(reduceMotion = v) } }
+                }
+                item("reset") {
+                    var sure by remember { mutableStateOf(false) }
+                    ActionButton(if (sure) t("Wirklich zurücksetzen?", "Really reset?") else t("Overlay zurücksetzen", "Reset overlay"), Modifier.fillMaxWidth()) {
+                        if (sure) { onUpdate { it.withDefaultOverlay() }; resize(style.defaultScale); demo = null }
+                        sure = !sure
+                    }
                 }
             }
         }
@@ -207,15 +221,15 @@ private fun FadeRow(fade: Int, label: String, range: IntRange, onSet: (Int) -> U
     Text("$at %", fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.width(46.dp))
 }
 
-/** The three parts of the page; quieter than [Segmented], which belongs to the picture above. */
+/** The parts of the page; quieter than [Segmented], which belongs to the picture above. */
 @Composable
 private fun Tabs(names: List<String>, selected: Int, onSelect: (Int) -> Unit) = Box(Modifier.fillMaxWidth().padding(top = 6.dp)) {
     Hairline(Modifier.align(Alignment.BottomCenter))
     Row(Modifier.fillMaxWidth()) {
         names.forEachIndexed { i, name ->
             val on = i == selected
-            Box(Modifier.weight(1f).height(48.dp).selectable(on, role = Role.Tab) { onSelect(i) }, contentAlignment = Alignment.Center) {
-                Text(name, color = if (on) SlesColors.TextPrimary else SlesColors.TextSecondary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Box(Modifier.weight(name.length + 3f).height(48.dp).selectable(on, role = Role.Tab) { onSelect(i) }, contentAlignment = Alignment.Center) {
+                Text(name, color = if (on) SlesColors.TextPrimary else SlesColors.TextSecondary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 if (on) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp).background(SlesColors.TextPrimary))
             }
         }
@@ -270,7 +284,7 @@ private fun recommendedStyle() = if (LocalConfiguration.current.smallestScreenWi
 @Composable
 private fun LookCard(settings: SlengineSettings, s: OverlayStyle, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Column(modifier.selectable(selected, role = Role.RadioButton, onClick = onClick).padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OverlayPreview(settings.copy(tapThrough = false), s, null, Modifier.fillMaxWidth().aspectRatio(RATIO).choice(selected))
+        OverlayPreview(settings.copy(tapThrough = false, markGrid = false), s, null, Modifier.fillMaxWidth().aspectRatio(RATIO).choice(selected))
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(t(s.labelDe, s.labelEn), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -282,18 +296,13 @@ private fun LookCard(settings: SlengineSettings, s: OverlayStyle, selected: Bool
     }
 }
 
-/** Two cards next to each other. */
+/** One of some variants, shown by the window of the chosen look or, with [grid], by the brawlers to choose from. */
 @Composable
-private fun Pair2(a: @Composable (Modifier) -> Unit, b: @Composable (Modifier) -> Unit) =
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { a(Modifier.weight(1f)); b(Modifier.weight(1f)) }
-
-/** One of two variants, shown by the window of the chosen look. */
-@Composable
-private fun ChoiceCard(label: String, selected: Boolean, modifier: Modifier, shown: SlengineSettings, scale: Float, picture: Boolean = false, onClick: () -> Unit) {
+private fun ChoiceCard(label: String, selected: Boolean, modifier: Modifier, shown: SlengineSettings, scale: Float, picture: Boolean = false, grid: Boolean = false, onClick: () -> Unit) {
     Column(modifier.selectable(selected, role = Role.RadioButton, onClick = onClick).padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OverlayPreview(shown.copy(tapThrough = false), shown.overlayStyle, scale, Modifier.fillMaxWidth().aspectRatio(if (picture) 1f else 1.35f).choice(selected), close = true, picture = picture)
+        OverlayPreview(shown.copy(tapThrough = false), shown.overlayStyle, scale, Modifier.fillMaxWidth().aspectRatio(if (picture) 1f else if (grid) .82f else 1.35f).choice(selected), close = true, picture = picture, grid = grid)
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+            Text(label, fontSize = 14.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, modifier = Modifier.weight(1f))
             Chosen(selected)
         }
     }
@@ -301,31 +310,42 @@ private fun ChoiceCard(label: String, selected: Boolean, modifier: Modifier, sho
 
 /** An option that is on or off; the large picture on top shows what it does. */
 @Composable
-private fun SwitchRow(label: String, text: String, on: Boolean, tag: Tag? = null, onChange: (Boolean) -> Unit) =
+private fun SwitchRow(label: String, text: String?, on: Boolean, tag: Tag? = null, onChange: (Boolean) -> Unit) =
     Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange).padding(vertical = 17.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(label, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-            Text(text, color = SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 18.5.sp)
+            if (text != null) Text(text, color = SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 18.5.sp)
             if (tag != null) Box(Modifier.padding(top = 3.dp)) { TagLabel(tag) }
         }
         Toggle(on)
     }
 
-/** Marks in the grid of the game. Weak devices get a warning before it is switched on, and it stays below the switch. */
+/** Marks in the grid of the game, chosen by looking at them. Weak devices get a warning before they are switched on, and it stays below. */
 @Composable
-private fun MarkRows(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit) {
+private fun MarkCards(settings: SlengineSettings, scale: Float, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit) {
     val context = LocalContext.current
     val weak = remember { com.slesdrafts.slengine.service.HeatRisk.of(context) }
-    var ask by rememberSaveable { mutableStateOf(false) }
-    SwitchRow(t("Im Spiel markieren", "Mark in the game"), t("Zeigt den besten Pick und die besten Bans groß auf den Brawlern in der Auswahl.", "Shows the best pick and the best bans in large on the brawlers in the selection."), settings.markGrid, Tag.Trial) { v ->
-        if (v && weak) ask = true else onUpdate { it.copy(markGrid = v) }
+    /** Waits for the answer to the warning. */
+    var ask by rememberSaveable { mutableStateOf<MarkStyle?>(null) }
+    fun choose(style: MarkStyle) = onUpdate { it.copy(markGrid = true, markStyle = style) }
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(t("Im Spiel markieren", "Mark in the game"), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text(t("Zeigt den besten Pick und die besten Bans groß auf den Brawlern in der Auswahl.", "Shows the best pick and the best bans in large on the brawlers in the selection."), color = SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 18.5.sp)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChoiceCard(t("Aus", "Off"), !settings.markGrid, Modifier.weight(1f), settings.copy(markGrid = false), scale, grid = true) { onUpdate { it.copy(markGrid = false) } }
+            for ((style, label) in listOf(MarkStyle.RANK to t("Mit Rang", "With ranks"), MarkStyle.entries.first { it != MarkStyle.RANK } to t("Bester groß", "Best one large")))
+                ChoiceCard(label, settings.markGrid && settings.markStyle == style, Modifier.weight(1f), settings.copy(markGrid = true, markStyle = style), scale, grid = true) {
+                    if (weak && !settings.markGrid) ask = style else choose(style)
+                }
+        }
+        if (settings.markGrid) Section(gap = 0.dp) {
+            SwitchRow(t("Rest abdunkeln", "Darken the rest"), t("Nur die Vorschläge bleiben hell.", "Only the suggestions stay bright."), settings.markDim) { v -> onUpdate { it.copy(markDim = v) } }
+            if (weak) Text(t("Dein Gerät wird damit wahrscheinlich heiß. Schalte es aus, wenn das Spiel ruckelt.", "This will probably make your device hot. Turn it off if the game stutters."), color = SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 18.5.sp, modifier = Modifier.padding(bottom = 14.dp))
+        }
     }
-    if (settings.markGrid) {
-        Segmented(listOf(t("Mit Rang", "With ranks"), t("Bester groß", "Best one large")), settings.markStyle.ordinal, Modifier.fillMaxWidth()) { i -> onUpdate { it.copy(markStyle = com.slesdrafts.slengine.model.MarkStyle.entries[i]) } }
-        SwitchRow(t("Rest abdunkeln", "Darken the rest"), t("Nur die Vorschläge bleiben hell.", "Only the suggestions stay bright."), settings.markDim) { v -> onUpdate { it.copy(markDim = v) } }
-        if (weak) Text(t("Dein Gerät wird damit wahrscheinlich heiß. Schalte es aus, wenn das Spiel ruckelt.", "This will probably make your device hot. Turn it off if the game stutters."), color = SlesColors.TextPrimary, fontSize = 13.5.sp, lineHeight = 18.5.sp, modifier = Modifier.padding(bottom = 14.dp))
-    }
-    if (ask) Dialog({ ask = false }) { HeatCard({ ask = false; onUpdate { it.copy(markGrid = true) } }) { ask = false } }
+    ask?.let { style -> Dialog({ ask = null }) { HeatCard({ ask = null; choose(style) }) { ask = null } } }
 }
 
 @Composable

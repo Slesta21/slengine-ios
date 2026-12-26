@@ -88,6 +88,10 @@ class LiveOverlayService : Service() {
         private const val UNNAMED_MS = 2_500L
         /** One picture of the screen, until a moved mark is visible. */
         private const val DRAW_MS = 17.0
+        /** After the last step the grid counts as still. */
+        private const val REST_MS = 220L
+        /** How many candidates are looked up before they are suggested. */
+        private const val AHEAD = 10
         /** In cells of the grid. */
         private const val MAX_AHEAD = .6
         /** A change of light needs at least this long to reach the recording; then the picture itself tells. */
@@ -785,6 +789,7 @@ class LiveOverlayService : Service() {
     private var foundScroll = 0
     private var gridTries = 0
     private var gridAsked = emptySet<String>()
+    private var gridNext = emptySet<String>()
     private var lastAnalysis: FrameAnalysisResult? = null
 
     // Main thread
@@ -798,6 +803,9 @@ class LiveOverlayService : Service() {
     /** From the picture on the screen until our mark is there. */
     private var delayMs = 0.0
     private val settle = Runnable { scrollSpeed = 0.0; placeMarks() }
+    /** The light changes only while the grid stands still: until the new light is certain no step can be measured. */
+    private val rest = Runnable { placeMarks() }
+    private val gridRests get() = SystemClock.elapsedRealtime() - lastScrollMs >= REST_MS
     /** What our marks leave of the grid, as the recording sees it. */
     private var gridLight = GridLight.BRIGHT
     private var gridDim = false
@@ -816,8 +824,8 @@ class LiveOverlayService : Service() {
         mainHandler.postDelayed(redrawAfterMove, LIGHT_MS + 40L)
     }
 
-    private fun clearMarks() {
-        gridMarks?.clear()
+    private fun clearMarks(atOnce: Boolean) {
+        if (atOnce) gridMarks?.clear() else gridMarks?.fadeOut(SlengineSessionStore.state.value.settings.markStyle)
         markCount = 0
         gridLight = GridLight.BRIGHT
         setDim(false)
@@ -850,7 +858,9 @@ class LiveOverlayService : Service() {
             return
         }
         if (scroll.epoch != epoch) followed.clear()
-        scrollSpeed = if (by == 0) 0.0 else by.toDouble() / (now - lastStepMs).coerceAtLeast(8)
+        // Single steps are uneven: half of the speed comes from the steps before.
+        val speed = by.toDouble() / (now - lastStepMs).coerceAtLeast(8)
+        scrollSpeed = if (by == 0) 0.0 else if (scrollSpeed * speed > 0) (scrollSpeed + speed) / 2 else speed
         lastStepMs = now
         delayMs = ((System.nanoTime() - img.timestamp) / 1e6).coerceIn(0.0, 500.0) + DRAW_MS
         if (by != 0) lastScrollMs = now
@@ -859,34 +869,38 @@ class LiveOverlayService : Service() {
         // The last step brings no further picture: then the mark goes from the expected place to the measured one.
         mainHandler.removeCallbacks(settle)
         mainHandler.postDelayed(settle, 50L)
+        mainHandler.removeCallbacks(rest)
+        mainHandler.postDelayed(rest, REST_MS + 10L)
     }
 
     private fun placeMarks() {
         val base = hudParams
         val wm = windowManager
         val area = gridArea
-        if (followed.isEmpty || area == null || base == null || wm == null || ownAppInFront || hudView?.visibility != View.VISIBLE) { clearMarks(); return }
+        if (area == null || base == null || wm == null || ownAppInFront || hudView?.visibility != View.VISIBLE) { clearMarks(true); return }
+        if (gridTipsNow.isEmpty()) { clearMarks(false); return }
         // The picture is already a little old when it arrives.
         val ahead = scrollSpeed * delayMs
-        val at = followed.at(scroll.total, ahead, captureH, area, hudNormRects)
+        val at = followed.at(scroll.total, ahead, captureH, area, hudNormRects).filterKeys { it in gridTipsNow }
         // Too far ahead to be sure of the right brawler.
         val cell = at.values.firstOrNull()?.let { it.height * captureH } ?: 0.0
         val sure = kotlin.math.abs(ahead) <= cell * MAX_AHEAD
         val settings = SlengineSessionStore.state.value.settings
-        // Nothing marked in sight: the player looks around and gets all the light. Until the light is certain no step is measured.
-        val dim = settings.markDim && at.isNotEmpty()
-        if (gridDim && !dim) followed.clear()
+        // Nothing marked in sight: the player looks around and gets all the light, as soon as the grid rests.
+        val dim = settings.markDim && if (gridRests) at.isNotEmpty() else gridDim
+        // The layer stays while something is suggested: adding a window in the middle of scrolling would stutter.
+        if (at.isEmpty() && !dim && gridMarks?.isShown != true) return
         val s = screenSize()
         fun px(r: NormRect) = android.graphics.RectF((r.x * s.x).toFloat(), (r.y * s.y).toFloat(), ((r.x + r.width) * s.x).toFloat(), ((r.y + r.height) * s.y).toFloat())
         fun whole(r: NormRect) = android.graphics.Rect().also { px(r).roundOut(it) }
-        val lit = if (sure) at.filterKeys { it in gridTipsNow } else emptyMap()
+        val lit = if (sure) at else emptyMap()
         val marks = lit.map { (k, r) -> gridTipsNow.getValue(k) to r }
         // Marks go a little over the edge of the grid.
         val edge = ((at.values.firstOrNull()?.height ?: 0.0) * .15)
         val layer = NormRect(area.x, (area.y - edge).coerceAtLeast(0.0), area.width, area.height + minOf(edge, area.y))
         val alpha = minOf(throughAlpha, 0.8f)
-        val shown = (gridMarks ?: GridMarks(this, wm, alpha).also { gridMarks = it }).show(
-            MarkScene(marks.map { (tip, r) -> tip to px(r) }, settings.markStyle, if (dim) px(area) else null), whole(layer), hudNormRects.map(::whole), base
+        val shown = (gridMarks ?: GridMarks(this, wm, alpha, settings.reduceMotion).also { gridMarks = it }).show(
+            MarkScene(lit.map { (k, r) -> MarkAt(k, gridTipsNow.getValue(k), px(r)) }, settings.markStyle, if (dim) px(area) else null, (scrollSpeed * s.y / captureH).toFloat()), whole(layer), hudNormRects.map(::whole), base
         )
         gridLight = if (dim && shown) GridLight(lit, 1f - alpha * GridMarks.DIM) else GridLight(lit, 1f)
         setDim(dim && shown)
@@ -918,24 +932,31 @@ class LiveOverlayService : Service() {
             }
             return
         }
-        val finder = gridFinder ?: GridFinder(assets.open("grid-ref.json").bufferedReader().use { it.readText() }).also { gridFinder = it }
+        val finder = gridFinder ?: GridFinder(assets.open("grid-ref.json").bufferedReader().use { it.readText() }, getSharedPreferences("slengine_live", MODE_PRIVATE).getFloat("grid_unit", 0f).toDouble()).also { gridFinder = it }
         gridArea = finder.grid(areas, frameBuffer.width, frameBuffer.height)
         val tips = if (tipsBelong(state.snapshot, tracker.currentMapInfo?.key, analysis.isBanPhase, analysis.isPickPhase)) gridTips(state) else emptyMap()
         // Another picture follows as soon as the light is certain.
         val light = frameLight ?: return
         val by = frameScroll - foundScroll
         foundScroll = frameScroll
-        val found = if (tips.isEmpty()) emptyMap() else
-            finder.find(frameBuffer, areas, tips.keys, if (seesThrough) emptyList() else recentWindows.with(hudNormRects, nowMs), by, light).associate { it.key to it.cell }
+        // Once for every new state of the draft the next candidates are looked up too, even while others pick: their marks are there at once.
+        val next = state.evaluation?.takeIf { it.mapKey == state.snapshot?.mapKey }?.let { e -> e.picks.take(AHEAD).map { it.key } + e.bans.take(AHEAD).map { it.key } }.orEmpty().map(com.slesdrafts.slengine.model.BrawlerCatalog::canonicalKey).toSet()
+        val ahead = if (next != gridNext && !pace.hot) next else emptySet()
+        gridNext = next
+        val asked = tips.keys + ahead
+        val covered = if (seesThrough) emptyList() else recentWindows.with(hudNormRects, nowMs)
+        val unit = finder.unit
+        val found = if (asked.isEmpty()) emptyMap() else finder.find(frameBuffer, areas, asked, covered, by, light).associate { it.key to it.cell }
+        if (finder.unit != unit && finder.unit > 0) getSharedPreferences("slengine_live", MODE_PRIVATE).edit().putFloat("grid_unit", finder.unit.toFloat()).apply()
         if (by != 0 || tips.keys != gridAsked) { gridTries = 0; gridAsked = tips.keys.toSet() }
         // Android sends no picture of a still screen: ask for a few more while the size of the grid is unknown.
         val again = found.isEmpty() && tips.isNotEmpty() && ++gridTries < 8
         val at = frameScroll
         val epoch = frameEpoch
         mainHandler.post {
-            if (gridArea == null) return@post
+            val area = gridArea ?: return@post
             gridTipsNow = tips
-            if (scroll.epoch == epoch) followed.found(found, tips.keys, at, SystemClock.elapsedRealtime() - lastScrollMs < 300L)
+            if (scroll.epoch == epoch) followed.found(found, tips.keys, at, captureH, area, covered)
             else hudView?.invalidate()
             if (again) hudView?.invalidate()
             placeMarks()
@@ -1297,7 +1318,7 @@ class LiveOverlayService : Service() {
         val v = hudView ?: return
         val views = listOfNotNull(v, lock) + v.others.orEmpty()
         val show = !ownAppInFront && !matchHiding.hidden
-        if (!show) clearMarks()
+        if (!show) clearMarks(true)
         views.forEach { it.animate().cancel() }
         if (show || ownAppInFront || SlengineSessionStore.state.value.settings.reduceMotion) {
             if (show && v.visibility == View.GONE) v.motion.enter()
@@ -1346,7 +1367,7 @@ class LiveOverlayService : Service() {
         // Places found in the old format are wrong in the new one, also those of a picture that is still being read.
         followed.clear()
         scroll.reset()
-        clearMarks()
+        clearMarks(true)
         draftAreas = null
         val (startX, startY) = startPosition(w, h)
         p.x = if (v.isMinimized) max(0, dm.x - w) else startX
@@ -1398,7 +1419,7 @@ class LiveOverlayService : Service() {
             NormRect((p.x + r.left) / sw.toDouble(), (p.y + r.top) / sh.toDouble(), r.width() / sw.toDouble(), r.height() / sh.toDouble())
         }
         // The layer of the marks leaves our window out.
-        if (gridMarks != null && !followed.isEmpty) placeMarks()
+        if (gridMarks != null && gridTipsNow.isNotEmpty()) placeMarks()
         refreshNotice()
     }
 
@@ -1482,7 +1503,7 @@ class LiveOverlayService : Service() {
             }
         }
         placeLock(false)
-        clearMarks()
+        clearMarks(true)
         gridMarks = null
         hudView = null
         hudNormRects = emptyList()

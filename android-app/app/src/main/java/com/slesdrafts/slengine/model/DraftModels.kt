@@ -407,6 +407,12 @@ data class SlengineSettings(
         const val MAX_GLASS = 40
     }
 
+    /** Everything on the overlay page as on the first day; the chosen look stays. */
+    fun withDefaultOverlay() = SlengineSettings().let { d ->
+        copy(overlayFigures = d.overlayFigures, overlayMix = d.overlayMix, overlayColors = d.overlayColors, overlayNames = d.overlayNames, pickMessage = d.pickMessage, tapThrough = d.tapThrough,
+            hideInMatch = d.hideInMatch, tapFade = d.tapFade, glass = d.glass, seeThrough = d.seeThrough, markGrid = d.markGrid, markStyle = d.markStyle, markDim = d.markDim, reduceMotion = d.reduceMotion)
+    }
+
     fun withLanguage(code: String) = copy(english = code != "de", lang = code)
 }
 

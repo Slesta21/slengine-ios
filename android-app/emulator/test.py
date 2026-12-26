@@ -610,7 +610,7 @@ def gallery(look):
     """Chooses a look, then opens the examples of it on the next tab: they must not end the app."""
     x, y = to(look, "Style")[:2]
     sh(f"input tap {x} {y}"); time.sleep(1)
-    to("Without names", "Display")
+    to("Brawler names", "Display")
     alive()
 
 
@@ -646,7 +646,7 @@ def _():
 
     app()
     tap("Overlay")
-    x, y = to("Mark in the game", "Behavior")[:2]
+    x, y = to("With ranks", "Marks")[:2]
     sh(f"input tap {x} {y}"); time.sleep(1.5)
     if find("Turn on anyway", 4):  # the emulator counts as a weak device
         shot("heat-warning")
@@ -658,7 +658,7 @@ def _():
             if not dark:
                 sh("wm size 923x2000; wm density 370")
                 app()
-                x, y = to("Darken the rest", "Behavior")[:2]
+                x, y = to("Darken the rest", "Marks")[:2]
                 sh(f"input tap {x} {y}"); time.sleep(1)
             n = len(lines("grid marks: "))
             # The best ban lies in sight here, beside the window; the phone pictures hide every suggestion under it.
@@ -692,7 +692,7 @@ def _():
     finally:
         sh("wm size 923x2000; wm density 370")
         app()
-        x, y = to("Mark in the game", "Behavior")[:2]
+        x, y = to("Off", "Marks")[:2]
         sh(f"input tap {x} {y}"); time.sleep(1)
 
 

@@ -553,7 +553,7 @@ class HudStylesTest {
                     fun px(r: com.slesdrafts.slengine.vision.core.NormRect) = android.graphics.RectF((r.x * on.width).toFloat(), (r.y * on.height).toFloat(), ((r.x + r.width) * on.width).toFloat(), ((r.y + r.height) * on.height).toFloat())
                     val scene = com.slesdrafts.slengine.service.MarkScene(found.map { x ->
                         val i = tips.keys.indexOf(x.key)
-                        com.slesdrafts.slengine.service.GridTip(tips.getValue(x.key), 1f - i * .3f, i + 1, "+4.6") to px(x.cell)
+                        com.slesdrafts.slengine.service.MarkAt(x.key, com.slesdrafts.slengine.service.GridTip(tips.getValue(x.key), 1f - i * .3f, i + 1, "+4.6"), px(x.cell))
                     }, style, if (dim) px(area) else null)
                     // Like Android does it with the window: draw all of it, then lay it over the game at 80 %.
                     val c = Canvas(on)
@@ -595,8 +595,8 @@ class HudStylesTest {
             val found = finder.find(f, a, all, emptyList())
             for (style in com.slesdrafts.slengine.model.MarkStyle.entries) for (mark in GridMark.entries) {
                 val on = Bitmap.createBitmap(f.pixels, f.width, f.height, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
-                val scene = com.slesdrafts.slengine.service.MarkScene(found.map { x -> com.slesdrafts.slengine.service.GridTip(mark, 1f, if (mark == GridMark.BEST) 1 else 2, "+4.6") to
-                    android.graphics.RectF((x.cell.x * f.width).toFloat(), (x.cell.y * f.height).toFloat(), ((x.cell.x + x.cell.width) * f.width).toFloat(), ((x.cell.y + x.cell.height) * f.height).toFloat()) }, style, null)
+                val scene = com.slesdrafts.slengine.service.MarkScene(found.map { x -> com.slesdrafts.slengine.service.MarkAt(x.key, com.slesdrafts.slengine.service.GridTip(mark, 1f, if (mark == GridMark.BEST) 1 else 2, "+4.6"),
+                    android.graphics.RectF((x.cell.x * f.width).toFloat(), (x.cell.y * f.height).toFloat(), ((x.cell.x + x.cell.width) * f.width).toFloat(), ((x.cell.y + x.cell.height) * f.height).toFloat())) }, style, null)
                 val c = Canvas(on)
                 c.saveLayerAlpha(null, 204); com.slesdrafts.slengine.service.MarkPainter(ctxForMarks()).draw(c, scene); c.restore()
                 val again = com.slesdrafts.slengine.vision.ArgbFrameBuffer().also { it.width = f.width; it.height = f.height; it.pixels = IntArray(f.width * f.height).also { p -> on.getPixels(p, 0, f.width, 0, 0, f.width, f.height) } }

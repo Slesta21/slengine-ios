@@ -114,13 +114,34 @@ class GridFinderTest {
         val m = com.slesdrafts.slengine.service.FollowedMarks()
         val r = com.slesdrafts.slengine.vision.core.NormRect(0.5, 0.5, 0.1, 0.1)
         val area = com.slesdrafts.slengine.vision.core.NormRect(0.4, 0.2, 0.6, 0.8)
-        m.found(mapOf("GALE" to r), setOf("GALE"), 100, false)
-        assertEquals(0.4, m.at(0, 0.0, 1000, area, emptyList()).getValue("GALE").y, 1e-9)
-        assertTrue("above the grid", m.at(-250, 0.0, 1000, area, emptyList()).isEmpty())
+        fun miss(scroll: Int) = m.found(emptyMap(), setOf("GALE"), scroll, 1000, area, emptyList())
+        fun at(scroll: Int) = m.at(scroll, 0.0, 1000, area, emptyList())
+        m.found(mapOf("GALE" to r), setOf("GALE"), 100, 1000, area, emptyList())
+        assertEquals(0.4, at(0).getValue("GALE").y, 1e-9)
+        assertTrue("above the grid", at(-250).isEmpty())
         assertTrue("under our window", m.at(100, 0.0, 1000, area, listOf(r)).isEmpty())
-        m.found(emptyMap(), setOf("GALE"), 100, true)
-        assertTrue(!m.isEmpty)
-        m.found(emptyMap(), setOf("GALE"), 100, false)
-        assertTrue(m.isEmpty)
+        repeat(5) { miss(-250) }
+        assertEquals("scrolled away and back: still known", 0.5, at(100).getValue("GALE").y, 1e-9)
+        miss(100); assertTrue("missed once", at(100).isNotEmpty())
+        miss(100); assertTrue("missed twice", at(100).isEmpty())
+    }
+
+    /** The size of the grid is kept from the last draft: every suggestion is there after one picture. */
+    @Test fun findsAtOnceWithTheKnownSize() {
+        for ((name, names) in visible) {
+            val f = TestAssets.liveFrame("$name.jpg")
+            val a = areas(f)
+            val there = names.split(" ")
+            val first = GridFinder(json)
+            repeat(4) { first.find(f, a, there, emptyList()) }
+            assertTrue(first.unit > 0)
+            val out = GridFinder(json, first.unit).find(f, a, there, emptyList())
+            assertTrue("$name: only ${out.size} of ${there.size}", out.size >= there.size * 0.9)
+            // A wrong size from another screen is given up again.
+            val wrong = GridFinder(json, first.unit * 1.12)
+            var n = 0
+            repeat(8) { n = wrong.find(f, a, there, emptyList()).size }
+            assertTrue("$name: only $n with a wrong start", n >= there.size * 0.9)
+        }
     }
 }

@@ -25,7 +25,7 @@ data class GridLight(val cells: Map<String, NormRect>, val rest: Float) {
  * Darkened cells (level too low, not owned) are left out: the player cannot pick them.
  * A place only counts if the wanted brawler fits it clearly better than every other one: no mark beats a wrong one.
  */
-class GridFinder(json: String) {
+class GridFinder(json: String, knownUnit: Double = 0.0) {
     class Found(val key: String, val cell: NormRect, val score: Float)
 
     /** [full]: W×H×3, [rough]: averages over 3×3 of it; both without their mean and of length 1 per picture. [contrast]: of a cell that can be picked. */
@@ -33,8 +33,11 @@ class GridFinder(json: String) {
     private class Spot(val x: Double, val y: Double, val size: Double, val score: Float)
 
     private val refs: List<Ref>
-    /** Portrait width of the last hit, in units of the draft grid. */
-    private var unit = 0.0
+    /** Portrait width of the last hit, in units of the draft grid. The same on every start: with it the first look is enough. */
+    var unit = if (knownUnit in SIZES.min() * .96..SIZES.max() * 1.04) knownUnit else 0.0
+        private set
+    /** False while [unit] comes from an earlier draft and was not seen again yet. */
+    private var proven = false
     private var turn = 0
 
     init {
@@ -112,7 +115,7 @@ class GridFinder(json: String) {
             Found(ref.key, cell, s.score)
         }
         // Lost for a while (another device format, a new layout): look at all sizes again.
-        if (out.isNotEmpty()) { unit = best.values.maxBy { it.second.score }.let { (r, s) -> s.size / r.scale } / k; missed = 0 } else if (++missed > 12) { unit = 0.0; missed = 0 }
+        if (out.isNotEmpty()) { unit = best.values.maxBy { it.second.score }.let { (r, s) -> s.size / r.scale } / k; missed = 0; proven = true } else if (++missed > if (proven) 12 else 1) { unit = 0.0; missed = 0 }
         return out
     }
 
