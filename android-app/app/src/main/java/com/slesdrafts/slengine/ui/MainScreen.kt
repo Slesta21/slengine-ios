@@ -86,7 +86,7 @@ import com.slesdrafts.slengine.update.AppUpdater
 private data class Slot(val team: TeamColor, val index: Int, val ban: Boolean)
 
 /** Sheets on top of the pages. */
-enum class Panel { None, Map, Favorites, Comfort, Language }
+enum class Panel { None, Map, Favorites, Comfort, Language, Protect }
 
 /** "Me" has no place in the bar: the button at the top right opens it. */
 enum class Tab(val inBar: Boolean = true) { Live, Overlay, History, Settings, Me(false), Draft(false) }
@@ -156,7 +156,8 @@ fun MainContent(
                         onManual = { store.resetDraft(DraftPhase.BAN); tab = Tab.Draft },
                         onScreenshot = actions.onPickScreenshot,
                         onOpen = { store.openSaved(it); tab = Tab.Draft }, onDelete = store::deleteSaved)
-                    Tab.Me -> MePage(state, store::connectAccount, { store.refreshAccount(onlyIfOld = false) }, store::disconnectAccount, store::updateSettings, { panel = Panel.Favorites }) { panel = Panel.Comfort }
+                    Tab.Me -> MePage(state, store::connectAccount, { store.refreshAccount(onlyIfOld = false) }, store::disconnectAccount, store::updateSettings,
+                        { panel = Panel.Favorites }, { panel = Panel.Comfort }, { panel = Panel.Protect })
                     Tab.Settings -> SettingsPage(state, store::updateSettings, actions.onOpenUrl, actions.onShowUpdate, hasOverlayPermission && canSeeGame, actions.onReminder, { tab = Tab.Me }, { tab = Tab.Overlay }) { panel = Panel.Language }
                 }
             }
@@ -177,6 +178,15 @@ fun MainContent(
                 ChooseBrawlersSheet(t("Favoriten", "Favorites"), favs, p11, { save(if (it in favs) favs - it else favs + it) }, { save(p11) }, { save(emptySet()) }, close, top, { save(top) })
             }
             Panel.Comfort -> ChooseBrawlersSheet(t("Komfort-Brawler", "Comfort brawlers"), state.comfortKeys, emptySet(), store::toggleComfort, null, null, close)
+            Panel.Protect -> {
+                val selected = state.settings.protectedBrawler
+                fun choose(key: String?) {
+                    store.updateSettings { it.copy(protectedBrawler = key) }
+                    close()
+                }
+                ChooseBrawlersSheet(t("Geplanter Pick", "Planned pick"), setOfNotNull(selected), state.account?.ownedP11Keys.orEmpty(),
+                    { choose(it.takeUnless { key -> key == selected }) }, null, { choose(null) }, close)
+            }
         }
 
         // Not over a draft: whoever is in one sees it afterwards.

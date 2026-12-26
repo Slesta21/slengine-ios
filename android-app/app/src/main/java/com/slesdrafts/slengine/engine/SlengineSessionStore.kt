@@ -257,6 +257,7 @@ object SlengineSessionStore {
         _state.update {
             it.copy(
                 snapshot = effectiveSnap,
+                planB = if (isNewMap || isFreshReset) null else it.backupFor(effectiveSnap),
                 readingMap = false,
                 evaluation = it.evaluation.takeIf { prev?.changeSignature == effectiveSnap.changeSignature },
                 diagnosticText = diagnostic,
@@ -616,8 +617,10 @@ object SlengineSessionStore {
             try {
                 val eval = SlengineApiClient.evaluate(snapshot, curSettings, p11Keys, favKeys)
                 if (lastEvalKey != key) return@launch
-                _state.update { it.copy(evaluation = eval, isEvaluating = false, evaluationError = null) }
+                _state.update { it.copy(evaluation = eval, planB = null, isEvaluating = false, evaluationError = null) }
                 archiveIfFinished()
+                val targeted = SlengineApiClient.targetedBans(snapshot, curSettings, eval)
+                if (lastEvalKey == key && targeted !== eval) _state.update { it.copy(evaluation = targeted) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -630,7 +633,7 @@ object SlengineSessionStore {
                     "403" in msg -> tx("Slengine lehnt gerade ab (403)", "Slengine refused the request (403)")
                     else -> tx("Keine Verbindung zur Slengine", "No connection to the Slengine")
                 }
-                _state.update { it.copy(isEvaluating = false, evaluationError = text) }
+                _state.update { it.copy(isEvaluating = false, planB = null, evaluationError = text) }
                 // By hand nothing asks again on its own, so the message would stay until the next tap.
                 if (attempt < EVAL_RETRIES && e is java.io.IOException && !SlesdraftsApp.isPaused && "403" !in msg) {
                     delay(EVAL_RETRY_MS)
@@ -654,6 +657,7 @@ object SlengineSessionStore {
             put("minBuffies", s.minBuffies)
             put("onlyFavorites", s.onlyFavorites)
             put("favorites", JSONArray(s.favoriteBrawlerKeys))
+            put("protectedBrawler", s.protectedBrawler)
             put("compactOverlay", s.compactOverlay)
             put("overlayFigures", s.overlayFigures)
             put("overlayMix", s.overlayMix)
@@ -670,6 +674,7 @@ object SlengineSessionStore {
             put("markDim", s.markDim)
             put("liveReminder", s.liveReminder)
             put("reduceMotion", s.reduceMotion)
+            put("turnHaptics", s.turnHaptics)
             put("autoUpdate", s.autoUpdate)
             put("overlayStyle", s.overlayStyle.id)
         }
@@ -696,6 +701,7 @@ object SlengineSessionStore {
                 minBuffies = o.optInt("minBuffies", 0).coerceIn(0, 3),
                 onlyFavorites = o.optBoolean("onlyFavorites", false),
                 favoriteBrawlerKeys = favs,
+                protectedBrawler = BrawlerCatalog.info(o.optString("protectedBrawler"))?.key,
                 compactOverlay = o.optBoolean("compactOverlay", false),
                 overlayFigures = o.optBoolean("overlayFigures", false),
                 overlayMix = o.optBoolean("overlayMix", false),
@@ -712,6 +718,7 @@ object SlengineSessionStore {
                 markDim = o.optBoolean("markDim", false),
                 liveReminder = o.optBoolean("liveReminder", false),
                 reduceMotion = o.optBoolean("reduceMotion", false),
+                turnHaptics = o.optBoolean("turnHaptics", false),
                 autoUpdate = o.optBoolean("autoUpdate", true),
                 overlayStyle = com.slesdrafts.slengine.model.OverlayStyle.of(o.optString("overlayStyle", ""))
             )

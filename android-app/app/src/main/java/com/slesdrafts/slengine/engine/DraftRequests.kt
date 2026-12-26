@@ -1,6 +1,7 @@
 package com.slesdrafts.slengine.engine
 
 import com.slesdrafts.slengine.model.DraftSnapshot
+import com.slesdrafts.slengine.model.DraftPhase
 import com.slesdrafts.slengine.model.SlengineSettings
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -8,13 +9,16 @@ import kotlinx.coroutines.sync.withLock
 /** The board and the preferences that actually change the answer, not the overlay's appearance. */
 internal data class EvaluationKey(
     val board: String, val pool: PickPool?, val rankBlue: Int, val rankRed: Int,
-    val model: String, val factors: String, val language: String
+    val model: String, val factors: String, val language: String,
+    val protectedBrawler: String?, val intents: Set<String>
 ) {
     companion object {
         fun of(draft: DraftSnapshot, settings: SlengineSettings, ready: Set<String>, favorites: Set<String>): EvaluationKey {
             val pool = if (PickPool.appliesTo(draft, draft.currentTurnTeam)) PickPool.of(settings, ready, favorites) else null
+            val ban = draft.phase == DraftPhase.BAN
             return EvaluationKey(draft.changeSignature, pool, settings.rankBlue, settings.rankRed,
-                settings.model, settings.factors, settings.language)
+                settings.model, settings.factors, settings.language,
+                settings.protectedBrawler.takeIf { ban }, if (ban) draft.blueIntents else emptySet())
         }
     }
 }

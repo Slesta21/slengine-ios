@@ -33,7 +33,9 @@ data class DraftSnapshot(
     val hoveringRed: String? = null,
     val myBlueSlot: Int? = null,
     /** Map header read in this frame (iOS `mapRecognized`); a held draft is never released without it. */
-    val mapRecognized: Boolean = true
+    val mapRecognized: Boolean = true,
+    /** Visible blue pre-picks during bans. Never count these as locked picks. */
+    val blueIntents: Set<String> = emptySet()
 ) {
     val totalPicks: Int get() = bluePicks.size + redPicks.size
 
@@ -396,9 +398,11 @@ data class SlengineSettings(
     val liveReminder: Boolean = false,
     /** For slow phones: the floating window and its pictures in the app change at once, without transitions. */
     val reduceMotion: Boolean = false,
+    val turnHaptics: Boolean = false,
     /** New versions install themselves while the phone is not used (`update/AppUpdater`). */
     val autoUpdate: Boolean = true,
-    val overlayStyle: OverlayStyle = OverlayStyle.KLASSISCH
+    val overlayStyle: OverlayStyle = OverlayStyle.KLASSISCH,
+    val protectedBrawler: String? = null
 ) {
     val language: String get() = if (!english) "de" else if (lang != "de" && SlesLang.all.any { it.first == lang }) lang else "en"
 
@@ -412,7 +416,7 @@ data class SlengineSettings(
     /** Everything on the overlay page as on the first day; the chosen look stays. */
     fun withDefaultOverlay() = SlengineSettings().let { d ->
         copy(overlayFigures = d.overlayFigures, overlayMix = d.overlayMix, overlayColors = d.overlayColors, overlayNames = d.overlayNames, pickMessage = d.pickMessage, tapThrough = d.tapThrough,
-            hideInMatch = d.hideInMatch, tapFade = d.tapFade, glass = d.glass, seeThrough = d.seeThrough, markGrid = d.markGrid, markStyle = d.markStyle, markDim = d.markDim, reduceMotion = d.reduceMotion)
+            hideInMatch = d.hideInMatch, tapFade = d.tapFade, glass = d.glass, seeThrough = d.seeThrough, markGrid = d.markGrid, markStyle = d.markStyle, markDim = d.markDim, reduceMotion = d.reduceMotion, turnHaptics = d.turnHaptics)
     }
 
     fun withLanguage(code: String) = copy(english = code != "de", lang = code)
@@ -475,6 +479,7 @@ data class OverlayHudState(
     val mapUnreadable: Boolean = false,
     val snapshot: DraftSnapshot? = null,
     val evaluation: SlengineEvaluation? = null,
+    val planB: String? = null,
     val pickHistory: List<PickHistoryEntry> = emptyList(),
     val eloEstimate: EloEstimate? = null,
     val settings: SlengineSettings = SlengineSettings(),
