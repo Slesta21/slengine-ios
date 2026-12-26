@@ -305,7 +305,13 @@ API = int(sh("getprop ro.build.version.sdk").strip())
 @part("updates itself by one tap")
 def _():
     old_version()
-    need("New version available", 40); shot("update-offer")
+    need("Update now", 40); shot("update-window")
+    need("Already loaded.*", 60); shot("update-loaded")  # on Wi-Fi it is there before the tap
+    tap("Later"); need("Update"); shot("update-line")  # the window goes, the line stays
+    sh(f"am force-stop {PKG}"); app()
+    need("New version available", 40)
+    if find("Update now", 3):
+        raise SystemExit("The window comes again for the same version")
     tap("Update")
     need("Android asks only once.*"); shot("update-right")
     tap("Continue")
@@ -355,9 +361,19 @@ def _():
 @part("updates itself quietly")
 def _():
     old_version()
-    sh(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
+    if API >= 33:
+        sh(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
     sh("input keyevent 3"); time.sleep(3)
     job = f"cmd jobscheduler run -f {PKG} 4711"
+    # Without the right it cannot go on alone: one notification, and a tap on it opens the window.
+    print(" ", sh(job, check=False).strip()); time.sleep(12)
+    sh("cmd statusbar expand-notifications"); time.sleep(3); shot("update-note")
+    tap("New Slengine version"); need("Update now", 30)
+    if "New Slengine version" in sh("dumpsys notification --noredact | grep android.title", check=False):
+        raise SystemExit("The notification stays although the app is open")
+    tap("Later")
+    sh(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
+    sh("input keyevent 3"); time.sleep(3)
     print(" ", sh(job, check=False).strip())
     time.sleep(40)  # the app was in use just now and the screen is on: it only loads
     if version() != 1:

@@ -50,6 +50,14 @@ class UpdateTest {
         assertTrue("clock set back", quiet(used = now + hour))
     }
 
+    @Test fun notificationOnlyIfTheUserIsNeeded() {
+        assertFalse(QuietTime.needsUser(34, allowed = true, auto = true, tries = 0))
+        assertTrue("Android 11 always asks", QuietTime.needsUser(30, allowed = true, auto = true, tries = 0))
+        assertTrue("right is missing", QuietTime.needsUser(34, allowed = false, auto = true, tries = 0))
+        assertTrue("switched off", QuietTime.needsUser(34, allowed = true, auto = false, tries = 0))
+        assertTrue("failed too often", QuietTime.needsUser(34, allowed = true, auto = true, tries = 3))
+    }
+
     @Test fun notAllDevicesAtOnce() {
         assertFalse(quiet(at = released * 1000 + 4 * hour))
         assertTrue(quiet(at = released * 1000 + 5 * hour))

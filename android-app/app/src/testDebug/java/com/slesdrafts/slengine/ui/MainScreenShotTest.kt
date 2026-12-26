@@ -114,6 +114,18 @@ class MainScreenShotTest {
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun startPhone() = shot("start-handy", OverlayHudState(), "Live-Draft")
     private fun update(name: String, u: com.slesdrafts.slengine.update.AppUpdate, expect: String) = shot("update-$name", OverlayHudState(update = u), expect)
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun updateOffer() = update("da", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18), "Aktualisieren")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun popupOffer() = update("popup", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, popup = true), "Jetzt aktualisieren")
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun popupRight() = update("popup-recht", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, com.slesdrafts.slengine.update.AppUpdate.Step.RIGHT, popup = true), "Später")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun popupLoads() = update("popup-laden", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, com.slesdrafts.slengine.update.AppUpdate.Step.LOADING, 43, popup = true), "43 %")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun popupInstalls() = update("popup-install", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, com.slesdrafts.slengine.update.AppUpdate.Step.INSTALLING, 100, popup = true), "Fast fertig")
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun popupDone() = update("popup-fertig", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 0, com.slesdrafts.slengine.update.AppUpdate.Step.DONE, popup = true), "Slengine ist aktuell")
+    @Test @Config(qualifiers = "w800dp-h360dp-land-xhdpi") fun popupSideways() = update("popup-quer", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, popup = true), "Jetzt aktualisieren")
+    @Test fun noPopupOverADraft() {
+        val u = com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, popup = true)
+        update("popup-draft", OverlayHudState(snapshot = draft(2, 2), update = u))
+        assertTrue(rule.onAllNodesWithText("Jetzt aktualisieren").fetchSemanticsNodes().isEmpty())
+    }
+    private fun update(name: String, s: OverlayHudState) = shot(name, s, "Slesdrafts")
     @Test @Config(qualifiers = "w320dp-h700dp-xhdpi") fun updateRight() = update("recht", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, com.slesdrafts.slengine.update.AppUpdate.Step.RIGHT), "Weiter")
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun updateLoads() = update("laden", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, com.slesdrafts.slengine.update.AppUpdate.Step.LOADING, 43), "43 %")
     @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun updateFails() = update("fehler", com.slesdrafts.slengine.update.AppUpdate("1.1.140", 18, problem = com.slesdrafts.slengine.update.AppUpdate.Problem.BLOCKED), "Nochmal")

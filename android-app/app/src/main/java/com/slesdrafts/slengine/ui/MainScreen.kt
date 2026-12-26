@@ -6,7 +6,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -99,7 +98,9 @@ class MainActions(
     val onOpenGame: () -> Unit = {},
     val onOpenUrl: (String) -> Unit = {},
     val onReminder: (Boolean) -> Unit = {},
-    val onUpdate: () -> Unit = {}
+    val onUpdate: () -> Unit = {},
+    val onUpdateLater: () -> Unit = {},
+    val onUpdateSeen: () -> Unit = {}
 )
 
 @Composable
@@ -158,6 +159,10 @@ fun MainContent(
             Panel.Comfort -> ChooseBrawlersSheet(t("Komfort-Brawler", "Comfort brawlers"), state.comfortKeys, emptySet(), store::toggleComfort, null, null, close)
         }
 
+        // Not over a draft: whoever is in one sees it afterwards.
+        val drafting = snap != null && (snap.totalPicks > 0 || snap.bans.isNotEmpty())
+        state.update?.let { if (it.popup && !state.isLiveActive && !drafting) UpdateWindow(it, !state.settings.reduceMotion, actions) }
+
         val s = slot
         if (s != null && snap != null) {
             val bans = snap.bans
@@ -195,7 +200,7 @@ private fun DraftPage(
         if (snap == null || (!hasDraft && !manual)) {
             if (state.isLiveActive) item("wait") { LiveWaiting(state, actions) }
             else item("start") { StartHero(state, hasOverlayPermission, feedback, actions, ::startManual) }
-            if (!state.isLiveActive) state.update?.let { u -> item("update") { UpdateCard(u, actions) } }
+            if (!state.isLiveActive) state.update?.takeIf { !it.popup && it.step != AppUpdate.Step.DONE }?.let { u -> item("update") { UpdateCard(u, actions) } }
             if (!state.isLiveActive) item("example") { Example { setManual(true); store.applyManualDraft(EXAMPLE) } }
             item("look") { Box(Modifier.padding(top = 8.dp)) { OverlayRow(state.settings, onOverlay) } }
             return true
@@ -263,7 +268,7 @@ private fun DraftPage(
     else if (isWide()) Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 24.dp, bottom = space), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
         Column(Modifier.weight(0.85f)) {
             if (state.isLiveActive) LiveWaiting(state, actions) else StartHero(state, hasOverlayPermission, feedback, actions, ::startManual)
-            if (!state.isLiveActive) state.update?.let { UpdateCard(it, actions) }
+            if (!state.isLiveActive) state.update?.takeIf { !it.popup && it.step != AppUpdate.Step.DONE }?.let { UpdateCard(it, actions) }
             Box(Modifier.padding(top = 20.dp)) { OverlayRow(state.settings, onOverlay) }
         }
         if (!state.isLiveActive) Box(Modifier.weight(1f)) { Example { setManual(true); store.applyManualDraft(EXAMPLE) } }
@@ -396,16 +401,17 @@ private fun Example(onOpen: () -> Unit) {
     }
 }
 
-/** A newer version of the app: one tap, the rest happens by itself. Never while Live runs, the app ends for it. */
+internal val AppUpdate.label get() = name + if (megabytes > 0) " · $megabytes MB" else ""
+
 @Composable
-private fun UpdateCard(u: AppUpdate, actions: MainActions) {
-    val size = if (u.megabytes > 0) " · ${u.megabytes} MB" else ""
-    val text = when (u.step) {
+internal fun updateText(u: AppUpdate): String {
+    return when (u.step) {
         AppUpdate.Step.LOADING -> t("Wird geladen … ${u.percent} %", "Downloading … ${u.percent}%")
+        AppUpdate.Step.DONE -> t("Viel Spaß beim Draften.", "Have fun drafting.")
         AppUpdate.Step.INSTALLING -> t("Wird installiert. Die App schließt sich dabei kurz.", "Installing. The app closes for a moment.")
         AppUpdate.Step.RIGHT -> t("Android fragt nur einmal: Schalte auf der nächsten Seite den Schalter bei Slengine ein und geh zurück.", "Android asks only once: turn on the switch for Slengine on the next page, then go back.")
         AppUpdate.Step.OFFER -> when (u.problem) {
-            null -> t("Einmal tippen, den Rest macht die App.", "One tap, the app does the rest.")
+            null -> if (u.ready) t("Schon geladen. Ein Tipp genügt.", "Already loaded. One tap is enough.") else t("Einmal tippen, den Rest macht die App.", "One tap, the app does the rest.")
             AppUpdate.Problem.NET -> t("Keine Verbindung. Versuch es noch einmal.", "No connection. Try again.")
             AppUpdate.Problem.SPACE -> t("Zu wenig Speicher. Mach etwa 100 MB frei.", "Not enough storage. Free up about 100 MB.")
             AppUpdate.Problem.DAMAGED -> t("Der Download war unvollständig. Versuch es noch einmal.", "The download was incomplete. Try again.")
@@ -413,12 +419,32 @@ private fun UpdateCard(u: AppUpdate, actions: MainActions) {
             AppUpdate.Problem.OTHER -> t("Das hat nicht geklappt.", "That did not work.")
         }
     }
+}
+
+@Composable
+private fun UpdateBar(percent: Int) = Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(SlesColors.HairlineStrong)) {
+    Box(Modifier.fillMaxWidth(percent / 100f).fillMaxHeight().background(SlesColors.TextPrimary))
+}
+
+/** The old way stays for phones that do not let the app install. */
+@Composable
+internal fun UpdateByHand(u: AppUpdate, actions: MainActions) {
+    if (!u.busy && (u.problem != null || u.step == AppUpdate.Step.RIGHT)) Text(
+        t("Lieber im Browser laden", "Download in the browser instead"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.clickable { actions.onOpenUrl(AppUpdater.APK) }.padding(vertical = 6.dp)
+    )
+}
+
+/** A newer version of the app: one tap, the rest happens by itself. Never while Live runs, the app ends for it. */
+@Composable
+private fun UpdateCard(u: AppUpdate, actions: MainActions) {
+    val text = updateText(u)
     Section(Modifier.padding(vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GlyphIcon(Glyph.Download, 20.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(t("Neue Version da", "New version available"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text(u.name + size, color = SlesColors.TextSecondary, fontSize = 13.sp)
+                Text(u.label, color = SlesColors.TextSecondary, fontSize = 13.sp)
             }
             if (!u.busy) ActionButton(
                 if (u.step == AppUpdate.Step.RIGHT) t("Weiter", "Continue") else if (u.problem != null) t("Nochmal", "Try again") else t("Aktualisieren", "Update"),
@@ -426,14 +452,8 @@ private fun UpdateCard(u: AppUpdate, actions: MainActions) {
             )
         }
         Text(text, color = if (u.problem != null || u.step == AppUpdate.Step.RIGHT) SlesColors.TextPrimary else SlesColors.TextSecondary, fontSize = 13.5.sp, lineHeight = 19.sp)
-        if (u.step == AppUpdate.Step.LOADING) Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(SlesColors.HairlineStrong)) {
-            Box(Modifier.fillMaxWidth(u.percent / 100f).fillMaxHeight().background(SlesColors.TextPrimary))
-        }
-        // The old way stays for phones that do not let the app install.
-        if (!u.busy && (u.problem != null || u.step == AppUpdate.Step.RIGHT)) Text(
-            t("Lieber im Browser laden", "Download in the browser instead"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.clickable { actions.onOpenUrl(AppUpdater.APK) }.padding(vertical = 6.dp)
-        )
+        if (u.step == AppUpdate.Step.LOADING) UpdateBar(u.percent)
+        UpdateByHand(u, actions)
     }
 }
 

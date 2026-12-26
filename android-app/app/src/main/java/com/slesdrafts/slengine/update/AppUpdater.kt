@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
@@ -78,13 +79,14 @@ object AppUpdater {
 
     fun onVisible() {
         inFront = true
+        UpdateNote.clear(app)
         val now = System.currentTimeMillis()
         val u = SlengineSessionStore.state.value.update
         when {
             // Android can end the app when the right is given (Android 11 does): go on where the user was.
             canInstall() && now - prefs.getLong("resume", 0) in 0..RESUME_MS -> start()
             u?.step == AppUpdate.Step.RIGHT && canInstall() -> start()
-            u?.busy != true && (release == null || now - lookedAt > LOOK_AGAIN_MS) -> scope.launch { look() }
+            u?.busy != true && (release == null || now - lookedAt > LOOK_AGAIN_MS) -> scope.launch { look()?.let { ahead(it) } }
         }
     }
 
@@ -96,7 +98,19 @@ object AppUpdater {
     /** Our app or Live was in use just now. */
     fun used() { if (::app.isInitialized) prefs.edit().putLong("used", System.currentTimeMillis()).apply() }
 
-    /** The button on the start page. [allow] opens the page of Android with the one switch. */
+    /** "Later": the line on the start page stays. */
+    fun later() {
+        release?.let { prefs.edit().putLong("asked", it.code).apply() }
+        show { it.copy(popup = false) }
+    }
+
+    /** From the notification: the window comes even after "Later". */
+    fun askAgain() {
+        prefs.edit().remove("asked").apply()
+        show { it.copy(popup = true) }
+    }
+
+    /** The button in the window or on the start page. [allow] opens the page of Android with the one switch. */
     fun tapped(allow: () -> Unit) {
         val u = SlengineSessionStore.state.value.update ?: return
         when {
@@ -117,12 +131,13 @@ object AppUpdater {
             try {
                 // Always the newest: the one shown may have been replaced since.
                 val r = look() ?: throw Failed(AppUpdate.Problem.NET, "no answer about the newest version")
-                show { it.copy(step = AppUpdate.Step.LOADING, percent = 0, problem = null) }
+                // Keeps the percent: it may be loading already.
+                show { it.copy(step = AppUpdate.Step.LOADING, problem = null) }
                 one.withLock {
-                    val f = load(r) { p -> scope.launch { show { if (it.step == AppUpdate.Step.LOADING) it.copy(percent = p) else it } } }
+                    val f = load(r) { p -> percent(p) }
                     // Live may have been started while it was loading.
                     if (SlengineSessionStore.state.value.isLiveActive) { show { it.copy(step = AppUpdate.Step.OFFER) }; return@withLock }
-                    show { it.copy(step = AppUpdate.Step.INSTALLING) }
+                    show { it.copy(step = AppUpdate.Step.INSTALLING, percent = 100, ready = true) }
                     waitForAnswer()
                     // Read after the update by UpdateDone: the user is looking at the app, so it comes back.
                     prefs.edit().putLong("reopen", System.currentTimeMillis()).commit()
@@ -137,12 +152,37 @@ object AppUpdater {
         }
     }
 
+    /** Loads it before anybody taps, on Wi-Fi only. Then the tap only installs. */
+    private suspend fun ahead(r: Release) {
+        val s = SlengineSessionStore.state.value
+        if (s.isLiveActive || !s.settings.autoUpdate || metered()) return
+        try {
+            one.withLock { load(r) { p -> percent(p) } }
+            show { if (it.name == r.name) it.copy(ready = true) else it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.i(TAG, "not loaded ahead: $e") // The tap tries again and says why.
+        }
+    }
+
+    private fun percent(p: Int) {
+        scope.launch { show { it.copy(percent = p) } }
+    }
+
+    private fun metered() = app.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false
+
+    /** The new version was opened after a tap on "Update". */
+    fun welcome() = SlengineSessionStore.setUpdate { AppUpdate(SlesdraftsApp.versionName, step = AppUpdate.Step.DONE, popup = true) }
+
+    fun welcomed() = SlengineSessionStore.setUpdate { if (it?.step == AppUpdate.Step.DONE) null else it }
+
     private suspend fun look(): Release? {
         lookedAt = System.currentTimeMillis()
         val r = fetch()
         if (r != null) {
             release = r
-            SlengineSessionStore.setUpdate { old -> if (old?.name == r.name) old else AppUpdate(r.name, r.megabytes) }
+            SlengineSessionStore.setUpdate { old -> if (old?.name == r.name) old else AppUpdate(r.name, r.megabytes, popup = prefs.getLong("asked", 0) != r.code) }
         }
         return r
     }
@@ -152,7 +192,7 @@ object AppUpdater {
     fun failed(problem: AppUpdate.Problem?) {
         noAnswer?.cancel()
         prefs.edit().remove("reopen").apply()
-        show { it.copy(step = AppUpdate.Step.OFFER, percent = 0, problem = problem) }
+        show { it.copy(step = AppUpdate.Step.OFFER, percent = 0, problem = problem, ready = false) }
         lookedAt = 0L // The release may have been replaced in the meantime.
         release = null
     }
@@ -172,7 +212,7 @@ object AppUpdater {
         if (js.getPendingJob(JOB_REGULAR) != null) return
         js.schedule(
             JobInfo.Builder(JOB_REGULAR, ComponentName(app, UpdateJob::class.java)).setPeriodic(8 * 3_600_000L)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_UNMETERED).setPersisted(true).build()
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build()
         )
     }
 
@@ -185,12 +225,21 @@ object AppUpdater {
         )
     }
 
-    /** Called by [UpdateJob], never shows anything. */
+    /** Called by [UpdateJob]. Shows nothing but one silent notification per version, if it cannot go on without the user. */
     suspend fun quietly() {
-        if (!SlengineSessionStore.state.value.settings.autoUpdate || !canInstall() || !one.tryLock()) return
+        if (!one.tryLock()) return
         try {
             val r = fetch() ?: return
+            val state = SlengineSessionStore.state.value
+            val auto = state.settings.autoUpdate
+            val busy = state.isLiveActive || inFront
+            if (QuietTime.needsUser(Build.VERSION.SDK_INT, canInstall(), auto, tries(r.code)) && !busy &&
+                QuietTime.ripe(System.currentTimeMillis(), r.time, stage()) && prefs.getLong("noted", 0) != r.code && UpdateNote.show(app, r.name)
+            ) prefs.edit().putLong("noted", r.code).apply()
+            if (!auto || !canInstall()) return
             if (tries(r.code) >= QuietTime.MAX_TRIES) { Log.i(TAG, "${r.name} failed too often, waits for a tap"); return }
+            // The look is tiny, the file is not: only on Wi-Fi.
+            if (metered()) { Log.i(TAG, "waits for Wi-Fi"); soon(); return }
             val f = load(r) {}
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) { Log.i(TAG, "${r.name} is loaded, waits for a tap"); return }
             if (!quiet(r)) { Log.i(TAG, "${r.name} is loaded, the phone is in use"); soon(); return }
@@ -208,13 +257,12 @@ object AppUpdater {
 
     private fun tries(code: Long) = if (prefs.getLong("tries_code", 0) == code) prefs.getInt("tries", 0) else 0
 
-    private fun quiet(r: Release): Boolean {
-        val stage = prefs.getInt("stage", -1).takeIf { it in 0..23 } ?: (0..23).random().also { prefs.edit().putInt("stage", it).apply() }
-        return QuietTime.now(
-            System.currentTimeMillis(), r.time, stage, prefs.getLong("used", 0), SlengineSessionStore.state.value.isLiveActive, inFront,
-            app.getSystemService(PowerManager::class.java)?.isInteractive != false
-        )
-    }
+    private fun stage(): Int = prefs.getInt("stage", -1).takeIf { it in 0..23 } ?: (0..23).random().also { prefs.edit().putInt("stage", it).apply() }
+
+    private fun quiet(r: Release): Boolean = QuietTime.now(
+        System.currentTimeMillis(), r.time, stage(), prefs.getLong("used", 0), SlengineSessionStore.state.value.isLiveActive, inFront,
+        app.getSystemService(PowerManager::class.java)?.isInteractive != false
+    )
 
     // ── Steps ──
 

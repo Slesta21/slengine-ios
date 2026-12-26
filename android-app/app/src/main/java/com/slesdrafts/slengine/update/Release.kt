@@ -34,10 +34,15 @@ data class Release(val code: Long, val name: String, val sha256: String?, val si
     }
 }
 
-/** What the start page shows about a newer release. */
-data class AppUpdate(val name: String, val megabytes: Int = 0, val step: Step = Step.OFFER, val percent: Int = 0, val problem: Problem? = null) {
-    /** RIGHT: explains the one page of Android on which installing is allowed. */
-    enum class Step { OFFER, RIGHT, LOADING, INSTALLING }
+/** What the start page and the window over it show about a newer release. */
+data class AppUpdate(val name: String, val megabytes: Int = 0, val step: Step = Step.OFFER, val percent: Int = 0, val problem: Problem? = null,
+    /** The big window; once per version, afterwards the line on the start page stays. */
+    val popup: Boolean = false,
+    /** Already on the phone: a tap only has to install it. */
+    val ready: Boolean = false
+) {
+    /** RIGHT: explains the one page of Android on which installing is allowed. DONE: the new version says hello. */
+    enum class Step { OFFER, RIGHT, LOADING, INSTALLING, DONE }
     enum class Problem { NET, SPACE, DAMAGED, BLOCKED, OTHER }
 
     val busy get() = step == Step.LOADING || step == Step.INSTALLING
@@ -57,6 +62,12 @@ object QuietTime {
         live || inFront || screenOn -> false
         // A clock that was set back must not hold updates up for ever.
         nowMs - lastUsedMs in 0 until UNUSED_MS -> false
-        else -> releasedAt <= 0 || nowMs >= releasedAt * 1000 + stage * 3_600_000L
+        else -> ripe(nowMs, releasedAt, stage)
     }
+
+    /** This device's turn has come. */
+    fun ripe(nowMs: Long, releasedAt: Long, stage: Int) = releasedAt <= 0 || nowMs >= releasedAt * 1000 + stage * 3_600_000L
+
+    /** Without the user it will not happen: then a notification says so. */
+    fun needsUser(sdk: Int, allowed: Boolean, auto: Boolean, tries: Int) = sdk < 31 || !allowed || !auto || tries >= MAX_TRIES
 }

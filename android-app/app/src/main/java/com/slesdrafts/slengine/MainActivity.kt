@@ -37,6 +37,7 @@ import com.slesdrafts.slengine.ui.MainScreen
 import com.slesdrafts.slengine.ui.OwnRiskNotice
 import com.slesdrafts.slengine.ui.SlengineTheme
 import com.slesdrafts.slengine.update.AppUpdater
+import com.slesdrafts.slengine.update.UpdateNote
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -115,7 +116,9 @@ class MainActivity : ComponentActivity() {
                         onOpenGame = { openGame() },
                         onOpenUrl = { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) },
                         onReminder = { setReminder(it) },
-                        onUpdate = { AppUpdater.tapped(::allowInstalls) }
+                        onUpdate = { AppUpdater.tapped(::allowInstalls) },
+                        onUpdateLater = { AppUpdater.later() },
+                        onUpdateSeen = { AppUpdater.welcomed() }
                     ),
                     canSeeGame = canSeeGame
                 )
@@ -131,6 +134,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startFromReminder(intent: Intent?) {
+        if (intent?.action == UpdateNote.ACTION) AppUpdater.askAgain()
+        if (intent?.action == UpdateNote.ACTION_DONE) AppUpdater.welcome()
         if (intent?.action != LiveReminderService.ACTION_START_LIVE || SlengineSessionStore.state.value.isLiveActive) return
         backToGame = true
         startLiveFlow()

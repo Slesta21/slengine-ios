@@ -86,16 +86,39 @@ class UpdateAnswer : BroadcastReceiver() {
 class UpdateDone : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED || !AppUpdater.takeReopen(context)) return
-        val open = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val open = Intent(context, MainActivity::class.java).setAction(UpdateNote.ACTION_DONE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // Android 10+ lets an app open itself only with the right to show over other apps.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || Settings.canDrawOverlays(context)) {
             if (runCatching { context.startActivity(open) }.isSuccess) return
         }
-        val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        nm.createNotificationChannel(NotificationChannel("slengine_update_channel", tx("Updates", "Updates"), NotificationManager.IMPORTANCE_DEFAULT))
-        val n = NotificationCompat.Builder(context, "slengine_update_channel").setSmallIcon(R.drawable.ic_stat_slengine)
-            .setContentTitle(tx("Slengine ist aktuell", "Slengine is up to date")).setContentText(tx("Tippen zum Öffnen.", "Tap to open."))
-            .setContentIntent(PendingIntent.getActivity(context, 5, open, PendingIntent.FLAG_IMMUTABLE)).setAutoCancel(true).build()
-        runCatching { nm.notify(47825, n) }
+        UpdateNote.post(context, open, tx("Slengine ist aktuell", "Slengine is up to date"), tx("Tippen zum Öffnen.", "Tap to open."))
+    }
+}
+
+/** The one notification about updates, without a sound: it may come at night. */
+object UpdateNote {
+    const val ACTION = "com.slesdrafts.slengine.action.UPDATE"
+    const val ACTION_DONE = "com.slesdrafts.slengine.action.UPDATED"
+    private const val CHANNEL = "slengine_update_channel"
+    private const val ID = 47825
+
+    /** False = Android does not let us, then it may come another time. */
+    fun show(context: Context, version: String): Boolean {
+        val open = Intent(context, MainActivity::class.java).setAction(ACTION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return post(context, open, tx("Neue Slengine-Version", "New Slengine version"), tx("$version ist da. Tippen zum Aktualisieren.", "$version is here. Tap to update."))
+    }
+
+    fun post(context: Context, open: Intent, title: String, text: String): Boolean {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (!nm.areNotificationsEnabled()) return false
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, tx("Updates", "Updates"), NotificationManager.IMPORTANCE_DEFAULT))
+        val tap = PendingIntent.getActivity(context, 5, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_stat_slengine).setContentTitle(title).setContentText(text)
+            .setContentIntent(tap).setAutoCancel(true).setSilent(true).build()
+        return runCatching { nm.notify(ID, n) }.isSuccess
+    }
+
+    fun clear(context: Context) {
+        context.getSystemService(NotificationManager::class.java)?.cancel(ID)
     }
 }
