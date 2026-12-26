@@ -91,6 +91,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
             self?.tracker.reset()
         }
 
+        extractor.resetTurn()
+
         // Ensure bundled sle-ref.json is immediately ready
         ReferenceMatcher.shared.loadBestAvailable()
 
@@ -302,6 +304,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 lockedPicksBySlot: excl.picksBySlot,
                 lockedBanKeys: excl.bans
             )
+            if !analysis.isTransientFlash { extractor.report(isDraft: analysis.isDraftScreen) }
             var shouldResetCachesForLeave = false
             var keepFinishedEndscreen = false
             var wasInActiveDraft = false

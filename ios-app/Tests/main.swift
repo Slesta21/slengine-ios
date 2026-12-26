@@ -21,6 +21,7 @@ func test(_ name: String, _ body: () -> Void) {
 runTrackerTests()
 runHudTests()
 runPoolTests()
+runTurnTests()
 
 print("\(count) checks, \(failures) failed")
 exit(failures == 0 ? 0 : 1)

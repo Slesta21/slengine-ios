@@ -85,6 +85,8 @@ final class PixelBufferExtractor {
     private let sRGBColorSpace: CGColorSpace
     private let reusableJPEGData: NSMutableData = NSMutableData(capacity: 65_536) ?? NSMutableData()
     let frameBuffer = RGBAFrameBuffer()
+    private let frameTurn = FrameTurn()
+    private var lastTurn: CGImagePropertyOrientation = .up
 
     init() {
         let sRGB = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -100,7 +102,7 @@ final class PixelBufferExtractor {
 
     /// Converts a ReplayKit CMSampleBuffer into an upright landscape RGBA8 buffer (max width `maxWidth`)
     /// and returns an oriented full-res CIImage reference for sharp map-header OCR cropping.
-    /// Handles iPad/iPhone ReplayKit quirk where an already-landscape buffer may carry a `.left`/`.right` tag.
+    /// Which way is up: see `FrameTurn`.
     func extractRGBA(
         from sampleBuffer: CMSampleBuffer,
         maxWidth: Int = 960
@@ -113,21 +115,11 @@ final class PixelBufferExtractor {
         let rawH = CVPixelBufferGetHeight(pixelBuffer)
         guard rawW > 64, rawH > 64 else { return nil }
 
-        let orientation = cgOrientation(from: sampleBuffer)
+        let orientation = uprightTurn(of: sampleBuffer, isTall: rawH >= rawW)
         var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
 
-        // ReplayKit orientation handling:
-        // Only apply 90-degree rotation if the raw buffer is portrait and rotating yields landscape,
-        // or apply 180-degree flip (.down) if upside down. Never rotate an already-landscape iPad frame into portrait!
-        if rawW > rawH {
-            if orientation == .down || orientation == .downMirrored {
-                ciImage = ciImage.oriented(orientation)
-            }
-        } else {
-            if orientation != .up {
-                ciImage = ciImage.oriented(orientation)
-            }
-        }
+        lastTurn = orientation
+        if orientation != .up { ciImage = ciImage.oriented(orientation) }
 
         // Normalize origin to (0, 0)
         if ciImage.extent.origin.x != 0 || ciImage.extent.origin.y != 0 {
@@ -178,18 +170,10 @@ final class PixelBufferExtractor {
         let rawH = CVPixelBufferGetHeight(pixelBuffer)
         guard rawW > 64, rawH > 64 else { return nil }
 
-        let orientation = cgOrientation(from: sampleBuffer)
+        let orientation = uprightTurn(of: sampleBuffer, isTall: rawH >= rawW)
         var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
 
-        if rawW > rawH {
-            if orientation == .down || orientation == .downMirrored {
-                ciImage = ciImage.oriented(orientation)
-            }
-        } else {
-            if orientation != .up {
-                ciImage = ciImage.oriented(orientation)
-            }
-        }
+        if orientation != .up { ciImage = ciImage.oriented(orientation) }
 
         if ciImage.extent.origin.x != 0 || ciImage.extent.origin.y != 0 {
             ciImage = ciImage.transformed(
@@ -307,14 +291,15 @@ final class PixelBufferExtractor {
         }
     }
 
-    private func cgOrientation(from sampleBuffer: CMSampleBuffer) -> CGImagePropertyOrientation {
-        guard let attachment = CMGetAttachment(
-            sampleBuffer,
-            key: RPVideoSampleOrientationKey as CFString,
-            attachmentModeOut: nil
-        ) as? NSNumber else {
-            return .up
-        }
-        return CGImagePropertyOrientation(rawValue: attachment.uint32Value) ?? .up
+    /// The analysis says whether the last extracted picture showed a draft, see `FrameTurn`.
+    func report(isDraft: Bool) {
+        frameTurn.report(isDraft: isDraft, turn: lastTurn.rawValue)
+    }
+
+    func resetTurn() { frameTurn.reset() }
+
+    private func uprightTurn(of sampleBuffer: CMSampleBuffer, isTall: Bool) -> CGImagePropertyOrientation {
+        let note = CMGetAttachment(sampleBuffer, key: RPVideoSampleOrientationKey as CFString, attachmentModeOut: nil) as? NSNumber
+        return CGImagePropertyOrientation(rawValue: frameTurn.turn(isTall: isTall, note: note?.uint32Value ?? 1)) ?? .up
     }
 }

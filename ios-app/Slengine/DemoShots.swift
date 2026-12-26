@@ -1,4 +1,7 @@
 #if targetEnvironment(simulator)
+import CoreImage
+import CoreMedia
+import ReplayKit
 import SwiftUI
 import UIKit
 
@@ -193,7 +196,48 @@ enum DemoShots {
                 out.append("\(seen ? "OK" : "FALSCH") \(file) nach \(shift) px")
             }
         }
+        // Live pictures of a phone held sideways: tall, turned either way, with a right, wrong or missing note.
+        for file in ["phone-wide-pick-brawlball-centerstage.jpg", "phone-pick-gemgrab-empty.jpg"] {
+            guard let cg = UIImage(contentsOfFile: "\(dir)/\(file)")?.cgImage else { out.append("FEHLT \(file)"); continue }
+            for (way, right) in [(CGImagePropertyOrientation.right, CGImagePropertyOrientation.left), (.left, .right)] {
+                for note in [way.rawValue, right.rawValue, nil] {
+                    guard let sample = liveSample(cg, turned: way, note: note) else { out.append("FALSCH \(file) keine Probe"); continue }
+                    let extractor = PixelBufferExtractor()
+                    let analyzer = DraftFrameAnalyzer(matcher: .shared)
+                    var seen = 0
+                    for n in 1...4 where seen == 0 {
+                        guard let ex = extractor.extractRGBA(from: sample, maxWidth: 960) else { continue }
+                        let isDraft = analyzer.analyze(frame: ex.buffer).isDraftScreen
+                        extractor.report(isDraft: isDraft)
+                        if isDraft { seen = n }
+                    }
+                    // ReplayKit's own note must be right at once
+                    let limit = note == way.rawValue ? 1 : 4
+                    out.append("\(seen > 0 && seen <= limit ? "OK" : "FALSCH") \(file) quer gedreht=\(way.rawValue) Angabe=\(note.map { "\($0)" } ?? "-") Bild \(seen)")
+                }
+            }
+        }
         try? out.joined(separator: "\n").write(toFile: "\(env["SLES_SHOTS"] ?? "/tmp")/erkennung.txt", atomically: true, encoding: .utf8)
+    }
+
+    private static func liveSample(_ cg: CGImage, turned way: CGImagePropertyOrientation, note: UInt32?) -> CMSampleBuffer? {
+        var image = CIImage(cgImage: cg).oriented(way)
+        image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
+        var pixels: CVPixelBuffer?
+        CVPixelBufferCreate(nil, Int(image.extent.width), Int(image.extent.height), kCVPixelFormatType_32BGRA,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pixels)
+        guard let pixels else { return nil }
+        CIContext().render(image, to: pixels, bounds: image.extent, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        var format: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pixels, formatDescriptionOut: &format)
+        guard let format else { return nil }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: pixels, formatDescription: format, sampleTiming: &timing, sampleBufferOut: &sample)
+        if let sample, let note {
+            CMSetAttachment(sample, key: RPVideoSampleOrientationKey as CFString, value: NSNumber(value: note), attachmentMode: kCMAttachmentMode_ShouldPropagate)
+        }
+        return sample
     }
 
     private static func slid(_ source: RGBAFrameBuffer, by dx: Int) -> RGBAFrameBuffer {
