@@ -78,7 +78,6 @@ import com.slesdrafts.slengine.model.PickRecommendation
 import com.slesdrafts.slengine.model.RankedRank
 import com.slesdrafts.slengine.model.SlengineEvaluation
 import com.slesdrafts.slengine.model.TeamColor
-import com.slesdrafts.slengine.model.formatPoints
 import com.slesdrafts.slengine.model.teamAccuracy
 import com.slesdrafts.slengine.update.AppUpdate
 import com.slesdrafts.slengine.update.AppUpdater
@@ -492,7 +491,7 @@ private fun SetResult(eval: SlengineEvaluation, state: OverlayHudState) {
     }
 }
 
-private fun signed(v: Int) = if (v > 0) "+$v" else if (v < 0) "\u2212${-v}" else "0"
+private fun signed(v: Int) = signFirst(if (v > 0) "+$v" else if (v < 0) "\u2212${-v}" else "0")
 private fun signColor(v: Double) = if (v > 0.0005) SlesColors.Green else if (v < -0.0005) SlesColors.Red else SlesColors.TextSecondary
 
 @Composable
@@ -582,12 +581,12 @@ private fun BestMove(p: PickRecommendation, before: Double, eval: SlengineEvalua
                 Caps(if (eval.activeTeam == TeamColor.RED) t("Gegner", "Enemy") else eval.pool?.takeIf { !eval.poolMissed }?.let { p -> if (p.power11 && p.favorites) t("Favorit mit P11", "Favorite with P11") else if (p.favorites) t("Dein Favorit", "Your favorite") else t("Dein Power 11", "Your Power 11") } ?: t("Bester Zug", "Best move"), SlesColors.TextSecondary)
                 Text(title(p), fontSize = if (double) 21.sp else 32.sp, lineHeight = if (double) 24.sp else 34.sp, fontWeight = FontWeight.Bold, letterSpacing = if (double) (-0.7).sp else (-1.4).sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 p.reasons.firstOrNull()?.let { Text(it, color = SlesColors.TextSecondary, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                Text(formatPoints(gain, en), color = signColor(gain), fontSize = 46.sp, lineHeight = 50.sp, letterSpacing = (-2.4).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(shownPoints(gain, en), color = signColor(gain), fontSize = 46.sp, lineHeight = 50.sp, letterSpacing = (-2.4).sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 Text((if (en) L("to ") else "auf ") + "${p.winPercent} %", color = SlesColors.TextSecondary, fontSize = 14.sp, maxLines = 1)
             }
         }
         val notes = buildList {
-            if (eval.p11LostWinPoints != null && eval.p11SkippedBestName != null) add((if (en) L("Without filter: ") else "Ohne Filter: ") + eval.p11SkippedBestName + " " + formatPoints(eval.p11LostWinPoints / 100, en))
+            if (eval.p11LostWinPoints != null && eval.p11SkippedBestName != null) add((if (en) L("Without filter: ") else "Ohne Filter: ") + eval.p11SkippedBestName + " " + shownPoints(eval.p11LostWinPoints / 100, en))
         }
         // What the other team most likely takes next, and the strongest counter that is still free.
         val counter = eval.openCounter(p, snap)
@@ -608,7 +607,7 @@ private fun BestMove(p: PickRecommendation, before: Double, eval: SlengineEvalua
                     BrawlerPortrait(counter.counterKey, size = 28.dp, corner = 14.dp, borderColor = other, borderWidth = 1.5.dp)
                     Text(t("kontert", "counters"), color = SlesColors.TextSecondary, fontSize = 13.sp, maxLines = 1)
                     counter.ownKey?.let { BrawlerPortrait(it, size = 28.dp, corner = 14.dp, borderColor = if (red) SlesColors.Red else SlesColors.Blue, borderWidth = 1.5.dp) }
-                    Text(formatPoints(-kotlin.math.abs(counter.costPoints) / 100, en), color = SlesColors.Red, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(shownPoints(-kotlin.math.abs(counter.costPoints) / 100, en), color = SlesColors.Red, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }
@@ -634,7 +633,7 @@ private fun PickRow(n: Int, p: PickRecommendation, before: Double, eval: Slengin
             p.reasons.firstOrNull()?.let { Text(it, color = SlesColors.TextSecondary, fontSize = 12.5.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         }
         Next(p, eval, 24)
-        Text(formatPoints(gain, LocalEnglish.current), color = if (gain <= -0.03) SlesColors.Red else SlesColors.TextPrimary, fontSize = 19.sp, letterSpacing = (-0.5).sp, fontWeight = FontWeight.Bold)
+        Text(shownPoints(gain, LocalEnglish.current), color = if (gain <= -0.03) SlesColors.Red else SlesColors.TextPrimary, fontSize = 19.sp, letterSpacing = (-0.5).sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -687,11 +686,11 @@ private fun Matchups(eval: SlengineEvaluation, snap: DraftSnapshot) {
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
                 ) {
                     BrawlerPortrait(c.redKey, size = if (narrow) 22.dp else 28.dp, corner = 9.dp)
-                    Text(formatPoints(c.points / 100, en), color = signColor(c.points / 100), fontSize = if (narrow) 11.sp else 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(shownPoints(c.points / 100, en), color = signColor(c.points / 100), fontSize = if (narrow) 11.sp else 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 val sum = row.sumOf { it.points } / 100
-                Text(formatPoints(sum, en), color = signColor(sum), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.End, modifier = Modifier.width(42.dp))
+                Text(shownPoints(sum, en), color = signColor(sum), fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.End, modifier = Modifier.width(42.dp))
             }
         }
     }
@@ -718,7 +717,7 @@ private fun ReportCard(history: List<PickHistoryEntry>) {
                     Text(h.grade.label(en) + better, color = SlesColors.TextMuted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 GradeIcon(h.grade, 20.dp)
-                Text(formatPoints(h.shownPoints / 100, en), color = signColor(h.shownPoints), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(shownPoints(h.shownPoints / 100, en), color = signColor(h.shownPoints), fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

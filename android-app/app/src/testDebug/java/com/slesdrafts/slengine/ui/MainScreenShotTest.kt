@@ -311,6 +311,11 @@ class MainScreenShotTest {
     @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun koreanSettings() = language("ko") { shot("einst-ko", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("ko")), "한국어", tab = Tab.Settings) }
     @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun koreanOverlay() = language("ko") { shot("overlay-ko", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("ko")), "오버레이", tab = Tab.Overlay) }
     @Test fun arabic() = live("ar", "%")
+    @Test fun arabicKeepsTheSignInFront() = language("ar") {
+        assertEquals("\u200E+2.1\u200E", shownPoints(0.021, true))
+        SlesLang.set("en")
+        assertEquals("+2.1", shownPoints(0.021, true))
+    }
     @Test fun russian() = live("ru", "%")
     @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun russianSettings() = language("ru") { shot("einst-ru", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("ru")), "Русский", tab = Tab.Settings) }
     @Test fun spanishStart() = language("es") { shot("start-es", OverlayHudState(snapshot = draft(0, 0, 0), settings = SlengineSettings().withLanguage("es")), "Iniciar en vivo", tab = Tab.Live) }
@@ -323,6 +328,11 @@ class MainScreenShotTest {
     @Test fun hudRussian() = language("ru") {
         val d = draft(2, 2)
         hud("hud-ru", OverlayHudState(isLiveActive = true, snapshot = d, evaluation = eval("pick", d, true), pickHistory = history.take(4), settings = SlengineSettings().withLanguage("ru")))
+    }
+    @Test fun hudArabic() = language("ar") {
+        com.slesdrafts.slengine.model.MapCatalog.loadShownNames(File("src/main/assets/map-namen.json").readText())
+        val d = draft(2, 2)
+        hud("hud-ar", OverlayHudState(isLiveActive = true, snapshot = d, evaluation = eval("pick", d, true), pickHistory = history.take(4), settings = SlengineSettings().withLanguage("ar")))
     }
 
     @Test fun ban() {

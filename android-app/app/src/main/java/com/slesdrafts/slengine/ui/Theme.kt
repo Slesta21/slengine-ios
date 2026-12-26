@@ -80,3 +80,8 @@ fun SlengineTheme(english: Boolean = false, lang: String = if (english) "en" els
         MaterialTheme(colorScheme = DarkScheme, typography = Typography(bodyLarge = Base, bodyMedium = Base, labelLarge = Base), content = content)
     }
 }
+
+/** On the Arabic pages (right to left) "+2.1" would turn into "2.1+": the invisible marks keep the sign in front. */
+internal fun signFirst(number: String) = if (com.slesdrafts.slengine.model.SlesLang.current == "ar") "\u200E$number\u200E" else number
+
+internal fun shownPoints(value: Double, english: Boolean) = signFirst(com.slesdrafts.slengine.model.formatPoints(value, english))

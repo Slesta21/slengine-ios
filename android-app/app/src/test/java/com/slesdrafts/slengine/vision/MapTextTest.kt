@@ -32,12 +32,12 @@ class MapTextTest {
         MapCatalog.loadShownNames(java.io.File("src/main/assets/map-namen.json").readText())
         val before = com.slesdrafts.slengine.model.SlesLang.current
         try {
-            for ((lang, name) in listOf("it" to "Campetto incolto", "de" to "Gewiefte Wiesen", "uk" to "Потайні поля", "en" to "Sneaky Fields", "zh" to "绿荫球场", "ko" to "스니키 필드", "ar" to "Sneaky Fields")) {
+            for ((lang, name) in listOf("it" to "Campetto incolto", "de" to "Gewiefte Wiesen", "uk" to "Потайні поля", "en" to "Sneaky Fields", "zh" to "绿荫球场", "ko" to "스니키 필드", "ar" to "الحقول الخدّاعة")) {
                 com.slesdrafts.slengine.model.SlesLang.set(lang)
                 assertEquals(name, MapCatalog.shownName("SNEAKYFIELDS", "Sneaky Fields"))
                 assertEquals("Sneaky Fields", MapCatalog.displayName("SNEAKYFIELDS", "Sneaky Fields"))
             }
-            for (lang in listOf("de", "es", "fr", "it", "tr", "pt", "pl", "ru", "ja", "ko", "zh")) {
+            for (lang in listOf("de", "es", "fr", "it", "tr", "pt", "pl", "ru", "uk", "ar", "ja", "ko", "zh")) {
                 com.slesdrafts.slengine.model.SlesLang.set(lang)
                 assertEquals("$lang: two maps with one name", 32, MapCatalog.defaultMaps.map { MapCatalog.shownName(it.key, it.name) }.toSet().size)
             }

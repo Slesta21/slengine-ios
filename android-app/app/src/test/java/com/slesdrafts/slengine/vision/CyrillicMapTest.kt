@@ -30,7 +30,7 @@ class CyrillicMapTest {
             }
     }
 
-    /** Small names from a video of the map list, 27 pixels high and a little blurred: never read as another map. Hideout and Layer Cake come out first but just under the limit at this size. */
+    /** Small names from a video of the map list, 27 pixels high and a little blurred: never read as another map. Hideout and Layer Cake come out first but just under the limit at this size; from a real draft and a sharp picture they are read. */
     @Test fun ukrainianNamesFromAVideo() {
         val wrong = ArrayList<String>(); var read = 0; var all = 0
         for (f in TestAssets.screensDir.listFiles()!!.filter { it.name.startsWith("name-uk-") && !it.name.contains("none") }) {
@@ -48,7 +48,7 @@ class CyrillicMapTest {
 
     @Test fun otherMapsOfTheGameAreNoOtherMap() {
         val wrong = ArrayList<String>()
-        for ((file, mode) in listOf("deepend" to "KNOCKOUT", "newperspective" to "KNOCKOUT", "fourlevels" to "KNOCKOUT", "openzone" to "HOTZONE", "superbeach" to "BRAWLBALL", "openspace" to "GEMGRAB"))
+        for ((file, mode) in listOf("deepend" to "KNOCKOUT", "newperspective" to "KNOCKOUT", "fourlevels" to "KNOCKOUT", "openzone" to "HOTZONE", "superbeach" to "BRAWLBALL", "openspace" to "GEMGRAB", "guard" to "HEIST", "noexcuses" to "BOUNTY"))
             for (m in listOf(mode, null)) matcher.match(name("none-$file"), m, MapCatalog.defaultMaps)?.takeIf { it.sure }?.let { wrong.add("$file ($m) -> ${it.map.key} ${it.score} ${it.sure}") }
         assertEquals(emptyList<String>(), wrong)
     }
