@@ -41,6 +41,8 @@ targets:
         buildPhase: resources
       - path: Resources/map-names-cyrillic.json
         buildPhase: resources
+      - path: Resources/map-names-latin.json
+        buildPhase: resources
       - path: Resources/map-bilder.json
         buildPhase: resources
       - path: Resources/sprachen.json
@@ -94,6 +96,8 @@ targets:
       - path: Resources/map-names.json
         buildPhase: resources
       - path: Resources/map-names-cyrillic.json
+        buildPhase: resources
+      - path: Resources/map-names-latin.json
         buildPhase: resources
       - path: Resources/map-bilder.json
         buildPhase: resources

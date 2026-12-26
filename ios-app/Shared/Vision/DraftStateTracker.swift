@@ -41,6 +41,8 @@ final class DraftStateTracker {
 
     /// A new draft began and its map was not read yet; until then `currentMapInfo` is the map of the last one.
     private(set) var isMapOutdated = false
+    /// Map of the last reading, sure or not.
+    private var weakMapKey: String?
     private var outdatedFrames = 0
     /// How long the draft was off the screen before this ban phase (someone left, lobby, a fight).
     private var awayFrames = 0
@@ -80,6 +82,7 @@ final class DraftStateTracker {
         emptyBanStreak = Array(repeating: 0, count: 6)
         isMapOutdated = false
         outdatedFrames = 0
+        weakMapKey = nil
         awayFrames = 0
         banHeaderStreak = 0
     }
@@ -139,7 +142,13 @@ final class DraftStateTracker {
         awayFrames = max(awayFrames, nonDraftStreak)
         banHeaderStreak = analysis.isBanPhase && analysis.hasBanHeader ? banHeaderStreak + 1 : 0
         nonDraftStreak = 0
-        if mapResult != nil { isMapOutdated = false }
+        // A close call counts only when it comes twice in a row: one alone kept the map of the last draft for the new one.
+        let firmMap = mapResult.flatMap { $0.confidence >= 0.64 || weakMapKey == $0.map.key ? $0.map : nil }
+        if let mr = mapResult { weakMapKey = mr.map.key }
+        if let firmMap {
+            if isMapOutdated { currentMap = firmMap; mapCandidateKey = nil; mapCandidateCount = 0 }
+            isMapOutdated = false
+        }
 
         // 1) Update map (instant 1-frame initial lock; fast 2–3 frame confirmation when switching to a new map!)
         if let mr = mapResult {
@@ -165,10 +174,7 @@ final class DraftStateTracker {
                         if mapCandidateCount >= neededFrames {
                             resetForNewDraft(newMap: mr.map)
                         }
-                    } else {
-                        mapCandidateKey = nil
-                        mapCandidateCount = 0
-                    }
+                    } // A close call in between says nothing against the map that was read clearly.
                 } else {
                     // Fast 1-frame initial map lock for clear OCR / vector hits (`>= 0.64`)
                     let required = mr.confidence >= 0.64 ? 1 : 2
@@ -215,9 +221,8 @@ final class DraftStateTracker {
                 // Brief bright flashes can drop the checkmarks for a moment, and the "Final preparation" looks like a
                 // ban phase: picks only go for a draft that is surely new.
                 if immediate || isNewDraft {
-                    let keepMap = currentMap
-                    resetForNewDraft(newMap: keepMap)
-                    isMapOutdated = mapResult == nil
+                    resetForNewDraft(newMap: firmMap ?? currentMap)
+                    isMapOutdated = firmMap == nil
                     phase = .ban
                     updateBans(from: analysis.bans, immediate: immediate)
                 }

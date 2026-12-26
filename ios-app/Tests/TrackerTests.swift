@@ -70,6 +70,20 @@ func runTrackerTests() {
         expect(close?.second, 0.89)
     }
 
+    test("an unsure reading does not keep the map of the last draft") {
+        let g = Game()
+        let weak = MapRecognitionResult(map: DraftMapInfo(key: "UNDERMINE", name: "Undermine", modeKey: "GEMGRAB", gamesCount: 1), confidence: 0.6, recognizedText: "")
+        g.finish()
+        g.away(10)
+        for _ in 0..<2 { g.bans(nil) }
+        expect(g.bans(weak)?.mapKey, nil)
+        expect(g.bans(nil)?.mapKey, nil, "not with the old map")
+        expect(g.bans(safeZone)?.mapKey, "SAFEZONE")
+        for _ in 0..<5 { g.picks(2, safeZone) }
+        for _ in 0..<3 { g.picks(2, hideout); g.picks(2, weak) }
+        expect(g.picks(2, hideout)?.mapKey, "HIDEOUT", "unsure ones do not hold up the change")
+    }
+
     test("next draft: three pictures of the bans are enough") {
         let g = Game()
         g.finish()

@@ -94,6 +94,8 @@ class DraftStateTracker {
     var isMapOutdated = false
         private set
     private var outdatedFrames = 0
+    /** Map of the last reading, sure or not. */
+    private var weakMapKey: String? = null
 
     /** A new draft whose map name was not read in the first pictures (the game in a language the app cannot read yet). */
     val nameMissing get() = isMapOutdated && outdatedFrames > 4
@@ -216,7 +218,14 @@ class DraftStateTracker {
         banHeaderStreak = if (analysis.isBanPhase && analysis.hasBanHeader) banHeaderStreak + 1 else 0
         nonDraftStreak = 0
         frameMapRecognized = mapResult != null
-        if (mapResult != null) { isMapOutdated = false; mapNamed = true }
+        // A close call counts only when it comes twice in a row: one alone kept the map of the last draft for the new one.
+        val firm = mapResult != null && (mapResult.confidence >= 0.64 || weakMapKey == mapResult.map.key)
+        if (mapResult != null) weakMapKey = mapResult.map.key
+        if (firm) {
+            if (isMapOutdated) { currentMap = mapResult!!.map; mapCandidateKey = null; mapCandidateCount = 0 }
+            isMapOutdated = false
+            mapNamed = true
+        }
 
         // 1) Map (instant initial lock; 2–3 frame confirmation when switching to a new map)
         if (mapResult != null) {
@@ -240,10 +249,7 @@ class DraftStateTracker {
                             mapCandidateCount = 1
                         }
                         if (mapCandidateCount >= neededFrames) resetForNewDraft(mapResult.map)
-                    } else {
-                        mapCandidateKey = null
-                        mapCandidateCount = 0
-                    }
+                    } // A close call in between says nothing against the map that was read clearly.
                 } else {
                     val required = if (mapResult.confidence >= 0.64) 1 else 2
                     if (mapCandidateKey == mapResult.map.key) {
@@ -290,8 +296,8 @@ class DraftStateTracker {
                 // The ban phase stands almost still, so Android sends about one picture a second there: always asking
                 // for 18 of them kept the old result on the screen for most of the bans.
                 if (immediate || isNewDraft()) {
-                    resetForNewDraft(currentMap)
-                    isMapOutdated = mapResult == null
+                    resetForNewDraft(if (firm) mapResult!!.map else currentMap)
+                    isMapOutdated = !firm
                     phase = DraftPhase.BAN
                     updateBans(analysis.bans, immediate)
                 }
@@ -403,6 +409,7 @@ class DraftStateTracker {
         clearSlots()
         isMapOutdated = false
         outdatedFrames = 0
+        weakMapKey = null
         awayFrames = 0
         banHeaderStreak = 0
         banPhaseStreak = 0

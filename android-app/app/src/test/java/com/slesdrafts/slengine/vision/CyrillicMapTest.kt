@@ -82,6 +82,9 @@ class CyrillicMapTest {
             val maps = MapCatalog.defaultMaps.flatMap { m -> MapCatalog.cyrillicNames[m.key].orEmpty().distinct().flatMap { t -> TestAssets.renderGameFont(t)!!.let { it.otherCuts + it } }.map { m to it } }
             File(ios, "map-names-cyrillic.json").writeText(maps.joinToString(",\n", "{\"v\":1,\"maps\":[", "]}") { (m, t) ->
                 "{\"k\":\"${m.key}\",\"mo\":\"${m.modeKey}\",\"w\":${t.w},\"h\":${SoftText.H},\"d\":\"${java.util.Base64.getEncoder().encodeToString(t.bytes())}\"}" })
+            val latin = MapCatalog.defaultMaps.flatMap { m -> MapCatalog.localNames[m.key].orEmpty().distinct().map { m to TestAssets.renderGameFont(it)!! } }
+            File(ios, "map-names-latin.json").writeText(latin.joinToString(",\n", "{\"v\":1,\"maps\":[", "]}") { (m, t) ->
+                "{\"k\":\"${m.key}\",\"mo\":\"${m.modeKey}\",\"w\":${t.w},\"h\":${SoftText.H},\"d\":\"${java.util.Base64.getEncoder().encodeToString(t.bytes())}\"}" })
             File("src/main/assets/map-bilder.json").copyTo(File(ios, "map-bilder.json"), overwrite = true)
         }
         // An Android release goes out without the iPhone app's changes.
@@ -99,5 +102,21 @@ class CyrillicMapTest {
             if (hit?.map?.key != map.key) wrong.add("$text $size -> ${hit?.map?.name} ${hit?.score} ${hit?.gap}")
         }
         assertEquals(emptyList<String>(), wrong)
+    }
+
+    /** Portuguese draft on "Arco duplo": it was taken for a close call "Undermine", and the map of the last draft stayed. */
+    @Test fun latinNamesFromOtherLanguages() {
+        val (argb, w, h) = TestAssets.decode(File(TestAssets.screensDir, "name-pt-DOUBLESWOOSH-draft.png"))
+        val seen = SoftText.fromFrame(RgbaFrame().also { it.copyFromArgb(argb, w, h) }, 0.0, w.toDouble(), 0.0, h.toDouble())
+        for (m in listOf("GEMGRAB", null)) matcher.match(seen, m, MapCatalog.defaultMaps).let { assertTrue("$m ${it?.map?.key} ${it?.score}", it?.map?.key == "DOUBLESWOOSH" && it.sure) }
+        val wrong = ArrayList<String>(); val unread = ArrayList<String>()
+        for (map in MapCatalog.defaultMaps) for (text in MapCatalog.localNames[map.key].orEmpty() + map.name) for (size in listOf(0f, 18f)) for (m in listOf(map.modeKey, null)) {
+            val hit = matcher.match(TestAssets.renderGameFont(text, size), m, MapCatalog.defaultMaps)
+            if (hit != null && hit.map.key != map.key && map.key != "SAFERZONE") wrong.add("$text $size $m -> ${hit.map.key} ${hit.score}")
+            if (hit?.sure != true && m != null && map.key != "SAFERZONE") unread.add("$text $size ${hit?.score} ${hit?.gap}")
+        }
+        assertEquals(emptyList<String>(), wrong)
+        // "Spadająca gwiazda" small: first, but close to its neighbor; the text reader decides.
+        assertTrue("$unread", unread.size <= 1)
     }
 }

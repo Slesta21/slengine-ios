@@ -54,6 +54,8 @@ final class MapNameMatcher {
     static var testFolder: String?
 
     private let references: [Reference]
+    /// The names in German, Spanish, French, Italian, Turkish, Portuguese and Polish.
+    private lazy var latinReferences = Self.load("map-names-latin")
     private lazy var cyrillicReferences = Self.load("map-names-cyrillic")
     private lazy var pictures: [(key: String, picture: NamePicture)] = {
         guard let data = Self.file("map-bilder"),
@@ -284,14 +286,20 @@ final class MapNameMatcher {
         return q < 0.7 ? 0.3 * q : warp(a, b) * (0.7 + 0.3 * q)
     }
 
+    /// Wrong names came up to 0.90 in English alone, right ones are above 0.93: then the other languages are not needed.
     private func latin(_ cols: Columns, _ modeHint: String?) -> Hit? {
+        if let hit = latin(cols, modeHint, references), hit.isClear, hit.score > 0.93 { return hit }
+        return latin(cols, modeHint, references + latinReferences)
+    }
+
+    private func latin(_ cols: Columns, _ modeHint: String?, _ references: [Reference]) -> Hit? {
         guard cols.count > 0, !references.isEmpty else { return nil }
         let sameMode = references.filter { $0.mode == modeHint }
         let pool = sameMode.isEmpty ? references : sameMode
         let games = Dictionary(MapCatalog.shared.maps.map { ($0.key, $0.gamesCount) }, uniquingKeysWith: max)
-        let scores = pool.map { ref -> (key: String, score: Float, games: Int) in
-            (ref.key, Self.similarity(cols, ref.columns), games[ref.key] ?? 0)
-        }
+        var each: [String: Float] = [:]
+        for ref in pool { each[ref.key] = max(each[ref.key] ?? 0, Self.similarity(cols, ref.columns)) }
+        let scores = each.map { (key: $0.key, score: $0.value, games: games[$0.key] ?? 0) }
         guard let (key, s1, second) = MapNameChoice.pick(scores) else { return nil }
         let gap = s1 - second
         // Without a safe mode color all maps compete: only the strict threshold counts then

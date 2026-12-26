@@ -115,4 +115,19 @@ class NextDraftTest {
         repeat(40) { picks(0, old) }
         assertTrue(tracker.isFinished)
     }
+
+    /** Game in Portuguese: one unsure reading of the new name kept the map of the last draft. */
+    @Test fun anUnsureReadingDoesNotKeepTheOldMap() {
+        val weak = MapRecognitionResult(DraftMapInfo("UNDERMINE", "Undermine", "GEMGRAB"), .6, "")
+        finished()
+        away(10)
+        repeat(2) { bans(null) }
+        assertEquals(null, bans(weak))
+        repeat(5) { assertEquals(null, bans(null)) }
+        assertEquals("SAFEZONE", bans(new)!!.mapKey)
+        // Unsure readings in between do not hold up the change to the map that is read clearly.
+        repeat(5) { picks(2, new) }
+        repeat(3) { picks(2, old); picks(2, weak) }
+        assertEquals("HIDEOUT", picks(2, old)!!.mapKey)
+    }
 }
