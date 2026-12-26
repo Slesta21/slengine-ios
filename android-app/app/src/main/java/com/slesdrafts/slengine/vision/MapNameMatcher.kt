@@ -6,7 +6,7 @@ import com.slesdrafts.slengine.vision.core.SoftText
 
 /**
  * Port of `lvMapWeich` (website Build 867): compares the map name on screen with every map of the mode, written in
- * the game font. Russian and Ukrainian names are compared too: the text reader knows no Cyrillic letters. The mode comes from the color of the header box; without it all maps are compared.
+ * the game font. Russian and Ukrainian names are compared too: the text reader knows no Cyrillic letters. Arabic, Korean and Chinese (traditional) ones are compared as pictures. The mode comes from the color of the header box; without it all maps are compared.
  * [render] draws a name in the game font (Android canvas in the app, AWT in the tests).
  */
 class MapNameMatcher(private val render: (String) -> SoftText?) {
@@ -21,6 +21,7 @@ class MapNameMatcher(private val render: (String) -> SoftText?) {
         if (latin?.sure == true) return latin
         val cyrillic = cyrillic(name, modeKey, maps)
         if (cyrillic?.sure == true) return cyrillic
+        pictured(name, modeKey, maps)?.let { return it }
         // To this comparison "Потайні поля" looks 83 % like "Pinball Dreams". A name that looks even more like a Cyrillic one is no close call.
         return latin?.takeIf { cyrillic == null || cyrillic.score < it.score }
     }
@@ -34,6 +35,18 @@ class MapNameMatcher(private val render: (String) -> SoftText?) {
         val (map, s) = scores.firstOrNull() ?: return null
         val gap = s - (scores.getOrNull(1)?.second ?: 0.0)
         return Hit(map, s, gap, s > 0.885 && gap > 0.06 || s > 0.87 && gap > 0.1)
+    }
+
+    /** The Arabic, Korean or Chinese name that surely stands there. Right ones reach 0.80 and more, 0.21 ahead; maps that are not in the list at most 0.76. */
+    private fun pictured(name: SoftText, modeKey: String?, maps: List<DraftMapInfo>): Hit? {
+        val names = MapCatalog.namePictures
+        if (names.isEmpty()) return null
+        val seen = name.picture ?: return null
+        val scores = maps.filter { modeKey == null || it.modeKey == modeKey }
+            .mapNotNull { m -> names[m.key]?.maxOfOrNull(seen::similarity)?.let { m to it } }.sortedByDescending { it.second }
+        val (map, s) = scores.firstOrNull() ?: return null
+        val gap = s - (scores.getOrNull(1)?.second ?: 0.0)
+        return if (s > 0.79 && gap > 0.2) Hit(map, s, gap, true) else null
     }
 
     private fun latin(name: SoftText, modeKey: String?, maps: List<DraftMapInfo>): Hit? {

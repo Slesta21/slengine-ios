@@ -32,6 +32,11 @@ class SoftText private constructor(val w: Int, private val d: FloatArray) {
     var otherCuts: List<SoftText> = emptyList()
         private set
 
+    private var makePicture: () -> NamePicture? = { null }
+
+    /** The whole word as one picture (only of text on the screen), for names without a font. */
+    val picture: NamePicture? by lazy { makePicture() }
+
     /** 0…1: columns may stretch a little (DTW); the total width counts too. */
     fun similarity(ref: SoftText): Double {
         val q = min(w, ref.w).toDouble() / max(w, ref.w)
@@ -92,7 +97,7 @@ class SoftText private constructor(val w: Int, private val d: FloatArray) {
             val u = base + (white - base) * 0.25f
             val o = base + (white - base) * 0.95f
             for (j in m.indices) m[j] = ((m[j] - u) / (o - u)).coerceIn(0f, 1f)
-            return fromAlpha(m, w, h)
+            return fromAlpha(m, w, h)?.also { t -> t.makePicture = { NamePicture.fromMask(m, w, h) } }
         }
 
         /** A name written by ourselves, with its [otherCuts]. */
