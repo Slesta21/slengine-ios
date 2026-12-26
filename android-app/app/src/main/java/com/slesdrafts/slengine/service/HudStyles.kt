@@ -676,9 +676,22 @@ internal class HudStyles(private val hud: FloatingHudView) {
 
         val msg = fresh?.takeIf { m.mode == HudModel.Mode.WAIT }
         val label = !dock && (named || msg != null)
-        val s = if (dock) 60f else if (label || m.moves.firstOrNull()?.partner != null) 51f else 62f
-        val iy = (if (label) h / 2 - 15f else h / 2) + lift / 2
-        fun label(t: String, cx: Float, room: Float) = text(t, cx, h - 21f, 11f, white, Paint.Align.CENTER, room)
+        val paired = m.moves.firstOrNull()?.partner != null
+        val s = when {
+            dock -> 60f
+            paired || msg != null -> 51f
+            label -> 61f
+            else -> 66f
+        }
+        val iy = (if (label) h / 2 - 13f else h / 2) + lift / 2
+        fun label(t: String, cx: Float, room: Float) {
+            val size = if (paired) 13f else 15f
+            if (' ' in t && width(t, size) > room) {
+                t.split(" ", limit = 2).forEachIndexed { j, part ->
+                    text(part, cx, h - 21f + j * 13f, 12.5f, white, Paint.Align.CENTER, room)
+                }
+            } else text(t, cx, h - 15f, size, white, Paint.Align.CENTER, room, .65f)
+        }
         when {
             msg != null -> {
                 icon(msg.brawlerKey, square(b / 2, iy, s), ring = if (msg.team == TeamColor.BLUE) blue else red, own = hud.isOwnPick(msg))
@@ -696,8 +709,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
                     val cx = b / 2 + (i - (keys.size - 1) / 2f) * step
                     val stands = figures && figure(k, if (label) RectF(cx - s / 2 - 5f, 1f, cx + s / 2 + 5f, h - 30f) else RectF(cx - s / 2 - 7f, 1f, cx + s / 2 + 7f, h - 2f), if (label) 1f else 1.15f, out = OUT)
                     if (!stands) icon(k, square(cx, iy, s))
-                    if (label) if (keys.size == 1 || m.top.names[i].length < 10 || ' ' !in m.top.names[i]) label(m.top.names[i], cx, if (keys.size == 1) b - 8f else s + 2f)
-                        else m.top.names[i].split(" ", limit = 2).forEachIndexed { j, part -> text(part, cx, h - 27f + j * 12f, 11f, white, Paint.Align.CENTER, s + 2f) }
+                    if (label) label(m.top.names[i], cx, if (paired) s + 2f else b - 8f)
                 }
                 // The long label of the ban phase would cut through the head: it lies over the feet.
                 if (figures && m.mode == HudModel.Mode.BAN) tag(m, b / 2 - min(b - 8f, width(m.tag, 10f) + 9f) / 2, if (label) h - 45f else h - 19f, b - 8f)
@@ -739,7 +751,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
                 val picked = m.mode == HudModel.Mode.PICK
                 if (dock || !picked) text(top.gain, gain.centerX() + 2f, cy, if (dock) 33f else 24f, top.color, Paint.Align.CENTER, gw - 10f)
                 else {
-                    text(top.gain, gain.centerX() + 2f, cy - 7f, 26f, top.color, Paint.Align.CENTER, gw - 8f)
+                    text(top.gain, gain.centerX() + 2f, cy - 7f, 18f, top.color, Paint.Align.CENTER, gw - 8f)
                     text(if (top.chance != null) tx("Sieg", "Win") + " ${chance(top.chance)}%" else top.reason, gain.centerX() + 2f, cy + 13f, 10.5f, if (top.chance != null) white else top.color, Paint.Align.CENTER, gw - 6f, face = bold, counts = top.chance != null)
                 }
                 val cols = columns(m, bar.height()).toMutableList()
@@ -766,6 +778,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         val m = shown()
         val msg = fresh?.takeIf { m.mode == HudModel.Mode.WAIT }
         val flag = RectF(41f, 44f, 178f, 132f)
+        val widePortrait = !menuOpen && notice == null && m.moves.firstOrNull()?.partner == null
         val body = Path().apply {
             addRoundRect(RectF(.5f, .5f, 41f, 318.5f), 13f, 13f, Path.Direction.CW)
             op(Path().apply { addRoundRect(RectF(20f, 44.5f, 177.5f, 131.5f), 15f, 15f, Path.Direction.CW) }, Path.Op.UNION)
@@ -800,11 +813,19 @@ internal class HudStyles(private val hud: FloatingHudView) {
                     percent(chance(top.chance), cx, 16f, 15f, white, Paint.Align.CENTER)
                     text(tx("statt", "from") + " ${m.blue}", cx, 32f, 10f, muted, Paint.Align.CENTER, 38f, face = bold)
                 }
+                // The portrait can use the flag's left edge without widening either window.
                 top.keys.forEachIndexed { i, k ->
-                    val half = 84f / top.keys.size
-                    if (!(figures && figure(k, RectF(1f, 47f + i * half, 45f, 47f + (i + 1) * half), if (top.partner != null) 1.25f else 1f, out = OUT, ground = true))) icon(k, square(cx, if (top.partner != null) 67f + i * 42f else 88f, 37f))
+                    val r = when {
+                        widePortrait -> square(33f, if (m.mode == HudModel.Mode.BAN) 88f else 92f, 58f)
+                        top.partner != null -> square(cx, 67f + i * 42f, 40f)
+                        else -> square(cx, 88f, 37f)
+                    }
+                    val standing = if (widePortrait && figures) {
+                        RectF(r.left, if (m.mode == HudModel.Mode.BAN) 47f else 62f, r.right, 129f)
+                    } else r
+                    if (!figures || !figure(k, standing, if (top.partner != null) 1.25f else 1f, ground = true)) icon(k, r)
                 }
-                if (m.mode != HudModel.Mode.BAN) tag(m, 1.5f, if (top.partner != null || figures) 45f else 66f, 38f)
+                if (m.mode != HudModel.Mode.BAN && widePortrait) tag(m, 4f, 47f, 58f)
                 // Reserve the flag for the live pick; keep the previous grade below it.
                 val foe = if (m.enemy) blue else red
                 val cells = ArrayList<(Float) -> Unit>()
@@ -844,14 +865,19 @@ internal class HudStyles(private val hud: FloatingHudView) {
                 if (elo != null) text(elo, 51f, 119f, 11.5f, muted, room = 118f, face = bold)
             }
             m.mode == HudModel.Mode.BAN -> {
-                text(m.title, 51f, 58f, 17f, red, room = 120f)
-                banned(51f, 71f, 18f, 1.8f, false)
-                text(if (named) m.top.name else tx("Bester Ban", "Best ban"), 51f, 103f, 14f, white, room = 120f)
-                text(if (named) tx("Bester Ban", "Best ban") else m.top.reason, 51f, 119f, 11f, muted, room = 120f, face = bold)
+                text(if (named) tx("Bester Ban", "Best ban") else m.title, 69f, 58f, 12f, red, room = 102f)
+                lines(if (named) m.top.name else m.top.reason, 69f, 84f, 16f, 102f, white, 2)
+                banned(69f, 108f, 15f, 1.5f, false)
             }
             else -> {
-                text(m.top.gain, 50f, 69f, 44f, m.top.color, room = 122f)
-                names(RectF(51f, 90f, 171f, 128f), m, 13f)
+                val x = if (widePortrait) 69f else 49f
+                val top = m.top
+                if (named && top.partner == null) {
+                    lines(top.name, x, 69f, 19f, 171f - x, white, 2)
+                    text(top.reason, x, 96f, 11.5f, muted, room = 171f - x, face = bold)
+                } else names(RectF(x, 46f, 171f, 103f), m, 17f)
+                text(top.gain, x, 115f, 18f, top.color, room = 62f)
+                if (!widePortrait) tag(m, 114f, 108f, 56f)
             }
         }
     }
