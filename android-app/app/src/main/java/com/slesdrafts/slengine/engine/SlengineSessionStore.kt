@@ -615,7 +615,7 @@ object SlengineSessionStore {
         evalJob = scope.launch {
             _state.update { it.copy(isEvaluating = true, evaluation = if (changed) null else it.evaluation, evaluationError = null) }
             try {
-                val eval = SlengineApiClient.evaluate(snapshot, curSettings, p11Keys, favKeys)
+                val eval = MissingBuild.mark(SlengineApiClient.evaluate(snapshot, curSettings, p11Keys, favKeys), snapshot, _state.value.account)
                 if (lastEvalKey != key) return@launch
                 _state.update { it.copy(evaluation = eval, isEvaluating = false, evaluationError = null) }
                 archiveIfFinished()

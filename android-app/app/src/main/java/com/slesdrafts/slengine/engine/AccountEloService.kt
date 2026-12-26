@@ -207,6 +207,7 @@ class AccountEloService(private val context: Context) {
             put("hcs", JSONArray(account.brawlerHypercharges.toList()))
             put("cups", JSONObject(account.brawlerTrophies))
             put("buffies", JSONObject(account.brawlerBuffies))
+            put("missing", JSONObject(account.brawlerMissing))
             put("loadedAt", account.loadedAtMs)
         }
         prefs.edit().putString("account_json", obj.toString()).apply()
@@ -232,6 +233,8 @@ class AccountEloService(private val context: Context) {
             obj.optJSONObject("cups")?.let { c -> c.keys().forEach { cups[it] = c.optInt(it, 0) } }
             val buffies = HashMap<String, Int>()
             obj.optJSONObject("buffies")?.let { c -> c.keys().forEach { buffies[it] = c.optInt(it, 0) } }
+            val missing = HashMap<String, String>()
+            obj.optJSONObject("missing")?.let { c -> c.keys().forEach { missing[it] = c.optString(it) } }
             activeAccount = ConnectedAccount(
                 tag = obj.optString("tag"),
                 name = obj.optString("name"),
@@ -242,6 +245,7 @@ class AccountEloService(private val context: Context) {
                 brawlerHypercharges = hcs,
                 brawlerTrophies = cups,
                 brawlerBuffies = buffies,
+                brawlerMissing = missing,
                 loadedAtMs = obj.optLong("loadedAt", 0L)
             )
         } catch (_: Exception) {
@@ -256,7 +260,7 @@ class AccountEloService(private val context: Context) {
             return if (isTag(all)) all else Regex("#\\s*([0-9A-Z]{3,14})").find(s)?.groupValues?.get(1) ?: all
         }
 
-        /** Answer of `bs-player`: {name, trophies, ranked: {elo, rank}, brawlers: [{name, power, trophies, hyper, buf}]}. */
+        /** Answer of `bs-player`: {name, trophies, ranked: {elo, rank}, brawlers: [{name, power, trophies, hyper, buf, fe}]}. */
         internal fun parseAccount(root: JSONObject, tag: String, nowMs: Long = System.currentTimeMillis()): ConnectedAccount {
             val ranked = root.optJSONObject("ranked")
             fun number(key: String): Int? = ranked?.takeIf { it.has(key) && !it.isNull(key) }?.optInt(key)
@@ -264,6 +268,7 @@ class AccountEloService(private val context: Context) {
             val hcs = HashSet<String>()
             val cups = HashMap<String, Int>()
             val buffies = HashMap<String, Int>()
+            val missing = HashMap<String, String>()
             val brawlers = root.optJSONArray("brawlers")
             for (i in 0 until (brawlers?.length() ?: 0)) {
                 val b = brawlers?.optJSONObject(i) ?: continue
@@ -274,8 +279,9 @@ class AccountEloService(private val context: Context) {
                 cups[k] = b.optInt("trophies", 0)
                 if (b.optInt("hyper", 0) > 0) hcs.add(k)
                 if (b.has("buf")) buffies[k] = b.optInt("buf", 0)
+                b.optString("fe").takeIf { it.isNotEmpty() }?.let { missing[k] = it }
             }
-            return ConnectedAccount(tag, root.optString("name").ifEmpty { "#$tag" }, root.optInt("trophies", 0), number("elo"), number("rank"), powers, hcs, cups, buffies, nowMs)
+            return ConnectedAccount(tag, root.optString("name").ifEmpty { "#$tag" }, root.optInt("trophies", 0), number("elo"), number("rank"), powers, hcs, cups, buffies, missing, nowMs)
         }
 
         internal fun problem(status: Int, error: String): String = when {

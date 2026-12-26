@@ -429,6 +429,8 @@ data class ConnectedAccount(
     val brawlerTrophies: Map<String, Int> = emptyMap(),
     /** Own Buffies (0–3) of the brawlers that can have them, empty = the server does not say. */
     val brawlerBuffies: Map<String, Int> = emptyMap(),
+    /** What a power 11 brawler lacks, letters as in `MissingBuild`; empty = nothing, or the server does not say. */
+    val brawlerMissing: Map<String, String> = emptyMap(),
     /** When the profile was last loaded, 0 = unknown. */
     val loadedAtMs: Long = 0L
 ) {
