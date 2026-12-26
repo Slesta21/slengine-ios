@@ -14,7 +14,7 @@ concurrency:
 jobs:
   build-ipa:
     name: Build Unsigned Slengine IPA
-    runs-on: macos-15-intel
+    runs-on: macos-15
     permissions:
       contents: write
 
