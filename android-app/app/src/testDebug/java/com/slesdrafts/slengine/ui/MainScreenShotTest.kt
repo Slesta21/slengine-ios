@@ -19,6 +19,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.test.core.app.ApplicationProvider
 import coil.Coil
 import coil.ImageLoader
@@ -139,6 +142,35 @@ class MainScreenShotTest {
     }
     @Test @Config(qualifiers = "sw400dp-w400dp-h1500dp-xhdpi") fun recommendedPhone() = recommended("stile-telefono", "Isola", "Classico")
     @Test @Config(qualifiers = "sw800dp-w800dp-h1500dp-hdpi") fun recommendedTablet() = recommended("stile-tablet", "Classico", "Isola")
+
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun largeOverlayControls() = language("it") {
+        val s = SlengineSettings(overlayStyle = OverlayStyle.SOCKEL, reduceMotion = true).withLanguage("it")
+        rule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.5f)) {
+                SlengineTheme(s.english, s.language) { MainContent(OverlayHudState(settings = s), true, null, MainActions(), initialTab = Tab.Overlay) }
+            }
+        }
+        rule.onNodeWithText("Pick").assertIsSelected().assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithText("Valutazione").assertIsDisplayed()
+        rule.onNodeWithText("Stile").assertIsSelected().assertIsDisplayed()
+        picture("stile-grande")
+    }
+
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun compareLooks() = language("it") {
+        var s by mutableStateOf(SlengineSettings().withLanguage("it"))
+        rule.setContent { SlengineTheme(s.english, s.language) { OverlayPage(s) { s = it(s) } } }
+        rule.onNodeWithText("Fase ban").performClick()
+        rule.onAllNodes(hasScrollToIndexAction())[0].performScrollToIndex(5)
+        rule.onNodeWithText("Stratega").performClick()
+        rule.waitForIdle()
+        assertEquals(OverlayStyle.STRATEGE, s.overlayStyle)
+        rule.onNodeWithText("Fase ban").assertIsSelected().assertIsDisplayed()
+        rule.onNodeWithContentDescription("Anteprima overlay: Stratega").assertIsDisplayed()
+        rule.onNodeWithText("Il tuo pick").performClick()
+        rule.onNodeWithText("Il tuo pick").assertIsSelected()
+        rule.onNodeWithText("Fase ban").performClick()
+        rule.onNodeWithText("Fase ban").assertIsSelected()
+    }
 
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideHistory() = shot("tablet-quer-verlauf", OverlayHudState(savedDrafts = saved()), "Letzte Drafts", tab = Tab.History)
     @Test @Config(qualifiers = "w800dp-h1280dp-hdpi") fun tabletStart() = shot("tablet-start", OverlayHudState(), "Live starten", tab = Tab.Live)

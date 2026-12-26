@@ -174,6 +174,26 @@ class HudStylesTest {
         }
     }
 
+    @Test fun readyPickKeepsItsPlaceDuringGrade() {
+        val next = base(draft(2, 2), "pick")
+        val before = base(draft(1, 2), "duo")
+        for (style in listOf(OverlayStyle.INSEL, OverlayStyle.SOCKEL, OverlayStyle.FUGE, OverlayStyle.UEBERTRAGUNG)) {
+            val v = view(style, next, before)
+            assertEquals(next.pickHistory.last(), v.freshGrade)
+            val graded = windows(v)
+            val area = when (style) {
+                OverlayStyle.FUGE, OverlayStyle.UEBERTRAGUNG -> v.parts().first()
+                else -> v.parts().last()
+            }
+            v.endMessage()
+            val plain = windows(v)
+            assertEquals(v.desiredSizePx(), graded.width to graded.height)
+            fun lead(b: Bitmap) = Bitmap.createBitmap(b, area.left, area.top, area.width(), area.height())
+            assertTrue("$style hid the next pick", lead(graded).sameAs(lead(plain)))
+            assertTrue("$style lost the grade", !graded.sameAs(plain))
+        }
+    }
+
     /** Tapping quickly through the brawlers: at the end the window shows the last one, without a rest of the others. */
     @Test fun quickSelection() {
         val solo = base(draft(2, 2), "pick")
@@ -404,7 +424,7 @@ class HudStylesTest {
         for (style in OverlayStyle.entries.filter { it != OverlayStyle.SPIEL }) {
             val activity = Robolectric.setupActivity(ComponentActivity::class.java)
             val v = FloatingHudView(activity, { _, _ -> }, { _, _ -> }, {}, {}, {}, {})
-            // Test the suggestion transition alone. The own pick also gets a landing ring after the flight (ownPickClicksIntoPlace).
+            // Test the suggestion transition alone. The own pick also gets a landing ring on confirmation (ownPickClicksIntoPlace).
             fun set(i: Int) = v.updateState(states[i].second.let { s ->
                 s.copy(snapshot = s.snapshot?.copy(myBlueSlot = 0), settings = s.settings.copy(overlayStyle = style, pickMessage = false))
             })
@@ -429,7 +449,7 @@ class HudStylesTest {
             assertTrue("$style in between", far(a, frames[2]) > way * .02 && far(b, frames[2]) > way * .02)
             assertEquals("$style is there after half a second", 0.0, far(b, frames.last()), way * .02)
             assertTrue("$style ends at the new picture: ${far(b, frames.last())} of $way", far(b, frames.last()) < way * .2)
-            // What is the same before and after stands still; only a suggestion on its way to another place passes over it.
+            // What is the same before and after stands still; the cards may move as a group.
             for ((n, f) in frames.withIndex()) {
                 var same = 0
                 var moved = 0

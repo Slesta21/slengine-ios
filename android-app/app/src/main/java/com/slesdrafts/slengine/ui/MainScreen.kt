@@ -139,7 +139,7 @@ fun MainContent(
         Column(Modifier.fillMaxSize().glassSource(page).statusBarsPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             val wide = isWide()
             Box(Modifier.widthIn(max = if (wide) 1180.dp else 720.dp)) { Header(state, actions) { tab = Tab.Me } }
-            Box(Modifier.weight(1f).widthIn(max = if (wide && (tab == Tab.Live || tab == Tab.Draft)) 1180.dp else 720.dp).fillMaxWidth()) {
+            Box(Modifier.weight(1f).widthIn(max = if (wide && (tab == Tab.Live || tab == Tab.Draft || tab == Tab.Overlay)) 1180.dp else 720.dp).fillMaxWidth()) {
                 when (tab) {
                     Tab.Live -> LivePage(state, hasOverlayPermission, screenshotFeedback, actions, store::updateSettings,
                         onOverlay = { tab = Tab.Overlay }, onBoard = { tab = Tab.Draft })

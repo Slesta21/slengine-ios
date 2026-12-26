@@ -32,15 +32,16 @@ enum class PreviewScene { Ban, Next, Rated, Tap, Scan }
 fun OverlayPreview(
     settings: SlengineSettings, style: OverlayStyle, scale: Float?, modifier: Modifier = Modifier, turned: Boolean = false,
     scene: PreviewScene = PreviewScene.Next, close: Boolean = false, moving: Boolean = false, picture: Boolean = false,
-    onCovered: ((Int) -> Unit)? = null, live: OverlayHudState? = null,
-) = AndroidView({ PreviewView(it, turned, close, picture) }, modifier, update = {
+    onCovered: ((Int) -> Unit)? = null, live: OverlayHudState? = null, isolated: Boolean = false,
+) = AndroidView({ PreviewView(it, turned, close, picture, isolated) }, modifier, update = {
     it.onCovered = onCovered
     it.show(settings.copy(overlayStyle = style), scale, scene, moving, live)
 })
 
 /** The window view is a hidden child, so that its own transitions run like over the game. */
 @SuppressLint("ViewConstructor")
-internal class PreviewView(context: Context, private val turned: Boolean, private val close: Boolean, private val picture: Boolean = false) : FrameLayout(context) {
+internal class PreviewView(context: Context, private val turned: Boolean, private val close: Boolean, private val picture: Boolean = false,
+    private val isolated: Boolean = false) : FrameLayout(context) {
     private val d = resources.displayMetrics.density
     private val hud = FloatingHudView(context, { _, _ -> }, { _, _ -> }, {}, {}, {}, {}).also {
         it.previewScreen = Point((W * d).toInt(), (H * d).toInt())
@@ -54,13 +55,12 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
     private var moving = false
     private var since = 0L
     var onCovered: ((Int) -> Unit)? = null
-    private var covered = -1
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         setWillNotDraw(false)
         addView(hud, LayoutParams(1, 1))
-        hud.prefetchSmall(LIST)
+        if (!picture && !isolated) hud.prefetchSmall(LIST)
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) = Unit
@@ -79,10 +79,10 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         }
         hud.previewScale(scale ?: hud.prefs.getFloat(style.scaleKey, style.defaultScale))
         invalidate()
-        if (onCovered == null) return
+        val report = onCovered ?: return
         val area = hud.parts().sumOf { it.width().toDouble() * it.height() } / (W * d * H * d)
         val percent = Math.round(area * 100).toInt().coerceIn(1, 100)
-        if (percent != covered) { covered = percent; onCovered?.invoke(percent) }
+        report(percent)
     }
 
     /** Where the window lies on the screen, in layout units. */
@@ -128,6 +128,21 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
             return hud.drawSample(canvas, RectF(0f, 0f, width.toFloat(), height.toFloat()))
         }
         val (w, h) = hud.desiredSizePx()
+        if (isolated) {
+            // In-game labels need their team slots as context; all other looks have a single footprint.
+            val inGame = style == OverlayStyle.SPIEL
+            val area = if (inGame) RectF(0f, 45f, 300f, H) else RectF(0f, 0f, w / d, h / d)
+            val k = minOf(width / area.width(), height / area.height()) * .86f
+            canvas.save()
+            canvas.translate(width / 2f, height / 2f)
+            canvas.scale(k, k)
+            canvas.translate(-area.centerX(), -area.centerY())
+            canvas.clipRect(area)
+            if (inGame) game(canvas)
+            window(canvas, 0f, 0f, w, h)
+            canvas.restore()
+            return
+        }
         val (x, y) = place(w / d, h / d)
         val parts = hud.parts()
         // The largest window is the one a finger lands on.

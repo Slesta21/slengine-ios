@@ -6,6 +6,7 @@ import coil.request.ImageRequest
 import com.slesdrafts.slengine.model.tx
 import com.slesdrafts.slengine.ui.Glyph
 import com.slesdrafts.slengine.model.L
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
@@ -188,10 +189,11 @@ class FloatingHudView(
 
     /** Fades the message about a pick in and out; returns the current opacity (0…255). */
     internal fun keepFading(): Int {
-        if (state.settings.reduceMotion) return 255
+        if (state.settings.reduceMotion || !ValueAnimator.areAnimatorsEnabled()) return 255
         val t = android.os.SystemClock.uptimeMillis() - freshSince
-        val alpha = minOf(t / 180f, (FRESH_MS - t) / 220f).coerceIn(0f, 1f)
-        if (alpha < 1f) postOnAnimation(redraw) else { removeCallbacks(redraw); postDelayed(redraw, (FRESH_MS - 220L - t).coerceAtLeast(16L)) }
+        val alpha = minOf(.8f + t / 600f, (FRESH_MS - t) / 140f).coerceIn(0f, 1f)
+        removeCallbacks(redraw)
+        if (alpha < 1f) postOnAnimation(redraw) else postDelayed(redraw, (FRESH_MS - 140L - t).coerceAtLeast(16L))
         return (alpha * 255).toInt()
     }
     private val redraw = Runnable { invalidate() }
@@ -475,14 +477,20 @@ class FloatingHudView(
     fun updateState(newState: OverlayHudState) {
         val known = state.pickHistory.map { it.team to it.brawlerKey }.toSet()
         val new = newState.pickHistory.filter { (it.team to it.brawlerKey) !in known }
-        // One or two at a time: a pick of this moment. More: Live started in the middle of a draft.
-        if (!newState.settings.pickMessage) freshGrade = null
-        else if (state.snapshot?.mapKey == newState.snapshot?.mapKey && new.size == 1 && newState.pickHistory.size >= (newState.snapshot?.totalPicks ?: 0)) {
+        val snap = newState.snapshot
+        val showGrade = newState.settings.pickMessage && snap != null && snap.phase != DraftPhase.BAN &&
+            state.snapshot?.mapKey == snap.mapKey && newState.pickHistory.size >= snap.totalPicks
+        if (freshGrade != null && (!showGrade || freshGrade !in newState.pickHistory)) {
+            freshGrade = null
+            removeCallbacks(dropFreshGrade)
+            removeCallbacks(redraw)
+        }
+        if (showGrade && new.size == 1) {
             freshGrade = new.first()
             freshSince = android.os.SystemClock.uptimeMillis()
             removeCallbacks(dropFreshGrade)
             postDelayed(dropFreshGrade, FRESH_MS)
-        } else if (newState.pickHistory.isEmpty()) freshGrade = null
+        }
         val compactChanged = (state.settings.compactOverlay != newState.settings.compactOverlay)
         val styleChanged = state.settings.overlayStyle != newState.settings.overlayStyle
         // The windows themselves carry how much shines through.
@@ -844,8 +852,7 @@ class FloatingHudView(
             drawStandardHud(canvas, w, h)
         }
         drawResizeGrip(canvas, w, h)
-        motion.travels = true
-        motion.travellers(canvas, dp(1f), cSurface)
+        motion.landing(canvas, dp(1f))
     }
 
     /** Short arc hugging the bottom-right corner, outside of the cards; the touch zone is larger than the mark. */
