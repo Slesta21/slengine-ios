@@ -738,10 +738,14 @@ class HudStylesTest {
         val tracker = FollowedMarks()
         tracker.found(mapOf(key to cell, tips.keys.last() to cell.copy(y = .7)), tips.keys, 0, 1000, grid, emptyList())
         fun locate(scroll: Int, covered: List<NormRect> = emptyList()) =
-            guide.locate(tracker.at(scroll, 0.0, 1000, grid, covered), tips)
+            guide.locate(tracker.at(scroll, 0.0, 1000, grid, covered), tips,
+                offscreen = tracker.direction(key, scroll, 1000, grid, 0, 1600))
         assertEquals(null, locate(-250))
+        assertEquals(com.slesdrafts.slengine.service.GridDirection.UP, guide.direction)
         assertEquals(key, locate(0))
+        assertEquals(null, guide.direction)
         assertEquals(null, locate(0, listOf(cell)))
+        assertEquals(null, guide.direction)
         assertEquals(key, locate(0))
         assertEquals(null, locate(-250))
         assertTrue(!guide.found)

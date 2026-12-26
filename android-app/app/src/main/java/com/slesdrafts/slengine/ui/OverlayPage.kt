@@ -198,6 +198,12 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                         }
                         Hairline()
                         SwitchRow(t("Reduzierte Animationen", "Reduced animations"), t("Für langsame Geräte: Das Fenster wechselt sofort, ohne Übergänge.", "For slow devices: the window changes at once, without transitions."), settings.reduceMotion) { v -> onUpdate { it.copy(reduceMotion = v) } }
+                        if (!settings.reduceMotion) {
+                            Hairline()
+                            SwitchRow(t("Vibration beim Pick", "Pick vibrations"),
+                                t("Einmal bei deinem Zug, zweimal bei einem neuen Tipp.", "Once on your turn, twice if the pick changes."),
+                                settings.turnHaptics) { v -> onUpdate { it.copy(turnHaptics = v) } }
+                        }
                     }
                     var sure by remember { mutableStateOf(false) }
                     ActionButton(if (sure) t("Wirklich zurücksetzen?", "Really reset?") else t("Overlay zurücksetzen", "Reset overlay"), Modifier.fillMaxWidth()) {

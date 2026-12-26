@@ -140,12 +140,19 @@ object SlengineApiClient {
         return out
     }
 
-    private fun banRecommendations(draft: DraftSnapshot, english: Boolean, openingPick: String? = null): List<BanRecommendation> {
+    private fun exclusions(draft: DraftSnapshot, openingPick: String?, target: String?): Set<String> {
+        val excluded = draft.bans.mapTo(HashSet(), BrawlerCatalog::canonicalKey)
+        draft.blueIntents.mapTo(excluded, BrawlerCatalog::canonicalKey)
+        target?.let { excluded.add(BrawlerCatalog.canonicalKey(it)) }
+        if (draft.firstPick == TeamColor.BLUE && openingPick != null) excluded.add(openingPick)
+        return excluded
+    }
+
+    private fun banRecommendations(draft: DraftSnapshot, english: Boolean, openingPick: String? = null, target: String? = null): List<BanRecommendation> {
         val entry = cachedBanPlans[draft.mapKey] ?: return emptyList()
         val sidePlan = (if (draft.firstPick == TeamColor.BLUE) entry.a else entry.b) ?: return emptyList()
-        val excluded = draft.bans.mapTo(HashSet(), BrawlerCatalog::canonicalKey)
         // The map's ban plan is independent of the live ranking. Keep our opener, not the enemy's.
-        if (draft.firstPick == TeamColor.BLUE && openingPick != null) excluded.add(openingPick)
+        val excluded = exclusions(draft, openingPick, target).toMutableSet()
         val results = mutableListOf<BanRecommendation>()
         for (item in sidePlan.plan + sidePlan.einz) {
             val k = BrawlerCatalog.canonicalKey(item.key)
@@ -162,6 +169,35 @@ object SlengineApiClient {
             if (results.size >= 5) break
         }
         return results
+    }
+
+    /** Run after publishing the normal plan. The hypothetical pick never enters the live board. */
+    suspend fun targetedBans(draft: DraftSnapshot, settings: SlengineSettings, base: SlengineEvaluation): SlengineEvaluation {
+        val target = settings.protectedBrawler ?: return base
+        if (draft.phase != DraftPhase.BAN || draft.totalPicks != 0 || target in draft.bans || draft.bans.size >= 6) return base
+        val simulated = draft.copy(bluePicks = listOf(target))
+        return try {
+            withContext(Dispatchers.IO) {
+                val root = fetchGet(getUrl(simulated, "a", settings))
+                withCounter(draft, settings, base, root.optJSONObject("matchups"))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            base
+        }
+    }
+
+    internal fun withCounter(draft: DraftSnapshot, settings: SlengineSettings, base: SlengineEvaluation, matchups: JSONObject?): SlengineEvaluation {
+        val target = settings.protectedBrawler ?: return base
+        val excluded = exclusions(draft, base.picks.firstOrNull()?.key, target)
+        val counter = extractThreat(matchups, excluded, minimum = 0.0)?.takeIf {
+            it.ownKey == target && it.costPoints > 0 && it.counterKey.isNotBlank()
+        } ?: return base
+        val name = BrawlerCatalog.displayName(target)
+        val reason = if (settings.english) L("${counter.counterName} counters $name") else "${counter.counterName} kontert $name"
+        val ban = BanRecommendation(counter.counterKey, counter.counterName, reason, counter.costPoints / 100)
+        return base.copy(bans = (listOf(ban) + base.bans.filterNot { it.key == ban.key }).take(5))
     }
 
     suspend fun evaluate(
@@ -304,7 +340,7 @@ object SlengineApiClient {
 
         val mu = root.optJSONObject("matchups")
         val bans = if (draft.phase == DraftPhase.BAN || draft.totalPicks == 0) {
-            banRecommendations(draft, settings.english, picks.firstOrNull()?.key)
+            banRecommendations(draft, settings.english, picks.firstOrNull()?.key, settings.protectedBrawler)
         } else emptyList()
 
         return SlengineEvaluation(
@@ -540,7 +576,7 @@ object SlengineApiClient {
     }
 
     /** Strongest open counter against our picks (`schlecht`), as iOS `topThreatToUs` (≥ 2.2 points). */
-    private fun extractThreat(m: JSONObject?, usedKeys: Set<String>): DangerWarning? {
+    private fun extractThreat(m: JSONObject?, usedKeys: Set<String>, minimum: Double = 2.2): DangerWarning? {
         m ?: return null
         val tau = m.optDouble("tau", 1.0)
         val schlecht = m.optJSONArray("schlecht") ?: return null
@@ -552,8 +588,10 @@ object SlengineApiClient {
                 val e = list.optJSONArray(j) ?: continue
                 val key = BrawlerCatalog.canonicalKey(e.optString(0))
                 if (key.isEmpty() || key in usedKeys) continue
-                val pts = kotlin.math.abs(e.optDouble(1, 0.0)) * tau * 25.0
-                if (pts >= 2.2 && (best == null || pts > best.costPoints)) {
+                val value = e.optDouble(1, 0.0)
+                if (minimum == 0.0 && (value >= 0 || BrawlerCatalog.info(key) == null)) continue
+                val pts = kotlin.math.abs(value) * tau * 25.0
+                if (pts >= minimum && (best == null || pts > best.costPoints)) {
                     best = DangerWarning(key, BrawlerCatalog.displayName(key), pts, own?.optString(i)?.takeIf { it.isNotEmpty() })
                 }
                 break

@@ -942,7 +942,6 @@ class LiveOverlayService : Service() {
                 mainHandler.postDelayed(redrawAfterMove, 290L)
             }
         }
-        if (cell == null && !dim) { hideMarks(settings.reduceMotion); return }
         if (cell != null && (kotlin.math.abs(ahead) > cell.height * captureH * MAX_AHEAD ||
             kotlin.math.abs(aheadX) > cell.width * captureW * MAX_AHEAD)) { hideMarks(); return }
         val shade = when {
@@ -952,7 +951,15 @@ class LiveOverlayService : Service() {
         }
         val guide = hudView?.pip?.takeIf { settings.overlayStyle == OverlayStyle.PIP }
         val origin = hudNormRects.firstOrNull()?.takeIf { guide != null && hudView?.isMinimized == false }
-        val hook = guide?.locate(if (origin != null) at else emptyMap(), gridTipsNow, origin != null && origin.x + origin.width < area.x)
+        val direction = guide?.choice?.key?.takeIf { origin != null && it !in at }?.let {
+            followed.direction(it, scroll.total, captureH, area, scroll.totalX, captureW)
+        }
+        val hook = guide?.locate(if (origin != null) at else emptyMap(), gridTipsNow, origin != null && origin.x + origin.width < area.x, direction)
+        if (cell == null && !dim) {
+            gridMarks?.hide(settings.reduceMotion)
+            countMarks(emptyMap())
+            return
+        }
         val shown = (gridMarks ?: GridMarks(this, wm, minOf(throughAlpha, 0.8f)).also { gridMarks = it })
             .show(at, gridTipsNow, base, recordedScreen.first, recordedScreen.second, area, hudNormRects, shade, dividerButton, settings.markStyle, hook, origin,
                 (scrollSpeed * recordedScreen.second / captureH).toFloat(), settings.reduceMotion)
@@ -1377,6 +1384,17 @@ class LiveOverlayService : Service() {
             }
             SlengineSessionStore.state.collect { s ->
                 hudView?.updateState(s)
+                val view = hudView
+                val pulses = turnHaptics.update(s, view?.isShown == true && !ownAppInFront && !matchHiding.hidden, SystemClock.elapsedRealtime())
+                if (view != null && pulses > 0) {
+                    val tick = android.view.HapticFeedbackConstants.VIRTUAL_KEY
+                    if (view.performHapticFeedback(tick) && pulses == 2) view.postDelayed({
+                        val current = view.state
+                        if (view.isShown && current.isLiveActive && current.snapshot?.isMyOwnPickTurn == true &&
+                            current.settings.turnHaptics && !current.settings.reduceMotion && current.notice?.blocking != true)
+                            view.performHapticFeedback(tick)
+                    }, 125L)
+                }
                 remark(s)
                 updateRecommendationNotification(s)
             }
@@ -1385,6 +1403,7 @@ class LiveOverlayService : Service() {
 
     @Volatile private var ownAppInFront = false
     private val matchHiding = MatchHiding()
+    private val turnHaptics = TurnHaptics()
     private var departure: HudDeparture? = null
 
     private fun dismissDeparture() {

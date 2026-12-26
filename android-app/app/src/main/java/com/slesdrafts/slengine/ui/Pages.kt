@@ -137,7 +137,7 @@ fun HistoryPage(
 @Composable
 fun MePage(
     state: OverlayHudState, onConnect: suspend (String) -> Result<ConnectedAccount>, onRefresh: suspend () -> Boolean, onDisconnect: () -> Unit,
-    onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onFavorites: () -> Unit, onComfort: () -> Unit
+    onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onFavorites: () -> Unit, onComfort: () -> Unit, onProtect: () -> Unit
 ) {
     val account = state.account
     val settings = state.settings
@@ -158,6 +158,10 @@ fun MePage(
         item("filters") { PoolCard(state, onUpdate, onFavorites) }
         item("brawlers") {
             Section(gap = 0.dp) {
+                BrawlerRow(t("Geplanter Pick", "Planned pick"),
+                    t("Schlägt einen Ban gegen seinen stärksten Counter vor.", "Suggests banning the strongest counter to your pick."),
+                    listOfNotNull(settings.protectedBrawler), onProtect)
+                Hairline()
                 BrawlerRow(t("Favoriten", "Favorites"), t("Für „Nur Favoriten“", "For “Only favorites”"), settings.favoriteBrawlerKeys, onFavorites)
                 Hairline()
                 BrawlerRow(t("Komfort-Brawler", "Comfort brawlers"), t("Zählen bei der Pick-Note milder", "Graded more gently"), state.comfortKeys.toList(), onComfort)

@@ -1251,7 +1251,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             val banMatched = banReadings.count { it.matchedKey != null }
             return FrameAnalysisResult(
                 gameRect = r, isDraftScreen = true, isBanPhase = true, isPickPhase = false,
-                picks = emptyList(), bans = banReadings, detectedFirstPick = erstB, detectedTurnTeam = null,
+                picks = pickReadings, bans = banReadings, detectedFirstPick = erstB, detectedTurnTeam = null,
                 modeColorHint = modeHint, mapHeaderNormalizedRect = mapCrop,
                 blueNameNormalizedRects = blueNameRects, mapTextVectors = mapTextVectors, mapNameText = mapNameText, areas = areas, hasBanHeader = banKopf,
                 diagnosticSummary = "$layoutTag $w×$h · Ban-Phase · Bans:$banMatched/6 · R:$rotN B:$blauN",

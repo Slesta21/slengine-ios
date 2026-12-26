@@ -18,6 +18,20 @@ class SelectionTest {
     private fun selected(key: String?, score: Float = .85f) = SlotReading(false, false, .1, .0, key, score)
     private fun locked(key: String) = SlotReading(false, true, .1, .2, key, .9f)
 
+    @Test fun bluePreselectionsAreNotPicksOrBans() {
+        fun ban(vararg blue: SlotReading) = tracker.update(FrameAnalysisResult.EMPTY.copy(
+            isDraftScreen = true, isBanPhase = true, hasBanHeader = true,
+            picks = List(3) { blue.getOrNull(it) ?: empty } + listOf(selected("NITA"), empty, empty)
+        ), map)!!
+        assertEquals(emptySet<String>(), ban(selected("COLT"), selected("BO")).blueIntents)
+        val both = ban(selected("COLT"), selected("BO"), selected("MAX", .50f))
+        assertEquals(setOf("COLT", "BO"), both.blueIntents)
+        assertEquals(0, both.totalPicks + both.bans.size)
+        assertEquals(both.blueIntents, ban(empty.copy(isHidden = true), empty).blueIntents)
+        assertEquals(setOf("COLT"), ban(selected("COLT")).blueIntents)
+        assertEquals(emptySet<String>(), sees().blueIntents)
+    }
+
     @Test fun followsQuickChanges() {
         for (k in listOf("COLT", "MAX", "EDGAR", "VINCE", "COLT")) assertEquals(k, sees(0 to selected(k)).hoveringBlue)
     }

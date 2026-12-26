@@ -30,6 +30,22 @@ class BanPlanTest {
         SlengineApiClient.parseGetResponse(JSONObject(response), d, d.currentTurnTeam,
             SlengineSettings(onlyFavorites = favorites.isNotEmpty()), favoriteKeys = favorites)
 
+    @Test fun counterBansRespectOurOpenerAndBothPreselections() {
+        val d = draft(TeamColor.BLUE, listOf("BO")).copy(blueIntents = setOf("MEG", "RICO"))
+        SlengineApiClient.bansFrom(listOf(plan), d)
+        val s = SlengineSettings(protectedBrawler = "GUS")
+        val base = SlengineApiClient.parseGetResponse(JSONObject(ranking), d, d.currentTurnTeam, s)
+        assertEquals(listOf("LOU"), base.bans.map { it.key })
+        val m = JSONObject("""{"wir":["GUS"],"tau":1,"schlecht":[[["PIPER",-0.15],["MEG",-0.14],["BO",-0.13],["JANET",-0.11]]]}""")
+        val result = SlengineApiClient.withCounter(d, s, base, m)
+        assertEquals(listOf("JANET", "LOU"), result.bans.map { it.key })
+        assertEquals(base.picks, result.picks)
+        assertEquals(base, SlengineApiClient.withCounter(d, s, base, null))
+        assertEquals(base, SlengineApiClient.withCounter(d, s.copy(protectedBrawler = "MAX"), base, m))
+        val duplicate = JSONObject("""{"wir":["GUS"],"schlecht":[[["LOU",-0.1]]]}""")
+        assertEquals("LOU", SlengineApiClient.withCounter(d, s, base, duplicate).bans.single().key)
+    }
+
     @Test fun shootingStarOnlyProtectsPiperWhenSheBecomesTheBestPick() {
         val d = draft(TeamColor.BLUE, map = "SHOOTINGSTAR")
         val bans = """{"p":{"SHOOTINGSTAR":{"a":{"plan":[{"k":"PIPER"},{"k":"MANDY"},{"k":"NAJIA"}]}}}}"""

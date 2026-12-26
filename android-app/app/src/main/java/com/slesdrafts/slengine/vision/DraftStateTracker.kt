@@ -42,6 +42,8 @@ class DraftStateTracker {
 
     // 6 pick slots (0..2 = Blue, 3..5 = Red) + score-weighted 4-frame sliding vote history
     private val slots = Array(6) { SlotState() }
+    private val previousPrepick = arrayOfNulls<String>(3)
+    private val prepicks = arrayOfNulls<String>(3)
     private val pickVotes = HashMap<String, MutableList<Vote>>()
     private val unlockMissCounts = IntArray(6)
 
@@ -170,6 +172,8 @@ class DraftStateTracker {
     }
 
     private fun clearSlots() {
+        previousPrepick.fill(null)
+        prepicks.fill(null)
         for (i in 0 until 6) {
             slots[i] = SlotState()
             banSlots[i] = SlotState()
@@ -299,7 +303,18 @@ class DraftStateTracker {
                 phase = DraftPhase.BAN
                 updateBans(analysis.bans, immediate)
             }
+            if (phase == DraftPhase.BAN) {
+                for (i in prepicks.indices) {
+                    val portrait = analysis.picks.getOrNull(i)
+                    if (portrait?.isHidden == true) continue
+                    val key = portrait?.takeIf { !it.isEmpty && !it.isLocked && it.matchScore >= .78f }?.matchedKey
+                    if (immediate || key == previousPrepick[i]) prepicks[i] = key
+                    previousPrepick[i] = key
+                }
+            }
         } else if (analysis.isPickPhase) {
+            previousPrepick.fill(null)
+            prepicks.fill(null)
             banPhaseStreak = 0
             // A finished draft is frozen (prep / loadout frames drop the checkmarks), until a match was played and the
             // picks are open again: whoever missed the bans of the next draft would keep the old result for good.
@@ -383,6 +398,7 @@ class DraftStateTracker {
             bans = uniqueBans,
             blueBans = blueBans,
             redBans = redBans,
+            blueIntents = if (phase == DraftPhase.BAN) prepicks.filterNotNull().toSet() - uniqueBans.toSet() else emptySet(),
             hoveringBlue = hoveringBlue,
             hoveringRed = hoveringRed,
         )
