@@ -59,6 +59,22 @@ class CyrillicMapTest {
             assertNull("$file ($m)", matcher.match(name(file), m, MapCatalog.defaultMaps))
     }
 
+    /** The whole map list and two drafts of the game in Russian; maps that are not in the list ("none") must not become another one. */
+    @Test fun russianNamesFromTheGame() {
+        val wrong = ArrayList<String>(); val files = TestAssets.screensDir.listFiles()!!.filter { it.name.startsWith("name-ru-") }
+        assertTrue("${files.size} pictures", files.size >= 70)
+        for (f in files) {
+            val key = f.name.removePrefix("name-ru-").removeSuffix(".png").substringBefore("-")
+            val (argb, w, h) = TestAssets.decode(f)
+            val text = SoftText.fromFrame(RgbaFrame().also { it.copyFromArgb(argb, w, h) }, 0.0, w.toDouble(), 0.0, h.toDouble())
+            for (m in listOf(MapCatalog.defaultMaps.find { it.key == key }?.modeKey, null).distinct()) {
+                val hit = matcher.match(text, m, MapCatalog.defaultMaps)?.takeIf { it.sure }
+                if (hit?.map?.key != key.takeIf { it != "none" }) wrong.add("${f.name} ($m) -> ${hit?.map?.key} ${hit?.score}")
+            }
+        }
+        assertEquals(emptyList<String>(), wrong)
+    }
+
     /** Every Russian name leads to its own map, also written small. */
     @Test fun russianNamesDoNotMixUp() {
         val wrong = ArrayList<String>()
