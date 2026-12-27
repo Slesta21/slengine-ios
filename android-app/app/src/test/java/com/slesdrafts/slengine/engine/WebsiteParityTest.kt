@@ -87,6 +87,32 @@ class WebsiteParityTest {
         assertEquals("VINCE", picks(last).first().key)
     }
 
+    @Test fun closePicksDependOnCompositionOpponentsAndMode() {
+        var draft = DraftSnapshot("HARDROCKMINE", "", "GEMGRAB", DraftPhase.PICK, TeamColor.BLUE,
+            listOf("LOU", "MAX"), listOf("BO", "NITA"), emptyList())
+        fun top(first: String, second: String, chance: Double = 0.59): String {
+            val json = JSONObject("""{"vorschlaege":[{"k":"$first","sieg":0.60},{"k":"$second","sieg":$chance}]}""")
+            return SlengineApiClient.parseGetResponse(json, draft, TeamColor.BLUE, SlengineSettings()).picks.first().key
+        }
+        assertEquals("AMBER", top("GALE", "AMBER"))
+        assertEquals("GALE", top("GALE", "AMBER", 0.55))
+        draft = draft.copy(modeKey = "HOTZONE")
+        assertEquals("JANET", top("JANET", "GRIFF"))
+        draft = draft.copy(bluePicks = listOf("MORTIS", "MAX"))
+        assertEquals("GRIFF", top("JANET", "GRIFF"))
+        draft = draft.copy(modeKey = "KNOCKOUT")
+        assertEquals("JANET", top("JANET", "GRIFF"))
+        assertEquals("JANET", top("BROCK", "JANET"))
+        draft = draft.copy(bans = listOf("MINA"))
+        assertEquals("BROCK", top("BROCK", "JANET"))
+        draft = draft.copy(bans = emptyList(), redPicks = listOf("BROCK", "NITA"))
+        assertEquals("MINA", top("JANET", "MINA"))
+        draft = draft.copy(bluePicks = listOf("MANDY", "MAX"))
+        assertEquals("GALE", top("JANET", "GALE"))
+        draft = draft.copy(modeKey = "HEIST")
+        assertEquals("JANET", top("JANET", "MINA"))
+    }
+
     @Test fun archiveSurvivesRestart() {
         val prefs = ctx.getSharedPreferences("t", Context.MODE_PRIVATE)
         val d = DraftSnapshot("BELLESROCK", "Belle's Rock", "KNOCKOUT", DraftPhase.FINISHED, TeamColor.RED, listOf("MANDY", "MAX", "VINCE"), listOf("NAJIA", "BERRY", "BROCK"), listOf("GRAY"))

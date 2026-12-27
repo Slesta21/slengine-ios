@@ -322,7 +322,7 @@ final class SlengineAPIClient {
                 if draft.phase == .pick, activeTeam == .blue {
                     allExtracted = Self.rankLivePicks(
                         allExtracted, pool: fullMetaExtracted, used: usedKeys,
-                        checkRisk: settings.factors.risk && draft.firstPick == .blue && draft.redPicks.count < 3
+                        draft: draft, factors: settings.factors
                     )
                 }
                 picks = Array(allExtracted.prefix(24))
@@ -552,8 +552,32 @@ final class SlengineAPIClient {
     }
 
     private static func rankLivePicks(
-        _ picks: [PickRecommendation], pool: [PickRecommendation], used: Set<String>, checkRisk: Bool
+        _ picks: [PickRecommendation], pool: [PickRecommendation], used: Set<String>,
+        draft: DraftSnapshot, factors: SlengineFactors
     ) -> [PickRecommendation] {
+        let checkRisk = factors.risk && draft.firstPick == .blue && draft.redPicks.count < 3
+        let longRange = draft.modeKey == "BOUNTY" || draft.modeKey == "KNOCKOUT"
+        let standard = ["GEMGRAB", "BRAWLBALL", "HOTZONE"].contains(draft.modeKey)
+        let allies = Set(draft.bluePicks.compactMap { BrawlerCatalog.info(for: $0)?.role })
+        let facingBrock = draft.redPicks.contains { BrawlerCatalog.canonicalKey($0) == "BROCK" }
+
+        // Season 57 tie-breakers. Only reward coverage the team is still missing.
+        func improvesDraft(_ pick: PickRecommendation) -> Bool {
+            let keys = [pick.key, pick.partnerKey].compactMap { $0 }
+            if longRange {
+                if factors.con && facingBrock && keys.contains("MINA") { return true }
+                return factors.syn && allies.contains(.sniper) && !allies.contains(.antiTank)
+                    && (keys.contains("RT") || keys.contains("GALE"))
+            }
+            guard standard else { return false }
+            let roles = keys.compactMap { BrawlerCatalog.info(for: $0)?.role }
+            if allies.contains(.antiTank) && roles.contains(.antiTank) { return false }
+            if factors.map && draft.modeKey == "HOTZONE" && keys.contains("GRIFF") { return true }
+            let required: Set<BrawlerRole> = [.control, .antiTank]
+            let missing = required.subtracting(allies)
+            return factors.syn && !missing.isEmpty && missing.isSubset(of: roles)
+        }
+
         // Score the completed pair. A partner can take the counter off the board.
         func penalty(_ pick: PickRecommendation) -> Double {
             guard checkRisk else { return 0 }
@@ -562,6 +586,9 @@ final class SlengineAPIClient {
             }
             // The API can omit gefahr even with Edgar available against Vince.
             var cost = (pick.key == "VINCE" || pick.partnerKey == "VINCE") && open("EDGAR") ? 0.05 : 0
+            if longRange && (pick.key == "BROCK" || pick.partnerKey == "BROCK") && open("MINA") {
+                cost = max(cost, 0.015)
+            }
             for candidate in pool where candidate.key == pick.key || candidate.key == pick.partnerKey {
                 if let danger = candidate.lastPickDanger, open(danger.counterKey) {
                     cost = max(cost, danger.cost)
@@ -570,10 +597,15 @@ final class SlengineAPIClient {
             return cost
         }
 
-        var ranked = picks
-        if picks.contains(where: { penalty($0) > 0 }) {
-            ranked.sort { $0.winChance - penalty($0) > $1.winChance - penalty($1) }
+        // Keep server probabilities intact. Never offset an exposed counter with a bonus.
+        var scored = picks.map { pick -> (pick: PickRecommendation, adjustment: Double) in
+            let risk = penalty(pick)
+            return (pick, risk > 0 ? -risk : (improvesDraft(pick) ? 0.015 : 0))
         }
+        if scored.contains(where: { $0.adjustment != 0 }) {
+            scored.sort { $0.pick.winChance + $0.adjustment > $1.pick.winChance + $1.adjustment }
+        }
+        var ranked = scored.map(\.pick)
         // Map game count is a popularity proxy. Reserve one alternative within three points.
         let counts = pool.map(\.gamesCount).filter { $0 > 0 }.sorted()
         guard counts.count >= 4, let best = ranked.first else { return ranked }

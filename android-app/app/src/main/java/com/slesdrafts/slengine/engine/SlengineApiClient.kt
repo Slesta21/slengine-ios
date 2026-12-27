@@ -353,9 +353,7 @@ object SlengineApiClient {
                 working = buildDuoPairs(working, partnerPool, teamPicks, isFP, usedKeys)
             }
             if (draft.phase == DraftPhase.PICK && activeTeam == TeamColor.BLUE) {
-                val checkRisk = settings.factors.getOrNull(5) == '1' &&
-                    draft.firstPick == TeamColor.BLUE && draft.redPicks.size < 3
-                working = rankLivePicks(working, fullMeta, usedKeys, checkRisk)
+                working = rankLivePicks(working, fullMeta, usedKeys, draft, settings.factors)
             }
             picks = working.take(16)
         }
@@ -504,8 +502,31 @@ object SlengineApiClient {
         picks: List<PickRecommendation>,
         pool: List<PickRecommendation>,
         used: Set<String>,
-        checkRisk: Boolean
+        draft: DraftSnapshot,
+        factors: String
     ): List<PickRecommendation> {
+        val checkRisk = factors.getOrNull(5) == '1' && draft.firstPick == TeamColor.BLUE && draft.redPicks.size < 3
+        val longRange = draft.modeKey == "BOUNTY" || draft.modeKey == "KNOCKOUT"
+        val standard = draft.modeKey in setOf("GEMGRAB", "BRAWLBALL", "HOTZONE")
+        val allies = draft.bluePicks.mapNotNull { BrawlerCatalog.info(it)?.role }.toSet()
+        val facingBrock = draft.redPicks.any { BrawlerCatalog.canonicalKey(it) == "BROCK" }
+        val missing = setOf(BrawlerRole.CONTROL, BrawlerRole.ANTI_TANK) - allies
+
+        // Season 57 tie-breakers. Only reward coverage the team is still missing.
+        fun improvesDraft(pick: PickRecommendation): Boolean {
+            val keys = listOfNotNull(pick.key, pick.partnerKey)
+            if (longRange) {
+                if (factors.getOrNull(1) == '1' && facingBrock && "MINA" in keys) return true
+                return factors.getOrNull(2) == '1' && BrawlerRole.SNIPER in allies &&
+                    BrawlerRole.ANTI_TANK !in allies && ("RT" in keys || "GALE" in keys)
+            }
+            if (!standard) return false
+            val roles = keys.mapNotNull { BrawlerCatalog.info(it)?.role }
+            if (BrawlerRole.ANTI_TANK in allies && BrawlerRole.ANTI_TANK in roles) return false
+            if (factors.getOrNull(0) == '1' && draft.modeKey == "HOTZONE" && "GRIFF" in keys) return true
+            return factors.getOrNull(2) == '1' && missing.isNotEmpty() && roles.containsAll(missing)
+        }
+
         // Score the completed pair. A partner can take the counter off the board.
         fun penalty(pick: PickRecommendation): Double {
             if (!checkRisk) return 0.0
@@ -513,6 +534,9 @@ object SlengineApiClient {
             // The API can omit gefahr even with Edgar available against Vince.
             val hasVince = pick.key == "VINCE" || pick.partnerKey == "VINCE"
             var cost = if (hasVince && open("EDGAR")) 0.05 else 0.0
+            if (longRange && (pick.key == "BROCK" || pick.partnerKey == "BROCK") && open("MINA")) {
+                cost = maxOf(cost, 0.015)
+            }
             for (candidate in pool) {
                 if (candidate.key != pick.key && candidate.key != pick.partnerKey) continue
                 val danger = candidate.lastPickDanger ?: continue
@@ -521,9 +545,18 @@ object SlengineApiClient {
             return cost
         }
 
+        // Keep server probabilities intact. Never offset an exposed counter with a bonus.
+        val adjustments = picks.associateWith { pick ->
+            val risk = penalty(pick)
+            when {
+                risk > 0 -> -risk
+                improvesDraft(pick) -> 0.015
+                else -> 0.0
+            }
+        }
         val ranked = picks.toMutableList()
-        if (picks.any { penalty(it) > 0 }) {
-            ranked.sortByDescending { it.winChance - penalty(it) }
+        if (adjustments.values.any { it != 0.0 }) {
+            ranked.sortByDescending { it.winChance + adjustments.getValue(it) }
         }
         // Map game count is a popularity proxy. Reserve one alternative within three points.
         val counts = pool.map { it.gamesCount }.filter { it > 0 }.sorted()

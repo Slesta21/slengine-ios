@@ -122,6 +122,34 @@ func runPoolTests() {
         d.redPicks.append("GRAY")
         expect(picks().first?.key, "VINCE")
     }
+    test("season 57 close picks depend on composition, opponents and mode") {
+        var d = draft()
+        d.bluePicks = ["LOU", "MAX"]
+        d.redPicks = ["BO", "NITA"]
+        d.modeKey = "GEMGRAB"
+        func top(_ first: String, _ second: String, _ chance: Double = 0.59) -> String? {
+            let rows: [[String: Any]] = [["k": first, "sieg": 0.60], ["k": second, "sieg": chance]]
+            return SlengineAPIClient.shared.parse(json: ["vorschlaege": rows], draft: d).topPick?.key
+        }
+        expect(top("GALE", "AMBER"), "AMBER")
+        expect(top("GALE", "AMBER", 0.55), "GALE")
+        d.modeKey = "HOTZONE"
+        expect(top("JANET", "GRIFF"), "JANET")
+        d.bluePicks = ["MORTIS", "MAX"]
+        expect(top("JANET", "GRIFF"), "GRIFF")
+        d.modeKey = "KNOCKOUT"
+        expect(top("JANET", "GRIFF"), "JANET")
+        expect(top("BROCK", "JANET"), "JANET")
+        d.bans = ["MINA"]
+        expect(top("BROCK", "JANET"), "BROCK")
+        d.bans = []
+        d.redPicks = ["BROCK", "NITA"]
+        expect(top("JANET", "MINA"), "MINA")
+        d.bluePicks = ["MANDY", "MAX"]
+        expect(top("JANET", "GALE"), "GALE")
+        d.modeKey = "HEIST"
+        expect(top("JANET", "MINA"), "JANET")
+    }
     test("one filter") {
         let e = eval(draft(), settings(fav: true), [], ["COLT", "BO"])
         expect(e.recommendations.map(\.key), ["COLT", "BO"])
