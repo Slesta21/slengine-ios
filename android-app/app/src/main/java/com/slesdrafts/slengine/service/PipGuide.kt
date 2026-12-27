@@ -16,11 +16,14 @@ import com.slesdrafts.slengine.model.tx
 import com.slesdrafts.slengine.vision.core.NormRect
 import kotlin.math.sin
 
+internal enum class GridDirection(val angle: Float) { UP(0f), RIGHT(90f), DOWN(180f), LEFT(270f) }
+
 /** Keep the first recommendation even when only an alternative is on screen. */
-internal data class PipChoice(val key: String, val ban: Boolean) {
+internal data class PipChoice(val key: String, val ban: Boolean, val backup: Boolean = false) {
     fun label(found: Boolean): String {
         val name = BrawlerCatalog.displayName(key)
         return when {
+            backup -> tx("Plan B: $name", "Plan B: $name")
             !found -> name
             ban -> tx("Banne $name!", "Ban $name!")
             else -> tx("Wähle $name!", "Pick $name!")
@@ -34,7 +37,7 @@ internal fun pipChoice(s: OverlayHudState): PipChoice? {
     val first = gridTips(s).entries.firstOrNull() ?: return null
     val ban = first.value.mark == GridMark.BAN
     if (!ban && snap.myBlueSlot != null && !snap.isMyOwnPickTurn) return null
-    return PipChoice(first.key, ban)
+    return PipChoice(first.key, ban, s.evaluation == null && s.planB == first.key)
 }
 
 internal class PipGuide(private val hud: FloatingHudView) {
@@ -57,6 +60,8 @@ internal class PipGuide(private val hud: FloatingHudView) {
         private set
     var found = false
         private set
+    var direction: GridDirection? = null
+        private set
     var previewMotion = false
     /** The phone is hot: Pip stands still. */
     @Volatile var calm = false
@@ -68,25 +73,28 @@ internal class PipGuide(private val hud: FloatingHudView) {
         if (choice != next || !s.settings.markGrid) {
             choice = next
             found = false
+            direction = null
             since = SystemClock.uptimeMillis()
         }
     }
 
-    fun locate(cells: Map<String, NormRect>, tips: Map<String, GridTip>, besideGrid: Boolean = true): String? {
+    fun locate(cells: Map<String, NormRect>, tips: Map<String, GridTip>, besideGrid: Boolean = true, offscreen: GridDirection? = null): String? {
         val target = choice
         val key = target?.key?.takeIf {
             hud.state.settings.markGrid && !hud.isMinimized && !hud.styles.menuOpen &&
-                hud.state.notice?.canMove != true && it in cells && tips[it]?.rank == 1 &&
+                hud.state.notice?.canMove != true && tips[it]?.rank == 1 &&
                 tips[it]?.mark == (if (target.ban) GridMark.BAN else GridMark.BEST)
         }
-        val visible = key != null
-        if (found != visible || connected != (visible && besideGrid)) {
+        val visible = key != null && key in cells
+        val hint = if (!visible && key != null) offscreen else null
+        if (found != visible || connected != (visible && besideGrid) || direction != hint) {
+            direction = hint
             if (found != visible) since = SystemClock.uptimeMillis()
             found = visible
             connected = visible && besideGrid
             hud.invalidate()
         }
-        return key
+        return if (visible) key else null
     }
 
     /** Animate inside the same small window: no layout or capture exclusions change during flight. */
@@ -132,6 +140,26 @@ internal class PipGuide(private val hud: FloatingHudView) {
         canvas.rotate(if (found) (if (choice?.ban == true) 4f else -7f) else swing * 6f, x, y)
         canvas.drawBitmap(atlas, src, dest, image)
         canvas.restore()
+        direction?.let {
+            canvas.save()
+            canvas.translate(43f, 73f)
+            canvas.rotate(it.angle)
+            cord.rewind()
+            cord.moveTo(-7f, 3f)
+            cord.lineTo(0f, -3f)
+            cord.lineTo(7f, 3f)
+            image.style = Paint.Style.STROKE
+            image.strokeJoin = Paint.Join.ROUND
+            image.strokeCap = Paint.Cap.ROUND
+            image.color = 0xFF09090D.toInt()
+            image.strokeWidth = 7f
+            canvas.drawPath(cord, image)
+            image.color = GOLD
+            image.strokeWidth = 3.5f
+            canvas.drawPath(cord, image)
+            image.style = Paint.Style.FILL
+            canvas.restore()
+        }
         if (locking || searching) {
             hud.removeCallbacks(tick)
             hud.postOnAnimationDelayed(tick, if (locking) 0L else 33L)

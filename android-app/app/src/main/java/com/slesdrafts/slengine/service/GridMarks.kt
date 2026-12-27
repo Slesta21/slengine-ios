@@ -57,6 +57,10 @@ private fun capped(strength: Double, rank: Int, step: Float) = strength.toFloat(
 /** What to mark now. Only the player's own team: nobody should take a tip for the enemy as their own. */
 fun gridTips(s: OverlayHudState): Map<String, GridTip> {
     val snap = s.snapshot ?: return emptyMap()
+    if (s.isLiveActive && s.evaluation == null && s.planB != null && snap.phase == DraftPhase.PICK &&
+        snap.currentTurnTeam == TeamColor.BLUE && (snap.myBlueSlot == null || snap.isMyOwnPickTurn)) {
+        return mapOf(s.planB to GridTip(GridMark.BEST))
+    }
     val e = s.evaluation?.takeIf { it.mapKey == snap.mapKey }?.without(snap) ?: return emptyMap()
     val out = LinkedHashMap<String, GridTip>()
     if (snap.phase == DraftPhase.BAN) {
@@ -112,6 +116,21 @@ class FollowedMarks {
                 y < area.y || y + p.cell.height * .5 > area.y + area.height) continue
             if (covered.any { it.x < x + p.cell.width && x < it.x + it.width && it.y < y + p.cell.height && y < it.y + it.height }) continue
             put(key, p.cell.copy(x = x, y = y))
+        }
+    }
+
+    /** Direction of the cell, not the finger gesture. A covered cell is not off screen. */
+    internal fun direction(key: String, scroll: Int, height: Int, area: NormRect, scrollX: Int, width: Int): GridDirection? {
+        val p = places[key] ?: return null
+        if (width <= 0 || height <= 0 || p.missed != 0) return null
+        val x = p.cell.x + p.cell.width / 2 + (scrollX - p.scrollX).toDouble() / width
+        val y = p.cell.y + p.cell.height / 2 + (scroll - p.scroll).toDouble() / height
+        return when {
+            y < area.y -> GridDirection.UP
+            y > area.y + area.height -> GridDirection.DOWN
+            x < area.x -> GridDirection.LEFT
+            x > area.x + area.width -> GridDirection.RIGHT
+            else -> null
         }
     }
 
