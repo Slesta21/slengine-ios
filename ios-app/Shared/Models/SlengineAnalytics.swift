@@ -353,11 +353,13 @@ struct SlengineSettings: Codable, Equatable {
     var needs = BuildNeeds()
     var onlyFavorites: Bool = false
     var favoriteBrawlerKeys: [String] = []
+    var plannedPick: String?
+    var soundOnlyOnMyTurn = false
     var voiceCallouts: Bool = false
     var overlay = OverlayLook()
 
     private enum CodingKeys: String, CodingKey {
-        case style, model, factors, rankBlue, rankRed, english, lang, onlyPower11, needs, onlyFavorites, favoriteBrawlerKeys, voiceCallouts, overlay
+        case style, model, factors, rankBlue, rankRed, english, lang, onlyPower11, needs, onlyFavorites, favoriteBrawlerKeys, plannedPick, soundOnlyOnMyTurn, voiceCallouts, overlay
     }
 
     init() {}
@@ -386,6 +388,8 @@ struct SlengineSettings: Codable, Equatable {
         needs = (try? c.decodeIfPresent(BuildNeeds.self, forKey: .needs)) ?? BuildNeeds()
         onlyFavorites = (try? c.decodeIfPresent(Bool.self, forKey: .onlyFavorites)) ?? false
         favoriteBrawlerKeys = (try? c.decodeIfPresent([String].self, forKey: .favoriteBrawlerKeys)) ?? []
+        if let key = try? c.decode(String.self, forKey: .plannedPick) { plannedPick = BrawlerCatalog.info(for: key)?.key }
+        soundOnlyOnMyTurn = (try? c.decode(Bool.self, forKey: .soundOnlyOnMyTurn)) ?? false
         voiceCallouts = (try? c.decodeIfPresent(Bool.self, forKey: .voiceCallouts)) ?? false
         overlay = (try? c.decodeIfPresent(OverlayLook.self, forKey: .overlay)) ?? OverlayLook()
     }

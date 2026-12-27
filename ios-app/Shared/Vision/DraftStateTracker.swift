@@ -19,6 +19,8 @@ final class DraftStateTracker {
     // 6 pick slots (0..2 = Blue, 3..5 = Red) + score-weighted 4-frame sliding vote history
     private var slots: [DraftSlotState] = Array(repeating: .empty, count: 6)
     private var pickVotes: [String: [(key: String, score: Float)]] = [:]
+    private var lastPreview = [String?](repeating: nil, count: 3)
+    private var blueIntents = [String?](repeating: nil, count: 3)
     private var unlockMissCounts: [Int] = Array(repeating: 0, count: 6)
     /// Another brawler read on a locked pick, and how often in a row (the locked one never in between).
     private var otherReads: [(key: String, count: Int)?] = Array(repeating: nil, count: 6)
@@ -79,6 +81,7 @@ final class DraftStateTracker {
     }
 
     private func clearSlots() {
+        clearIntents()
         slots = Array(repeating: .empty, count: 6)
         pickVotes.removeAll()
         unlockMissCounts = Array(repeating: 0, count: 6)
@@ -245,7 +248,16 @@ final class DraftStateTracker {
                 phase = .ban
                 updateBans(from: analysis.bans, immediate: immediate)
             }
+            if phase == .ban {
+                for i in blueIntents.indices {
+                    let slot = analysis.picks.indices.contains(i) ? analysis.picks[i] : nil
+                    let key = slot.flatMap { !$0.isEmpty && !$0.isLocked && $0.matchScore >= 0.78 ? $0.matchedKey : nil }
+                    if immediate || lastPreview[i] == key { blueIntents[i] = key }
+                    lastPreview[i] = key
+                }
+            }
         } else if analysis.isPickPhase {
+            clearIntents()
             banPhaseStreak = 0
             awayFrames = 0
             // CRITICAL: Once all 6 picks are locked (`phase == .finished`), FREEZE the completed draft!
@@ -357,7 +369,8 @@ final class DraftStateTracker {
             blueBans: blueBans,
             redBans: redBans,
             hoveringBlue: hoveringBlue,
-            hoveringRed: hoveringRed
+            hoveringRed: hoveringRed,
+            blueIntents: phase == .ban ? Set(blueIntents.compactMap { $0 }).subtracting(uniqueBans) : []
         )
     }
 
@@ -388,6 +401,13 @@ final class DraftStateTracker {
         next.hoveringRed = nil
         if next.totalPicks == 6 { next.phase = .finished }
         return (next, made != nil)
+    }
+
+    private func clearIntents() {
+        for i in blueIntents.indices {
+            lastPreview[i] = nil
+            blueIntents[i] = nil
+        }
     }
 
     var currentMapInfo: DraftMapInfo? { currentMap }

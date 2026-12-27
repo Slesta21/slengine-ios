@@ -25,6 +25,8 @@ struct LiveBridgeControlReply: Codable, Equatable {
     let p11Keys: [String]
     var onlyFavorites: Bool? = nil
     var favoriteKeys: [String]? = nil
+    var plannedPick: String? = nil
+    var soundOnlyOnMyTurn: Bool? = nil
     var playerName: String? = nil
     var manualMyBlueSlot: Int? = nil
     var lockedBluePicks: [String]? = nil
@@ -217,6 +219,8 @@ final class LiveBridgeClient {
             next.onlyPower11 = reply.onlyPower11
             next.onlyFavorites = reply.onlyFavorites ?? false
             next.needs = reply.needs ?? BuildNeeds()
+            next.plannedPick = reply.plannedPick.flatMap { BrawlerCatalog.info(for: $0)?.key }
+            next.soundOnlyOnMyTurn = reply.soundOnlyOnMyTurn ?? false
             _syncedSettings = next
             _comfortKeys = Set(reply.comfortKeys.map { BrawlerCatalog.canonicalKey($0) })
             _p11Keys = Set(reply.p11Keys.map { BrawlerCatalog.canonicalKey($0) })

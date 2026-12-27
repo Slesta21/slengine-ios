@@ -507,8 +507,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     }
                 }
 
-                let sig = snapshot.changeSignature
-                if var next = tracker.coming, earlyAsk.worth(now: sig, coming: next.draft.changeSignature, sure: next.sure) {
+                let sig = evaluationSignature(snapshot, settings: LiveBridgeClient.shared.syncedSettings)
+                if var next = tracker.coming, earlyAsk.worth(now: snapshot.changeSignature, coming: next.draft.changeSignature, sure: next.sure) {
                     next.draft.myBlueSlot = snapshot.myBlueSlot
                     let bridge = LiveBridgeClient.shared
                     SlengineAPIClient.shared.prepare(
@@ -677,9 +677,20 @@ final class SampleHandler: RPBroadcastSampleHandler {
             stateLock.lock()
             let prev = lastSentPayload
             stateLock.unlock()
-            LiveBridgeClient.shared.send(.pendingEvaluation(from: snapshot, previous: prev))
+            let bridge = LiveBridgeClient.shared
+            let settings = bridge.syncedSettings
+            let pool = PickPool.of(settings, p11Keys: bridge.syncedP11Keys, favoriteKeys: bridge.syncedFavoriteKeys)
+            let pending = LiveBridgePayload.pendingEvaluation(from: snapshot, previous: prev, planned: settings.plannedPick, pool: pool)
+            stateLock.lock()
+            lastSentPayload = pending
+            stateLock.unlock()
+            bridge.send(pending)
             triggerSlengineEvaluation(for: snapshot)
         }
+    }
+
+    private func evaluationSignature(_ snapshot: DraftSnapshot, settings: SlengineSettings) -> String {
+        snapshot.changeSignature + (snapshot.phase == .ban ? "|" + (settings.plannedPick ?? "") : "")
     }
 
     private func triggerSlengineEvaluation(for snapshot: DraftSnapshot) {
@@ -749,7 +760,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 )
                 self.commitEvaluationState(snapshot: snapshot, evaluation: evaluation, payload: payload)
                 LiveBridgeClient.shared.send(payload)
-                DraftNotificationService.shared.postRecommendationBanner(evaluation: evaluation, draft: snapshot)
+                let playSound = !syncedSettings.soundOnlyOnMyTurn || snapshot.needsTurnAlert(
+                    after: prevDraft, previousPick: prevEval?.topPick?.key, pick: evaluation.topPick?.key
+                )
+                DraftNotificationService.shared.postRecommendationBanner(evaluation: evaluation, draft: snapshot, playSound: playSound)
 
                 // 3) Every pick of both teams that still has no rating gets one in the background (double picks, off-meta picks,
                 // broadcast started mid-draft, earlier request failed)
@@ -784,7 +798,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 )
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                 guard !Task.isCancelled else { return }
-                self.clearSignatureIfMatching(snapshot.changeSignature)
+                self.clearSignatureIfMatching(self.evaluationSignature(snapshot, settings: syncedSettings))
             }
         }
     }
