@@ -55,13 +55,36 @@ class WebsiteParityTest {
         val d = DraftSnapshot("BELLESROCK", "", "KNOCKOUT", DraftPhase.PICK, TeamColor.BLUE, listOf("MANDY"), listOf("NAJIA", "BERRY"), emptyList())
         val e = SlengineApiClient.parseGetResponse(json, d, TeamColor.BLUE, SlengineSettings())
         val first = json.getJSONArray("vorschlaege").getJSONObject(0)
-        assertEquals(first.getDouble("nachP"), e.picks[0].shownChance, 1e-9)
-        assertTrue(e.picks[0].reasons.isNotEmpty())
+        val pair = e.picks.single { it.key == first.getString("k") }
+        assertEquals(first.getDouble("nachP"), pair.shownChance, 1e-9)
+        assertTrue(pair.reasons.isNotEmpty())
+        assertNotEquals("VINCE", e.picks.first().key)
         val old = JSONObject(json.toString())
         val list = old.getJSONArray("vorschlaege")
         for (i in 0 until list.length()) for (k in listOf("nach", "nachP", "gr", "kt", "gefahr")) list.getJSONObject(i).remove(k)
         val o = SlengineApiClient.parseGetResponse(old, d, TeamColor.BLUE, SlengineSettings())
         assertEquals(o.picks[0].winChance, o.picks[0].shownChance, 0.0)
+    }
+
+    @Test fun lastPickExposureAndCompetitiveLowVolumeAlternative() {
+        val draft = DraftSnapshot("BELLESROCK", "", "KNOCKOUT", DraftPhase.PICK, TeamColor.BLUE,
+            listOf("MANDY", "MAX"), listOf("NAJIA", "BERRY"), emptyList())
+        val json = JSONObject("""{"vorschlaege":[
+            {"k":"VINCE","sieg":0.60,"daten":900},
+            {"k":"BO","sieg":0.59,"daten":800,"gefahr":{"k":"KIT","p":0.07}},
+            {"k":"COLT","sieg":0.58,"daten":700},
+            {"k":"LOU","sieg":0.575,"daten":600},
+            {"k":"NITA","sieg":0.57,"daten":500},
+            {"k":"GUS","sieg":0.565,"daten":100}
+        ]}""")
+        fun picks(d: DraftSnapshot) = SlengineApiClient.parseGetResponse(json, d, TeamColor.BLUE, SlengineSettings()).picks
+        assertEquals(listOf("COLT", "LOU", "GUS"), picks(draft).take(3).map { it.key })
+        assertEquals(0.58, picks(draft).first().winChance, 1e-9)
+        val banned = picks(draft.copy(bans = listOf("EDGAR")))
+        assertEquals("VINCE", banned.first().key)
+        assertEquals("LOU", banned[2].key)
+        val last = draft.copy(firstPick = TeamColor.RED, redPicks = draft.redPicks + "GRAY")
+        assertEquals("VINCE", picks(last).first().key)
     }
 
     @Test fun archiveSurvivesRestart() {

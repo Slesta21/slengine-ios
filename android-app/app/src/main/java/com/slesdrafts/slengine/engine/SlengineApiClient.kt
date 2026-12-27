@@ -352,6 +352,11 @@ object SlengineApiClient {
                 }
                 working = buildDuoPairs(working, partnerPool, teamPicks, isFP, usedKeys)
             }
+            if (draft.phase == DraftPhase.PICK && activeTeam == TeamColor.BLUE) {
+                val checkRisk = settings.factors.getOrNull(5) == '1' &&
+                    draft.firstPick == TeamColor.BLUE && draft.redPicks.size < 3
+                working = rankLivePicks(working, fullMeta, usedKeys, checkRisk)
+            }
             picks = working.take(16)
         }
 
@@ -495,6 +500,43 @@ object SlengineApiClient {
         return if (result.isEmpty()) recs else result
     }
 
+    private fun rankLivePicks(
+        picks: List<PickRecommendation>,
+        pool: List<PickRecommendation>,
+        used: Set<String>,
+        checkRisk: Boolean
+    ): List<PickRecommendation> {
+        // Score the completed pair. A partner can take the counter off the board.
+        fun penalty(pick: PickRecommendation): Double {
+            if (!checkRisk) return 0.0
+            fun open(key: String) = key.isNotEmpty() && key !in used && key != pick.key && key != pick.partnerKey
+            // The API can omit gefahr even with Edgar available against Vince.
+            val hasVince = pick.key == "VINCE" || pick.partnerKey == "VINCE"
+            var cost = if (hasVince && open("EDGAR")) 0.05 else 0.0
+            for (candidate in pool) {
+                if (candidate.key != pick.key && candidate.key != pick.partnerKey) continue
+                val danger = candidate.lastPickDanger ?: continue
+                if (open(danger.counterKey)) cost = maxOf(cost, danger.costPoints / 100)
+            }
+            return cost
+        }
+
+        val ranked = picks.toMutableList()
+        if (picks.any { penalty(it) > 0 }) {
+            ranked.sortByDescending { it.winChance - penalty(it) }
+        }
+        // Map game count is a popularity proxy. Reserve one alternative within three points.
+        val counts = pool.map { it.gamesCount }.filter { it > 0 }.sorted()
+        if (counts.size < 4 || ranked.isEmpty()) return ranked
+        val cutoff = counts[counts.size / 2] / 2
+        val index = ranked.indices.drop(1).firstOrNull {
+            val pick = ranked[it]
+            pick.gamesCount in 1..cutoff && pick.winChance >= ranked.first().winChance - 0.03 && penalty(pick) == 0.0
+        }
+        if (index != null && index > 2) ranked.add(2, ranked.removeAt(index))
+        return ranked
+    }
+
     private fun extractRecommendations(
         entry: JSONObject?,
         limit: Int,
@@ -543,6 +585,7 @@ object SlengineApiClient {
                     instantDelta = (jetzt - sieg) * 100.0,
                     reasons = item.optJSONArray("gr").objects().filter { it.optInt("p") == 1 }.map { L(it.optString("x")) },
                     counterPlaces = item.optInt("kt", 0),
+                    gamesCount = item.optInt("n", item.optInt("nG", item.optInt("daten", 0))),
                     lastPickDanger = item.optJSONObject("gefahr")?.let { g ->
                         val k = BrawlerCatalog.canonicalKey(g.optString("k"))
                         DangerWarning(k, BrawlerCatalog.displayName(k), g.optDouble("p", 0.0) * 100.0)

@@ -18,7 +18,7 @@ internal fun OverlayHudState.backupFor(next: DraftSnapshot): String? {
         next.bluePicks.take(before.bluePicks.size) != before.bluePicks ||
         next.redPicks.take(before.redPicks.size) != before.redPicks || result.activeTeam != before.currentTurnTeam) return null
 
-    val pool = PickPool.of(settings, account?.readyKeys(settings.minBuffies).orEmpty(), settings.favoriteBrawlerKeys.toSet())
+    val pool = PickPool.of(settings, account?.readyKeys(settings), settings.favoriteBrawlerKeys.toSet())
     val taken = (next.bluePicks + next.redPicks + next.bans).mapTo(hashSetOf(), BrawlerCatalog::canonicalKey)
     fun available(k: String) = k !in taken && BrawlerCatalog.info(k) != null && (pool == null || k in pool.keys)
     val first = result.picks.firstOrNull() ?: return null

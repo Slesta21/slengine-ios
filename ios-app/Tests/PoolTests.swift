@@ -63,7 +63,7 @@ func runPoolTests() {
         let pending = LiveBridgePayload.pendingEvaluation(from: d, previous: prev, planned: "PIPER")
         expect(pending.topPickKey, "MAX")
         expect(pending.topPickWinPercent, nil)
-        expect(HudModel.from(pending, english: true, expectedElo: nil).title, "Plan B")
+        expect(HudModel.from(pending, english: true, elo: nil).title, "Plan B")
         expect(LiveBridgePayload.pendingEvaluation(from: d, previous: prev).topPickKey, nil)
         let pool = PickPool(keys: ["BO"], power11: true, favorites: false)
         expect(LiveBridgePayload.pendingEvaluation(from: d, previous: prev, planned: "PIPER", pool: pool).topPickKey, nil)
@@ -96,6 +96,31 @@ func runPoolTests() {
         d.myBlueSlot = 0
         d.phase = .ban
         expect(d.needsTurnAlert(after: nil, previousPick: nil, pick: "MAX"), false)
+    }
+    test("last pick exposure and a competitive low-volume alternative") {
+        var d = draft()
+        d.bluePicks = ["MANDY", "MAX"]
+        d.redPicks = ["NAJIA", "BERRY"]
+        let rows: [[String: Any]] = [
+            ["k": "VINCE", "sieg": 0.60, "daten": 900],
+            ["k": "BO", "sieg": 0.59, "daten": 800, "gefahr": ["k": "KIT", "p": 0.07]],
+            ["k": "COLT", "sieg": 0.58, "daten": 700],
+            ["k": "LOU", "sieg": 0.575, "daten": 600],
+            ["k": "NITA", "sieg": 0.57, "daten": 500],
+            ["k": "GUS", "sieg": 0.565, "daten": 100]
+        ]
+        func picks() -> [PickRecommendation] {
+            SlengineAPIClient.shared.parse(json: ["vorschlaege": rows], draft: d).recommendations
+        }
+        expect(Array(picks().prefix(3).map(\.key)), ["COLT", "LOU", "GUS"])
+        expect(picks().first?.winChance, 0.58)
+        d.bans = ["EDGAR"]
+        expect(picks().first?.key, "VINCE")
+        expect(picks()[2].key, "LOU")
+        d.bans = []
+        d.firstPick = .red
+        d.redPicks.append("GRAY")
+        expect(picks().first?.key, "VINCE")
     }
     test("one filter") {
         let e = eval(draft(), settings(fav: true), [], ["COLT", "BO"])
