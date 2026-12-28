@@ -1437,7 +1437,7 @@ final class DraftFrameAnalyzer {
                 isDraftScreen: true,
                 isBanPhase: true,
                 isPickPhase: false,
-                picks: [],
+                picks: pickReadings,
                 bans: banReadings,
                 detectedFirstPick: erstB,
                 detectedTurnTeam: nil,

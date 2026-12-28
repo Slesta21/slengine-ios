@@ -25,9 +25,14 @@ final class DraftNotificationService {
 
     /// Posts an immediate banner notification over Brawl Stars with `#1 PICK` (or `#1 BAN`),
     /// win chance, and top reasons.
-    func postRecommendationBanner(evaluation: SlengineEvaluation, draft: DraftSnapshot) {
+    func postRecommendationBanner(evaluation: SlengineEvaluation, draft: DraftSnapshot, playSound: Bool) {
+        if evaluation.isBanPhase && evaluation.banRecommendations.isEmpty {
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.liveNotificationID])
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.liveNotificationID])
+            return
+        }
         let content = UNMutableNotificationContent()
-        content.sound = .default
+        content.sound = playSound ? .default : nil
         content.interruptionLevel = .active
 
         let modeLabel = GameMode(rawValue: evaluation.modeKey)?.displayName ?? evaluation.modeKey

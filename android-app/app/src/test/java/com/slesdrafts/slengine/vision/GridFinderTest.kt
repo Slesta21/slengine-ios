@@ -1,5 +1,8 @@
 package com.slesdrafts.slengine.vision
 
+import com.slesdrafts.slengine.service.FollowedMarks
+import com.slesdrafts.slengine.service.GridDirection
+import com.slesdrafts.slengine.vision.core.NormRect
 import com.slesdrafts.slengine.vision.core.DraftFrameAnalyzer
 import com.slesdrafts.slengine.vision.core.RgbaFrame
 import java.io.File
@@ -15,6 +18,22 @@ class GridFinderTest {
     private val all = JSONObject(json).getJSONArray("p").let { p -> (0 until p.length()).map { p.getJSONObject(it).getString("k") }.toSet() }
 
     @Before fun load() = TestAssets.loadReferences()
+
+    @Test fun pipOnlyPointsBackToKnownOffscreenCells() {
+        val m = FollowedMarks()
+        val area = NormRect(.3, .1, .7, .8)
+        val cell = NormRect(.6, .4, .1, .2)
+        fun direction(x: Int, y: Int) = m.direction("MAX", y, 500, area, x, 1000)
+        assertEquals(null, direction(500, 0))
+        m.found(mapOf("MAX" to cell), setOf("MAX"), 0, 500, area, emptyList(), width = 1000)
+        assertEquals(null, direction(0, 0))
+        assertEquals(GridDirection.LEFT, direction(-400, 0))
+        assertEquals(GridDirection.RIGHT, direction(400, 0))
+        assertEquals(GridDirection.UP, direction(0, -250))
+        assertEquals(GridDirection.DOWN, direction(0, 250))
+        m.clear()
+        assertEquals(null, direction(0, 250))
+    }
 
     private fun areas(f: ArgbFrameBuffer) = DraftFrameAnalyzer().analyze(RgbaFrame().also { it.copyFromArgb(f.pixels, f.width, f.height) }).areas!!
 

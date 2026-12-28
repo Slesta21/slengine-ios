@@ -411,7 +411,7 @@ final class SlengineViewModel: ObservableObject {
             liveDiagnosticText = diag
         }
 
-        if let topName = payload.topPickName, !topName.isEmpty,
+        if !payload.isEvaluating, let topName = payload.topPickName, !topName.isEmpty,
            (payload.topPickIsBan || payload.activeTeam == "blau") {
             VoiceCalloutService.shared.announceTopPick(
                 name: topName,
@@ -477,7 +477,7 @@ final class SlengineViewModel: ObservableObject {
         // #1 Pick Hero card, Win-Chance Bar, and Draft Archive never go stale during Live Broadcast!
         if !payload.isEvaluating, let liveEval = payload.toEvaluation() {
             let liveSig = currentSnapshot.changeSignature
-            let preserveRich = (self.evaluation?.mapKey == liveEval.mapKey && liveSig == lastLiveSyncedEvalSignature)
+            let preserveRich = !liveEval.isBanPhase && self.evaluation?.mapKey == liveEval.mapKey && liveSig == lastLiveSyncedEvalSignature
             if !preserveRich {
                 self.evaluation = liveEval
                 self.isEvaluating = false
@@ -601,6 +601,11 @@ final class SlengineViewModel: ObservableObject {
         syncConfigToBroadcast()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         triggerEvaluation()
+    }
+
+    func saveNotificationSettings() {
+        saveSettings()
+        syncConfigToBroadcast()
     }
 
     func applySettings() {

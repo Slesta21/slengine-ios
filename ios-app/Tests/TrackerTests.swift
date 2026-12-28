@@ -60,6 +60,19 @@ private final class Game {
 }
 
 func runTrackerTests() {
+    test("pre-picks during bans need two readings and never fill a slot") {
+        let g = Game()
+        g.bans(hideout)
+        let f = frame(banPhase: true, picks: [selected("MAX"), selected("BO"), selected("LOU", 0.4), selected("NITA")], header: true)
+        expect(g.tracker.update(analysis: f, mapResult: hideout)?.blueIntents, [])
+        let both = g.tracker.update(analysis: f, mapResult: hideout)
+        expect(both?.blueIntents, ["MAX", "BO"])
+        expect(both?.totalPicks, 0)
+        expect(both?.bans, [])
+        expect(g.bans(hideout)?.blueIntents, ["MAX", "BO"])
+        expect(g.bans(hideout)?.blueIntents, [])
+        expect(g.sees([:])?.blueIntents, [])
+    }
     test("Safe Zone is told from the rare Safe(r) Zone") {
         let soft = MapNameChoice.pick([("SAFERZONE", 0.843, 154), ("SAFEZONE", 0.842, 22429), ("KABOOMCANYON", 0.4, 21908)])
         expect(soft?.key, "SAFEZONE")
