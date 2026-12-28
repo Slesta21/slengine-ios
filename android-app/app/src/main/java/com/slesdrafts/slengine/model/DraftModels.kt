@@ -208,8 +208,7 @@ data class PickRecommendation(
     /** Expected next picks, `true` = own team. */
     val nextPicks: List<Pair<String, Boolean>> = emptyList(),
     val counterPlaces: Int = 0,
-    val lastPickDanger: DangerWarning? = null,
-    val gamesCount: Int = 0
+    val lastPickDanger: DangerWarning? = null
 ) {
     val shownChance: Double get() = chanceAfter ?: winChance
     /** Website `gegDanach`: what the other team most likely picks right after this. */
