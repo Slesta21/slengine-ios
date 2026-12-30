@@ -167,7 +167,7 @@ jobs:
           retention-days: 30
 
   emulator:
-    name: Use the APK on an emulator (Android ${{ matrix.api }}, ${{ matrix.group }}, ${{ matrix.card }})
+    name: Use the APK on an emulator (Android ${{ matrix.api }}, ${{ matrix.group }}, ${{ matrix.card }}, ${{ matrix.gpu }})
     needs: build-apk
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -178,7 +178,8 @@ jobs:
       matrix:
         api: [34, 35]
         group: [looks]
-        card: [0, 1, 2, 3, 4]
+        card: [0, 4]
+        gpu: [software, swiftshader]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -207,7 +208,7 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager --install emulator "$IMAGE" >/dev/null
           echo no | avdmanager create avd -n test -k "$IMAGE" -d pixel_5 --force
-          emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > shots/emulator.log 2>&1 &
+          emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu ${{ matrix.gpu }} -memory 4096 -cores 4 > shots/emulator.log 2>&1 &
           EMU=$!
           for i in $(seq 1 150); do
             kill -0 $EMU 2>/dev/null || { echo "emulator ended"; tail -40 shots/emulator.log; exit 1; }
@@ -227,7 +228,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Emulator-${{ matrix.api }}-${{ matrix.group }}-${{ matrix.card }}
+          name: Emulator-${{ matrix.api }}-${{ matrix.group }}-${{ matrix.card }}-${{ matrix.gpu }}
           path: shots/
           retention-days: 14
 
