@@ -1,6 +1,5 @@
 package com.slesdrafts.slengine.service
 
-import com.slesdrafts.slengine.engine.QuickTeam
 import com.slesdrafts.slengine.model.DraftPhase
 import com.slesdrafts.slengine.model.DraftSnapshot
 import com.slesdrafts.slengine.model.OverlayHudState
@@ -40,27 +39,24 @@ class DraftDiagnosticsTest {
         assertTrue(d.report(), d.report().contains("n=20 (total=20), p50=10ms, p95=19ms"))
     }
 
-    @Test fun nextForecastAndWrongMapCannotSatisfyCurrentPickLatency() {
+    @Test fun answerForAnotherMapCannotSatisfyCurrentPickLatency() {
         val d = DraftDiagnostics()
         val r = d.start(100)
         d.accepted(r, before, board, 105, 110, 112)
-        val pending = state().copy(evaluation = evaluation(map = "PRIVATE_STALE"),
-            quickTeam = QuickTeam(board.changeSignature, next, listOf("RICO")))
-        d.observe(r, pending, 120)
-        assertTrue(d.report(), d.report().contains("source=NONE next=NEXT_LOCAL"))
+        d.observe(r, state().copy(evaluation = evaluation(map = "PRIVATE_STALE")), 120)
+        assertTrue(d.report(), d.report().contains("source=NONE"))
         assertTrue(d.report(), d.report().contains("still waiting=1"))
         assertTrue(d.report(), d.report().contains("Snapshot-handler entry → first observed current answer: n=0"))
-        val local = state().copy(quickTeam = QuickTeam(board.changeSignature, board, listOf("MAX")))
-        d.observe(r, local, 140)
-        d.observe(r, state().copy(evaluation = evaluation()), 150)
+        d.observe(r, state().copy(evaluation = evaluation()), 140)
+        d.observe(r, state().copy(evaluation = evaluation(pick = "PIPER")), 150)
         val report = d.report()
-        assertTrue(report, report.contains("first current answer local=1, evaluated=0"))
+        assertTrue(report, report.contains("answered=1"))
         assertTrue(report, report.contains("Snapshot-handler entry → first observed current answer: n=1 (total=1), p50=30ms"))
         assertTrue(report, report.contains("Accepted single-pick frame arrival → first observed current answer: n=1 (total=1), p50=35ms"))
         assertTrue(report, report.contains("context=SLOT_UNKNOWN"))
-        assertTrue(report, report.contains("source=CURRENT_LOCAL"))
+        assertTrue(report, report.contains("source=CURRENT_EVALUATION"))
         assertTrue(report, report.contains("no render/display latency measured"))
-        for (secret in listOf("PRIVATE_MAP", "PRIVATE_NAME", "PRIVATE_MODE", "PRIVATE_STALE", "PRIVATE_VALUE", "RICO", "COLT", "MAX")) {
+        for (secret in listOf("PRIVATE_MAP", "PRIVATE_NAME", "PRIVATE_MODE", "PRIVATE_STALE", "PRIVATE_VALUE", "PIPER", "COLT", "MAX")) {
             assertFalse("Journal contains user/game value $secret", report.contains(secret))
         }
     }
@@ -73,7 +69,7 @@ class DraftDiagnosticsTest {
         d.observe(r, immediate, 11)
         d.accepted(r, before, board, 5, 10, 12)
         d.observe(r, immediate, 12)
-        assertTrue(d.report(), d.report().contains("evaluated=1"))
+        assertTrue(d.report(), d.report().contains("answered=1"))
         assertTrue(d.report(), d.report().contains("p50=2ms"))
     }
 
@@ -97,18 +93,25 @@ class DraftDiagnosticsTest {
         assertEquals(ended, d.report())
     }
 
-    @Test fun currentAndNextCanCoexistAndCaptureProblemsExcludeStaleState() {
+    @Test fun captureProblemsExcludeStaleState() {
         val d = DraftDiagnostics()
         val r = d.start(100)
         d.accepted(r, before, board, 105, 110, 112)
-        val both = state().copy(evaluation = evaluation(),
-            quickTeam = QuickTeam(board.changeSignature, next, listOf("RICO")))
-        d.observe(r, both.copy(captureProblem = CaptureWatch.Problem.NO_PICTURE), 120)
-        assertTrue(d.report(), d.report().contains("context=CAPTURE_NO_PICTURE source=NONE next=NONE"))
+        val answer = state().copy(evaluation = evaluation())
+        d.observe(r, answer.copy(captureProblem = CaptureWatch.Problem.NO_PICTURE), 120)
+        assertTrue(d.report(), d.report().contains("context=CAPTURE_NO_PICTURE source=NONE"))
         assertTrue(d.report(), d.report().contains("still waiting=1"))
-        d.observe(r, both, 140)
-        assertTrue(d.report(), d.report().contains("source=CURRENT_EVALUATION next=NEXT_LOCAL"))
-        assertTrue(d.report(), d.report().contains("first current answer local=0, evaluated=1"))
+        d.observe(r, answer, 140)
+        assertTrue(d.report(), d.report().contains("answered=1"))
+    }
+
+    @Test fun rightPlayerOfAPairMayLockFirst() {
+        val d = DraftDiagnostics()
+        val r = d.start(100)
+        val one = before.copy(redPicks = listOf("COLT"), bluePicks = listOf("MAX"))
+        d.accepted(r, board, one, 105, 110, 112)
+        d.accepted(r, one, one.copy(bluePicks = listOf("PIPER", "MAX")), 125, 130, 132)
+        assertTrue(d.report(), d.report().contains("Single accepted pick leading to blue: 1"))
     }
 
     @Test fun duplicateCrossTeamOrBannedPickDoesNotStartLatencyClock() {
@@ -121,24 +124,6 @@ class DraftDiagnosticsTest {
         val banned = before.copy(bans = listOf("COLT"))
         d.accepted(r, banned, banned.copy(redPicks = listOf("COLT")), 115, 120, 122)
         assertTrue(d.report(), d.report().contains("Single accepted pick leading to blue: 0"))
-    }
-
-    @Test fun strictTimingCountsOnlyVerifiedActionableAdvice() {
-        val d = DraftDiagnostics()
-        val r = d.start(100)
-        val pre = before.copy(myBlueSlot = 2)
-        val accepted = board.copy(myBlueSlot = 2)
-        d.accepted(r, pre, accepted, 105, 110, 112)
-        val untagged = state(accepted).copy(strictLiveAdvice = true, evaluation = evaluation())
-        d.observe(r, untagged, 120)
-        assertTrue(d.report(), d.report().contains("still waiting=1"))
-        val exact = com.slesdrafts.slengine.engine.adviceRequestKey(untagged, accepted)
-        d.observe(r, untagged.copy(evaluation = evaluation().copy(requestKey = exact)), 130)
-        assertTrue(d.report(), d.report().contains("first current answer local=0, evaluated=1"))
-        assertTrue(d.report(), d.report().contains("p50=20ms"))
-        val unknown = state(board).copy(strictLiveAdvice = true)
-        d.observe(r, unknown.copy(evaluation = evaluation().copy(requestKey = com.slesdrafts.slengine.engine.adviceRequestKey(unknown, board))), 140)
-        assertTrue(d.report(), d.report().contains("context=SLOT_UNKNOWN source=NONE"))
     }
 
     @Test fun resetInvalidatesOldRunAndEventsNeverGrowPastCapacity() {

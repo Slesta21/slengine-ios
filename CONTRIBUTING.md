@@ -1,9 +1,10 @@
 # Make your own overlay look
 
 You can design a look for the Slengine overlay and send it in. If it gets in, everybody finds it in the app under
-**Overlay → Style → By players**, with your GitHub name below it. The first one is *Frost* by Articuno227.
+**Overlay → Style → By players**, with your GitHub name below it.
 
-There is one app for everybody. Please do not publish your own APK of it (see [LICENSE](LICENSE)).
+There is one app for everybody. Please do not publish your own APK of it without Slesta's
+written permission (see [LICENSE](LICENSE)).
 
 ## How it works
 
@@ -34,8 +35,8 @@ All of it is in `android-app/app/src/main/`:
 | What | Where |
 |---|---|
 | Name of the look and your GitHub name | `java/…/model/DraftModels.kt`, `enum class OverlayStyle`, at the end, with `by = "you"` |
-| Size, place and drawing | `java/…/service/HudStyles.kt`: search for `FROST`, every place that names it needs yours, too |
-| One line that describes it | `java/…/ui/OverlayPage.kt`, where Frost has "You and teammate apart" |
+| Size, place and drawing | `java/…/service/HudStyles.kt`: search for `PIP`, the places that name it show what a look needs |
+| One line that describes it | `java/…/ui/OverlayPage.kt`, `purpose`, where Pip has "Points to the brawler" |
 | Translations of new texts | `assets/sprachen.json` |
 
 The tests take every look that has a `by` and run it through all states of a draft. With JDK 17 and the Android SDK:
@@ -58,4 +59,4 @@ permissions, the updates, the signing or the workflows is marked by the check an
 
 Repository forken, Stil bauen, Pull Request öffnen. GitHub prüft von selbst, ob die App baut, die Tests grün sind und die
 Regeln stimmen, und macht Bilder von deinem Stil. Ist alles grün, entscheidet Slesta. Danach steht der Stil für alle in der
-App unter **Overlay → Stil → Von Spielern**, mit deinem GitHub-Namen. Eigene APKs der App bitte nicht veröffentlichen.
+App unter **Overlay → Stil → Von Spielern**, mit deinem GitHub-Namen. Eigene APKs der App bitte nur mit schriftlicher Erlaubnis von Slesta veröffentlichen.

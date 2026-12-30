@@ -339,19 +339,6 @@ private fun Stat(label: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-internal fun WallpaperAccentSetting() {
-    val appearance = LocalFrostAppearance.current
-    if (appearance.supported) {
-        SwitchRow(
-            t("Hintergrundfarben (Material You)", "Wallpaper colors (Material You)"),
-            t("Akzent der App folgt dem Hintergrund. Overlay und Teamfarben bleiben gleich.", "App accent follows the wallpaper. Overlay and team colors stay the same."),
-            appearance.wallpaperAccent, onChange = appearance.onWallpaperAccent
-        )
-        Hairline()
-    }
-}
-
-@Composable
 fun SettingsPage(
     state: OverlayHudState, onUpdate: ((SlengineSettings) -> SlengineSettings) -> Unit, onOpenUrl: (String) -> Unit, onStart: () -> Unit,
     reminderAllowed: Boolean, onReminder: (Boolean) -> Unit,
@@ -408,7 +395,6 @@ fun SettingsPage(
                 Hairline()
                 ShareDrafts(settings.shareDrafts) { v -> onUpdate { it.copy(shareDrafts = v) } }
                 Hairline()
-                WallpaperAccentSetting()
                 // The button for it is on the start page.
                 val new = state.update != null && !state.isLiveActive
                 LinkRow("Version ${SlesdraftsApp.versionName}", if (new) t("Neue Version da", "New version available") else "GitHub") { if (new) onStart() else onOpenUrl(AppUpdater.PAGE) }

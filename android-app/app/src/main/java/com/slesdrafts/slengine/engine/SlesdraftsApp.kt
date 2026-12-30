@@ -36,7 +36,7 @@ object SlesdraftsApp {
     fun setVersion(name: String?, code: Long) {
         versionName = name ?: "0"
         versionCode = code
-        tag = "${com.slesdrafts.slengine.model.Edition.SERVER}/$versionName+$versionCode"
+        tag = "android/$versionName+$versionCode"
     }
 
     fun isSlesdraftsHost(host: String): Boolean = host == "slesdrafts.com" || host.endsWith(".slesdrafts.com")

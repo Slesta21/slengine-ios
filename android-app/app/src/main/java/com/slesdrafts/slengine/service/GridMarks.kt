@@ -18,7 +18,6 @@ import android.view.View
 import android.view.WindowManager
 import androidx.core.content.res.ResourcesCompat
 import com.slesdrafts.slengine.R
-import com.slesdrafts.slengine.engine.adviceRequestKey
 import com.slesdrafts.slengine.model.BrawlerCatalog
 import com.slesdrafts.slengine.model.DraftPhase
 import com.slesdrafts.slengine.model.MarkStyle
@@ -33,7 +32,7 @@ import kotlin.math.roundToInt
  * Marks around the suggested brawlers in the game's own grid. The shape says what is meant, not only the colour:
  * check and score or a 1 = best pick, rank = alternative, cross = ban.
  */
-enum class GridMark { BEST, OTHER, BAN, NEXT, TEAM }
+enum class GridMark { BEST, OTHER, BAN }
 
 // In full-screen recordings the recognizer sees this layer, too. Preserve contrast there.
 enum class GridShade(val color: Int) {
@@ -58,25 +57,7 @@ private fun capped(strength: Double, rank: Int, step: Float) = strength.toFloat(
 /** What to mark now. Only the player's own team: nobody should take a tip for the enemy as their own. */
 fun gridTips(s: OverlayHudState): Map<String, GridTip> {
     val snap = s.snapshot ?: return emptyMap()
-    val strict = s.strictLiveAdvice && s.settings.overlayStyle == com.slesdrafts.slengine.model.OverlayStyle.FROST
-    if (strict && (s.notice?.blocking == true || s.readingMap || s.mapUnreadable || s.captureProblem != CaptureWatch.Problem.NONE ||
-            !snap.fitsOrder)) return emptyMap()
-    teamTip(s)?.let { tip ->
-        val mark = if (tip.preview) GridMark.NEXT else GridMark.TEAM
-        val source = when {
-            (s.strictLiveAdvice && tip.label.endsWith(" · LOCAL")) || tip.label.startsWith("TEAM · LOCAL") -> "LOCAL"
-            s.strictLiveAdvice && tip.label.endsWith(" · RETAINED") -> "RETAINED"
-            else -> ""
-        }
-        return tip.keys.associateWith { GridTip(mark, score = source) }
-    }
-    // A null strict team tip may mean a normal personal pick, not permission to use a stale
-    // raw answer. PiP also consumes these marks, so it cannot recover an unverified candidate.
-    val e = if (strict) {
-        if (snap.phase == DraftPhase.PICK) strictAdvice(s).currentRanked
-        else s.evaluation?.takeIf { it.mapKey == snap.mapKey && it.requestKey == adviceRequestKey(s, snap) }?.without(snap)
-    } else s.evaluation?.takeIf { it.mapKey == snap.mapKey }?.without(snap)
-    if (e == null) return emptyMap()
+    val e = s.evaluation?.takeIf { it.mapKey == snap.mapKey }?.without(snap) ?: return emptyMap()
     val out = LinkedHashMap<String, GridTip>()
     if (snap.phase == DraftPhase.BAN) {
         val top = e.bans.firstOrNull()?.score ?: 0.0
@@ -469,14 +450,6 @@ class MarkPainter(context: Context) {
         u = r.width() / CELL
         val t = tip.strength
         when (tip.mark) {
-            GridMark.NEXT, GridMark.TEAM -> {
-                val preview = tip.mark == GridMark.NEXT
-                // Cyan around Buzz changes the face match on the portrait Hideout layout.
-                // Use the same tested rim as TEAM. The word carries the phase.
-                frame(c, r, 15f, 15f, LIME)
-                val (x, y) = banner(c, r, 30f, LIME)
-                label(c, if (tip.score == "LOCAL") "LOCAL" else if (preview) "NEXT" else "TEAM", x, y, 23f, 112f)
-            }
             GridMark.BEST -> if (style == MarkStyle.RANK) { frame(c, r, 14f, 14f, LIME); corner(c, r, 56f, "1", LIME) } else {
                 frame(c, r, 15f, 15f, LIME)
                 val (x, y) = banner(c, r, 34f, LIME)

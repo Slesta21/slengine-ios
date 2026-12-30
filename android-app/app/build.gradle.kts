@@ -4,16 +4,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// The same code makes a second app: SLES_EDITION=frost builds "Slengine Frost" by Articuno227 (see model/Edition.kt).
-val frost = System.getenv("SLES_EDITION") == "frost"
-
 android {
     namespace = "com.slesdrafts.slengine"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.slesdrafts.slengine" + if (frost) ".frost" else ""
-        buildConfigField("boolean", "FROST", "$frost")
+        applicationId = "com.slesdrafts.slengine"
         minSdk = 26
         targetSdk = 35
         // Every CI run gets a higher version code, so a new APK installs cleanly over the old one.
@@ -46,8 +42,6 @@ android {
         }
     }
 
-    if (frost) for (type in listOf("release", "debug")) sourceSets.getByName(type).res.srcDir("src/frost/res")
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -59,7 +53,6 @@ android {
 
     buildFeatures {
         compose = true
-        buildConfig = true
     }
 
     testOptions {

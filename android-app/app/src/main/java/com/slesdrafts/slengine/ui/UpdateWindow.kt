@@ -107,7 +107,7 @@ internal fun UpdateWindow(u: AppUpdate, moves: Boolean, actions: MainActions) {
                 when (u.step) {
                     AppUpdate.Step.LOADING -> "${(part * 100).roundToInt()} %"
                     AppUpdate.Step.INSTALLING -> t("Fast fertig", "Almost done")
-                    AppUpdate.Step.DONE -> com.slesdrafts.slengine.model.Edition.named(t("Slengine ist aktuell", "Slengine is up to date"))
+                    AppUpdate.Step.DONE -> t("Slengine ist aktuell", "Slengine is up to date")
                     else -> t("Neue Version da", "New version available")
                 },
                 fontSize = 26.sp, lineHeight = 31.sp, letterSpacing = (-0.6).sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp)
@@ -188,7 +188,7 @@ private fun Ring(u: AppUpdate, part: () -> Float, moves: Boolean) {
                 if (closed > 0f) drawPath(now, colours, style = Stroke(w, cap = StrokeCap.Round))
             }
         }
-        if (com.slesdrafts.slengine.model.Edition.FROST) Snowflake(84.dp) else SMark(64.dp, false)
+        SMark(64.dp, false)
         if (done) Box(
             Modifier.align(Alignment.BottomEnd).size(32.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.clip(CircleShape).background(SlesColors.TextPrimary),
             contentAlignment = Alignment.Center

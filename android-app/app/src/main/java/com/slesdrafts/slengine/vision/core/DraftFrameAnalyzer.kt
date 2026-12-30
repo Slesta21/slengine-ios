@@ -1787,6 +1787,7 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             val st = max(1, (x1 - x0) / 60)
             val invW = g.toDouble() / (x1 - x0)
             val invH = g.toDouble() / (y1 - y0)
+            // This faster way is by Articuno227 (github.com/Articuno227/slengine-frost), used with permission.
             // Column membership is identical on every row of this crop. Compute the end of each
             // contiguous run once, with the same floating-point cell mapping as before.
             // Accumulate each run locally in the original pixel order: no reduced sampling or

@@ -38,7 +38,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -197,26 +196,9 @@ internal fun SMark(size: Dp, slengine: Boolean) {
 
 internal val LogoColors = listOf(Color(0xFF3ECF8E), Color(0xFF5B9DFF), Color(0xFFA78BFA), Color(0xFFFB923C), Color(0xFFFF6B81), Color(0xFF3ECF8E))
 
-/** The snowflake of Slengine Frost, by Articuno227; the same as its icon. */
-private const val FROST_PATH = "M54 27V81 M30.6 40.5L77.4 67.5 M30.6 67.5L77.4 40.5 M47 34L54 41L61 34 M47 74L54 67L61 74 M33 49L42 48L38 39 M70 69L66 60L75 59 M33 59L42 60L38 69 M70 39L66 48L75 49"
-
-@Composable
-internal fun Snowflake(size: Dp) {
-    val flake = remember { PathParser().parsePathString(FROST_PATH).toPath() }
-    val accent = androidx.compose.material3.MaterialTheme.colorScheme.primary
-    Canvas(Modifier.size(size)) {
-        scale(this.size.width / 108f, Offset.Zero) { drawPath(flake, accent, style = Stroke(4.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)) }
-    }
-}
-
 /** Website logo: white S on black with the coloured ring. */
 @Composable
 fun Logo(size: Dp) {
-    if (com.slesdrafts.slengine.model.Edition.FROST) {
-        val edge = RoundedCornerShape(size * 0.28f)
-        Box(Modifier.size(size).clip(edge).background(Color(0xFF143147)).border(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.primary, edge), contentAlignment = Alignment.Center) { Snowflake(size * 0.85f) }
-        return
-    }
     val shape = RoundedCornerShape(size * 0.28f)
     val ring = Brush.sweepGradient(LogoColors)
     Box(Modifier.size(size).clip(shape).background(Color.Black).border(1.6.dp, ring, shape), contentAlignment = Alignment.Center) { SMark(size * 0.72f, false) }
@@ -288,10 +270,10 @@ fun ActionButton(
     enabled: Boolean = true, height: Dp = 48.dp, onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(14.dp)
-    val ink = if (primary) MaterialTheme.colorScheme.onPrimary else SlesColors.TextPrimary
+    val ink = if (primary) Color.Black else SlesColors.TextPrimary
     Row(
         modifier.alpha(if (enabled) 1f else 0.45f).heightIn(min = height).clip(shape)
-            .background(if (primary) MaterialTheme.colorScheme.primary else SlesColors.SurfaceElevated)
+            .background(if (primary) SlesColors.TextPrimary else SlesColors.SurfaceElevated)
             .then(if (primary) Modifier else Modifier.border(BorderStroke(1.dp, SlesColors.HairlineStrong), shape))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

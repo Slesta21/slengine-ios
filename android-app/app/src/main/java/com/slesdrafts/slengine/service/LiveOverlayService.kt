@@ -864,8 +864,9 @@ class LiveOverlayService : Service() {
         whileLive {
             val before = SlengineSessionStore.state.value.snapshot
             val entry = SystemClock.elapsedRealtime()
-            SlengineSessionStore.onLiveSnapshot(finalSnap, analysis.diagnosticSummary, resumedAtPicks, coming)
+            SlengineSessionStore.onLiveSnapshot(finalSnap, analysis.diagnosticSummary, resumedAtPicks)
             noteAccepted(run, before, nowMs, entry)
+            coming?.let { SlengineSessionStore.prepare(it.draft.copy(myBlueSlot = finalSnap.myBlueSlot), it.sure) }
             if (afterPick || refit) requestGridScan()
         }
     }
@@ -1128,7 +1129,7 @@ class LiveOverlayService : Service() {
         foundScroll = frameScroll
         foundScrollX = frameScrollX
         // Find likely next suggestions once per draft change, never draw them before they become tips.
-        val next = (state.teamForecast?.result ?: state.evaluation)?.takeIf { it.mapKey == state.snapshot?.mapKey }?.let { e ->
+        val next = state.evaluation?.takeIf { it.mapKey == state.snapshot?.mapKey }?.let { e ->
             e.picks.take(AHEAD).map { it.key } + e.bans.take(AHEAD).map { it.key }
         }.orEmpty().map(com.slesdrafts.slengine.model.BrawlerCatalog::canonicalKey).toSet()
         val asked = if (next != gridNext && !pace.hot) tips.keys + next else tips.keys
@@ -1397,7 +1398,7 @@ class LiveOverlayService : Service() {
         if (!hudPrefs.contains(posKey("x"))) {
             val m = dp(HUD_MARGIN_DP)
             return when (SlengineSessionStore.state.value.settings.overlayStyle) {
-                OverlayStyle.KLASSISCH, OverlayStyle.INSEL, OverlayStyle.STRATEGE, OverlayStyle.FROST -> max(0, freeX - m) to min(freeY, m)
+                OverlayStyle.KLASSISCH, OverlayStyle.INSEL, OverlayStyle.STRATEGE -> max(0, freeX - m) to min(freeY, m)
                 OverlayStyle.UEBERTRAGUNG -> freeX to freeY
                 // The gap between the picks and the list of brawlers
                 OverlayStyle.FUGE -> min(freeX, (s.y * 0.762f).roundToInt()) to (freeY * 0.9f).roundToInt()

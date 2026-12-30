@@ -1,6 +1,5 @@
 package com.slesdrafts.slengine.update
 
-import com.slesdrafts.slengine.model.Edition
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.app.job.JobInfo
@@ -40,9 +39,9 @@ import java.util.concurrent.TimeUnit
  */
 @SuppressLint("StaticFieldLeak") // the application context
 object AppUpdater {
-    val PAGE = "https://github.com/Slesta21/slengine-ios/releases/tag/${Edition.RELEASE}"
-    private val BASE = "https://github.com/Slesta21/slengine-ios/releases/download/${Edition.RELEASE}"
-    val APK = "$BASE/${Edition.FILE}"
+    const val PAGE = "https://github.com/Slesta21/slengine-ios/releases/tag/android-latest"
+    private const val BASE = "https://github.com/Slesta21/slengine-ios/releases/download/android-latest"
+    const val APK = "$BASE/Slengine.apk"
     private const val TAG = "SlengineUpdate"
     private const val JOB_REGULAR = 4711
     private const val JOB_SOON = 4712
@@ -365,7 +364,7 @@ object AppUpdater {
         session = id
         try {
             pi.openSession(id).use { s ->
-                s.openWrite(Edition.FILE, 0, f.length()).use { to ->
+                s.openWrite("Slengine.apk", 0, f.length()).use { to ->
                     f.inputStream().use { it.copyTo(to) }
                     s.fsync(to)
                 }

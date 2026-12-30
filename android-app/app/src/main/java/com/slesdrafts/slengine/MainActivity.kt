@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val st by SlengineSessionStore.state.collectAsStateWithLifecycle()
-            SlengineTheme(st.settings.english, st.settings.language, allowWallpaperAccent = true) {
+            SlengineTheme(st.settings.english, st.settings.language) {
                 MainContent(
                     state = st,
                     hasOverlayPermission = hasOverlayPermission,

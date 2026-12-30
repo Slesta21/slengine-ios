@@ -6,8 +6,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import com.slesdrafts.slengine.service.teamTip
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -61,10 +59,7 @@ internal fun LivePage(
             else -> null
         }
         if (hint != null) Text(hint, Modifier.padding(top = 12.dp), color = SlesColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp)
-        if (live) {
-            if (settings.overlayStyle == com.slesdrafts.slengine.model.OverlayStyle.FROST) TeamLiveStatus(state)
-            Feedback(state, feedback)
-        }
+        if (live) Feedback(state, feedback)
         else state.update?.takeUnless { it.popup || it.step == AppUpdate.Step.DONE }?.let { UpdateRow(it, actions) }
     }
     val controls = @Composable {
@@ -136,15 +131,5 @@ private fun LivePreview(state: OverlayHudState, onOverlay: () -> Unit, onBoard: 
             Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 17.sp)
         Box(Modifier.size(48.dp).clickable(role = Role.Button, onClick = expand).semantics { contentDescription = fullSize },
             contentAlignment = Alignment.Center) { GlyphIcon(Glyph.Grow, 22.dp) }
-    }
-}
-
-/** Frost: what the team could take next. */
-@Composable
-private fun TeamLiveStatus(state: OverlayHudState) {
-    val tip = teamTip(state) ?: return
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(t("Team-Pick live", "Team pick live"), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        Text(tip.names, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp, lineHeight = 18.sp)
     }
 }

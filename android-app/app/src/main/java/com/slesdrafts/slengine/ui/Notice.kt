@@ -63,7 +63,7 @@ internal fun OwnRiskCard(onAccept: () -> Unit, onLeave: () -> Unit) {
         Text(t("Bevor du startest", "Before you start"), fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp)
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (terms) TermsOfUse() else {
-                Text(com.slesdrafts.slengine.model.Edition.named(t("Slengine ist ein inoffizielles Fan-Projekt. Supercell hat die App nicht erlaubt oder freigegeben.", "Slengine is an unofficial fan project. Supercell has not allowed or approved this app.")), fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold)
+                Text(t("Slengine ist ein inoffizielles Fan-Projekt. Supercell hat die App nicht erlaubt oder freigegeben.", "Slengine is an unofficial fan project. Supercell has not allowed or approved this app."), fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold)
                 Text(t("Es ist nicht ausgeschlossen, dass die Nutzung gegen Spielregeln verstößt und Folgen für deinen Account hat.", "Using it may break the rules of the game and have consequences for your account."), color = SlesColors.TextSecondary, fontSize = 15.sp, lineHeight = 21.sp)
             }
         }
@@ -80,7 +80,7 @@ internal fun OwnRiskCard(onAccept: () -> Unit, onLeave: () -> Unit) {
                 Modifier.size(24.dp).clip(shape).background(if (read) SlesColors.TextPrimary else SlesColors.SurfaceElevated).border(1.5.dp, if (read) SlesColors.TextPrimary else SlesColors.TextSecondary, shape),
                 contentAlignment = Alignment.Center
             ) { if (read) GlyphIcon(Glyph.Check, 16.dp, Color.Black) }
-            Text(com.slesdrafts.slengine.model.Edition.named(t("Ich habe das gelesen und nutze Slengine auf eigene Gefahr.", "I have read this and use Slengine at my own risk.")), fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(t("Ich habe das gelesen und nutze Slengine auf eigene Gefahr.", "I have read this and use Slengine at my own risk."), fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ActionButton(t("Weiter", "Continue"), Modifier.fillMaxWidth(), primary = true, enabled = read, onClick = onAccept)
@@ -93,7 +93,7 @@ internal fun OwnRiskCard(onAccept: () -> Unit, onLeave: () -> Unit) {
 @Composable
 internal fun TermsOfUse() = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     for (s in listOf(
-        com.slesdrafts.slengine.model.Edition.named(t("Slengine ist kostenlos. Vorschläge können falsch sein, und die App kann jederzeit ausfallen.", "Slengine is free. Suggestions can be wrong, and the app can stop working at any time.")),
+        t("Slengine ist kostenlos. Vorschläge können falsch sein, und die App kann jederzeit ausfallen.", "Slengine is free. Suggestions can be wrong, and the app can stop working at any time."),
         t("Du bist selbst dafür verantwortlich, dich an die Regeln des Spiels zu halten.", "You are responsible for following the rules of the game."),
         t("Bei Vorsatz, grober Fahrlässigkeit, Verletzungen von Leben, Körper oder Gesundheit und wo das Gesetz es verlangt, gilt die gesetzliche Haftung. Im Übrigen ist die Haftung ausgeschlossen, soweit das Gesetz es erlaubt.", "Statutory liability applies for intent, gross negligence, injury to life, body or health, and wherever the law requires it. Otherwise liability is excluded as far as the law allows."),
         t("Wenn du unter 18 bist, frag vorher deine Eltern.", "If you are under 18, ask your parents first.")

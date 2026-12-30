@@ -6,7 +6,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** The board and the preferences that actually change the answer, not the overlay's appearance. */
-data class EvaluationKey(
+internal data class EvaluationKey(
     val board: String, val pool: PickPool?, val rankBlue: Int, val rankRed: Int,
     val model: String, val factors: String, val language: String
 ) {
@@ -53,20 +53,12 @@ internal class EarlyAsk {
     private var last = ""
     private val asked = HashSet<String>()
     private var tried = 0
-    private val retryOnLock = HashSet<String>()
 
-    /** One second chance when a speculative hover failed and a check mark now backs it. */
-    fun missed(now: String, coming: String) {
-        if (board == now && coming in asked) retryOnLock.add(coming)
-    }
-
-    fun worth(now: String, coming: String, sure: Boolean, urgent: Boolean = false): Boolean {
-        if (now != board) { board = now; asked.clear(); retryOnLock.clear(); tried = 0; last = "" }
+    fun worth(now: String, coming: String, sure: Boolean): Boolean {
+        if (now != board) { board = now; asked.clear(); tried = 0; last = "" }
         val stays = coming == last
         last = coming
-        if (coming == now) return false
-        if (coming in asked) return sure && retryOnLock.remove(coming)
-        if (!sure && ((!urgent && !stays) || tried >= MAX_TRIED)) return false
+        if (coming == now || coming in asked || !sure && (!stays || tried >= MAX_TRIED)) return false
         if (!sure) tried++
         asked.add(coming)
         return true

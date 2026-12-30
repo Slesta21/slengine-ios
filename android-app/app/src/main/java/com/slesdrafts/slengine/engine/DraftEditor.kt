@@ -15,8 +15,7 @@ internal object DraftEditor {
     private fun DraftSnapshot.withPicks(team: TeamColor, keys: List<String>): DraftSnapshot {
         val blue = if (team == TeamColor.BLUE) keys else bluePicks
         val red = if (team == TeamColor.RED) keys else redPicks
-        return copy(bluePicks = blue, redPicks = red, remainingBlueSlot = null,
-            phase = if (blue.size + red.size == 6) DraftPhase.FINISHED else DraftPhase.PICK)
+        return copy(bluePicks = blue, redPicks = red, remainingBlueSlot = null, phase = if (blue.size + red.size == 6) DraftPhase.FINISHED else DraftPhase.PICK)
     }
 
     private fun DraftSnapshot.available(keys: List<String>): Boolean {

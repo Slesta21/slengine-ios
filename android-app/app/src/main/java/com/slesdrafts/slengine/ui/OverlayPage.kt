@@ -90,9 +90,7 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
     /** What was just switched on is played in the large picture. */
     var demo by remember { mutableStateOf<PreviewScene?>(null) }
     var covered by remember { mutableIntStateOf(0) }
-    // Only Frost shows what the team could take next.
-    val moments = if (settings.overlayStyle == OverlayStyle.FROST) MOMENTS + PreviewScene.Team else MOMENTS
-    val scene = demo ?: moments.getOrElse(moment) { PreviewScene.Next }
+    val scene = demo ?: MOMENTS[moment]
     val shown = if (scene == PreviewScene.Scan) settings.copy(tapThrough = false) else settings
 
     var large by rememberSaveable { mutableStateOf(false) }
@@ -120,10 +118,9 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                     .semantics { contentDescription = description }.clickable(role = Role.Button, onClickLabel = full) { large = true },
                     scene = scene, moving = moves, onCovered = if (s == style) ({ covered = it }) else null)
             }
-            val team = if (PreviewScene.Team in moments) listOf(t("Team", "Team")) else emptyList()
-            val phases = team.let { if (compact) listOf(t("Ban", "Ban"), t("Picks", "Picks"), t("Note", "Rating")) + it
-                else listOf(t("Ban-Phase", "Ban phase"), t("Dein Pick", "Your pick"), t("Bewertung", "Rating")) + it }
-            val selected = if (demo == null) moments.indexOf(scene) else -1
+            val phases = if (compact) listOf(t("Ban", "Ban"), t("Picks", "Picks"), t("Note", "Rating"))
+                else listOf(t("Ban-Phase", "Ban phase"), t("Dein Pick", "Your pick"), t("Bewertung", "Rating"))
+            val selected = if (demo == null) moment else -1
             val choose = { i: Int -> moment = i; demo = null }
             if (compact) Tabs(phases, selected, Modifier.fillMaxWidth(), filled = true, onSelect = choose)
             else Segmented(phases, selected, Modifier.fillMaxWidth(), onSelect = choose)
@@ -155,7 +152,7 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                         }
                     }
                     looks(ours)
-                    item("players") { SectionTitle(t("Von Spielern", "By players"), Modifier.padding(start = 4.dp, top = 8.dp)) }
+                    if (players.isNotEmpty()) item("players") { SectionTitle(t("Von Spielern", "By players"), Modifier.padding(start = 4.dp, top = 8.dp)) }
                     looks(players)
                 }
                 1 -> {
@@ -344,7 +341,7 @@ private fun Modifier.choice(selected: Boolean): Modifier {
 
 /** Classic shows the most; on a phone it covers too much of the grid. */
 @Composable
-private fun recommendedStyle() = if (com.slesdrafts.slengine.model.Edition.FROST) OverlayStyle.FROST else if (LocalConfiguration.current.smallestScreenWidthDp >= 600) OverlayStyle.KLASSISCH else OverlayStyle.INSEL
+private fun recommendedStyle() = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) OverlayStyle.KLASSISCH else OverlayStyle.INSEL
 
 /** Compare the actual window shapes; the large preview above puts them back in the game. */
 @Composable
@@ -358,7 +355,7 @@ private fun LookCard(settings: SlengineSettings, s: OverlayStyle, selected: Bool
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(t(s.labelDe, s.labelEn), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text(if (s == recommendedStyle() && s.by == null) t("Empfohlen", "Recommended") else s.by?.let { t("von", "by") + " " + it } ?: purpose(s), color = SlesColors.TextSecondary, fontSize = 13.sp)
+            Text(if (s == recommendedStyle()) t("Empfohlen", "Recommended") else s.by?.let { t("von", "by") + " " + it } ?: purpose(s), color = SlesColors.TextSecondary, fontSize = 13.sp)
         }
     }
 }
@@ -471,5 +468,4 @@ private fun purpose(s: OverlayStyle) = when (s) {
     OverlayStyle.SPIEL -> t("Direkt am Pick", "Right at the pick")
     OverlayStyle.STRATEGE -> t("Denkt voraus", "Thinks ahead")
     OverlayStyle.PIP -> t("Zeigt auf den Brawler", "Points to the brawler")
-    OverlayStyle.FROST -> t("Du und Mate getrennt", "You and teammate apart")
 }
