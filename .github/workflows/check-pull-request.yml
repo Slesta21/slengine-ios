@@ -1,0 +1,90 @@
+name: Check a pull request
+
+# Runs code of other people: without secrets and without the right to change anything here.
+on:
+  pull_request:
+    paths:
+      - 'android-app/**'
+      - '.github/**'
+      - '*.md'
+      - 'LICENSE'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-pr-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  rules:
+    name: Within the rules
+    runs-on: ubuntu-latest
+    steps:
+      # The check itself comes from here, not from the pull request.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Read the changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.number }}
+        run: |
+          git fetch -q --no-tags origin "refs/pull/$NUMBER/head"
+          C=0; python3 android-app/pr_check.py "$BASE" "$HEAD" > rules.md || C=$?
+          cat rules.md; cat rules.md >> "$GITHUB_STEP_SUMMARY"
+          exit $C
+
+  app:
+    name: Builds, tests and pictures of the looks
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+          cache-read-only: true
+      - name: Build, test, draw
+        working-directory: android-app
+        run: |
+          mkdir -p "$RUNNER_TEMP/looks"
+          for i in 1 2 3; do
+            C=0; SLES_SHOTS="$RUNNER_TEMP/looks" gradle :app:assembleDebug :app:testDebugUnitTest --no-daemon --stacktrace > run.txt 2>&1 || C=$?
+            [ $C = 0 ] && break
+            grep -q "429\|Could not GET\|Connection reset" run.txt || break
+            sleep 60
+          done
+          tail -60 run.txt; exit $C
+      - name: Pictures of the looks
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pictures-of-the-looks
+          path: ${{ runner.temp }}/looks/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: App to try out
+        uses: actions/upload-artifact@v4
+        with:
+          name: App-to-try-out
+          path: android-app/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Test report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Test-report
+          path: android-app/app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 14

@@ -432,8 +432,9 @@ class HudStylesTest {
 
     @Test fun chaosStrategist() = chaos(OverlayStyle.STRATEGE, 8)
     @Test fun chaosPip() = chaos(OverlayStyle.PIP, 9)
-    @Test fun chaosFrost() = chaos(OverlayStyle.FROST, 10)
-    @Test fun frost() = all(OverlayStyle.FROST)
+    /** Every look by a player, also one that comes new with a pull request. */
+    @Test fun playersLooksInEveryState() = OverlayStyle.entries.filter { it.by != null }.forEach { all(it) }
+    @Test fun playersLooksInAnyOrder() = OverlayStyle.entries.filter { it.by != null }.forEach { chaos(it, 1 + it.ordinal) }
     @Test fun pip() = all(OverlayStyle.PIP)
     @Test fun strategist() = all(OverlayStyle.STRATEGE)
     @Test fun glass() {
