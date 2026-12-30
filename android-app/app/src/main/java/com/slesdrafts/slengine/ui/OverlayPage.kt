@@ -138,14 +138,22 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                 Tabs(labels, tab) { tab = it; demo = null }
             }
             when (tab) {
-                0 -> items(OverlayStyle.entries.chunked(columns), { it[0].id }) { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach { s -> LookCard(settings, s, s == style, Modifier.weight(1f)) {
-                            if (s != style) onUpdate { it.copy(overlayStyle = s) }
-                            if (!wide) scope.launch { if (moves) list.animateScrollToItem(0) else list.scrollToItem(0) }
-                        } }
-                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                0 -> {
+                    val (ours, players) = OverlayStyle.entries.partition { it.by == null }
+                    val looks = { some: List<OverlayStyle> ->
+                        items(some.chunked(columns), { it[0].id }) { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                row.forEach { s -> LookCard(settings, s, s == style, Modifier.weight(1f)) {
+                                    if (s != style) onUpdate { it.copy(overlayStyle = s) }
+                                    if (!wide) scope.launch { if (moves) list.animateScrollToItem(0) else list.scrollToItem(0) }
+                                } }
+                                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
                     }
+                    looks(ours)
+                    item("players") { SectionTitle(t("Von Spielern", "By players"), Modifier.padding(start = 4.dp, top = 8.dp)) }
+                    looks(players)
                 }
                 1 -> {
                     item("size") { SizeCard(style, scale, covered, { scale = it }) { resize(it) } }
@@ -347,7 +355,7 @@ private fun LookCard(settings: SlengineSettings, s: OverlayStyle, selected: Bool
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(t(s.labelDe, s.labelEn), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text(if (s == recommendedStyle()) t("Empfohlen", "Recommended") else purpose(s), color = SlesColors.TextSecondary, fontSize = 13.sp)
+            Text(if (s == recommendedStyle()) t("Empfohlen", "Recommended") else s.by?.let { t("von", "by") + " " + it } ?: purpose(s), color = SlesColors.TextSecondary, fontSize = 13.sp)
         }
     }
 }
@@ -460,4 +468,5 @@ private fun purpose(s: OverlayStyle) = when (s) {
     OverlayStyle.SPIEL -> t("Direkt am Pick", "Right at the pick")
     OverlayStyle.STRATEGE -> t("Denkt voraus", "Thinks ahead")
     OverlayStyle.PIP -> t("Zeigt auf den Brawler", "Points to the brawler")
+    OverlayStyle.FROST -> t("Du und Mate getrennt", "You and teammate apart")
 }

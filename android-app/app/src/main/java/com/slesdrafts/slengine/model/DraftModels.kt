@@ -325,7 +325,11 @@ object Bo3 {
 const val ALL_FACTORS = "111111"
 
 /** Look of the floating window; [SPIEL] = small labels at the picks themselves. */
-enum class OverlayStyle(val id: String, val labelDe: String, val labelEn: String) {
+enum class OverlayStyle(
+    val id: String, val labelDe: String, val labelEn: String,
+    /** The player whose look this is, for "by …" under its name; null = made by Slesdrafts. Players' looks come last. */
+    val by: String? = null,
+) {
     KLASSISCH("klassisch", "Klassisch", "Classic"),
     UEBERTRAGUNG("uebertragung", "Übertragung", "Broadcast"),
     KARTEN("karten", "Karten", "Cards"),
@@ -334,7 +338,8 @@ enum class OverlayStyle(val id: String, val labelDe: String, val labelEn: String
     FUGE("fuge", "Seitenleiste", "Side rail"),
     SPIEL("spiel", "Im Spiel", "In game"),
     STRATEGE("stratege", "Stratege", "Strategist"),
-    PIP("pip", "Pip", "Pip");
+    PIP("pip", "Pip", "Pip"),
+    FROST("frost", "Frost", "Frost", by = "Articuno227");
 
     val next get() = entries[(ordinal + 1) % entries.size]
 

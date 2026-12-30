@@ -159,7 +159,7 @@ class HudStylesTest {
 
     private fun position(style: OverlayStyle, bmp: Bitmap, w: Int, h: Int) =
         when (style) {
-            OverlayStyle.INSEL, OverlayStyle.KLASSISCH, OverlayStyle.STRATEGE -> w - bmp.width - 24 to 24
+            OverlayStyle.INSEL, OverlayStyle.KLASSISCH, OverlayStyle.STRATEGE, OverlayStyle.FROST -> w - bmp.width - 24 to 24
             OverlayStyle.FUGE -> 608 to ((h - bmp.height) * .9f).toInt()
             OverlayStyle.KARTEN -> w - bmp.width - 24 to h - bmp.height - 24
             OverlayStyle.SOCKEL -> w - bmp.width - 24 to h - bmp.height
@@ -432,6 +432,21 @@ class HudStylesTest {
     @Test fun chaosPip() = chaos(OverlayStyle.PIP, 9)
     @Test fun pip() = all(OverlayStyle.PIP)
     @Test fun strategist() = all(OverlayStyle.STRATEGE)
+    @Test fun chaosFrost() = chaos(OverlayStyle.FROST, 10)
+    @Test fun frost() {
+        all(OverlayStyle.FROST)
+        // Never "your pick" while the own place is not known.
+        val duo = states.toMap3("duo")
+        val solo = states.toMap3("solo")
+        for ((n, slot) in listOf("unbekannt" to null, "mate" to 0)) for ((k, s) in listOf("duo" to duo, "solo" to solo))
+            shot("frost-$k-$n", view(OverlayStyle.FROST, s.copy(snapshot = s.snapshot!!.copy(myBlueSlot = slot))))
+    }
+    /** Looks by players stand behind ours, each with the name of its maker. */
+    @Test fun playersLooks() {
+        val by = OverlayStyle.entries.map { it.by }
+        assertTrue(by.dropWhile { it == null }.all { !it.isNullOrBlank() })
+        assertEquals("Articuno227", OverlayStyle.of("frost").by)
+    }
     @Test fun glass() {
         for (style in OverlayStyle.entries) for (i in listOf(0, 3)) shot("${style.id}-glas-${states[i].first}", view(style, states[i].second.copy(settings = states[i].second.settings.copy(glass = SlengineSettings.MAX_GLASS))))
     }
@@ -802,7 +817,7 @@ class HudStylesTest {
     }
 
     @Test fun pipCordUsesStationaryNonTouchableWindows() {
-        assertEquals(9, OverlayStyle.entries.size)
+        assertEquals(10, OverlayStyle.entries.size)
         val hud = view(OverlayStyle.PIP, states.first().second)
         val windows = mutableMapOf<View, WindowManager.LayoutParams>()
         val wm = object : WindowManager by (hud.context as ComponentActivity).windowManager {

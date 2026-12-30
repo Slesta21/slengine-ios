@@ -482,6 +482,20 @@ class MainScreenShotTest {
     @Test @Config(qualifiers = "w360dp-h1500dp-420dpi") fun overlayPageSmallPhone() = overlayPage(true, "klein")
     @Test @Config(qualifiers = "w412dp-h1500dp-420dpi") fun overlayPagePixel() = overlayPage(true, "pixel")
 
+    /** A page tall enough for all looks: those by players have a heading and the name of their maker. */
+    @Test @Config(qualifiers = "w400dp-h1900dp-xhdpi") fun looksByPlayers() {
+        var s by mutableStateOf(SlengineSettings(overlayStyle = OverlayStyle.FROST))
+        rule.setContent { SlengineTheme(false, s.language) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.background(SlesColors.Background)) { OverlayPage(s) { s = it(s) } } } }
+        settle()
+        rule.onNodeWithText("Von Spielern").assertIsDisplayed()
+        rule.onNodeWithText("von Articuno227").assertIsDisplayed()
+        val out = System.getenv("SLES_SHOTS") ?: return
+        val view = rule.activity.window.decorView
+        val bmp = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        rule.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
+        File(out, "seite-spieler.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     /** Goes through the page like a finger: every look, on every tab, then every switch. */
     private fun overlayPage(en: Boolean, name: String = if (en) "en" else "de") {
         var s by mutableStateOf(SlengineSettings(english = en))
