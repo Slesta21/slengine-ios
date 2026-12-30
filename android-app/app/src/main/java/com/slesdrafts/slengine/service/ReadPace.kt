@@ -11,6 +11,23 @@ class ReadPace {
     private var changedMs = 0L
     private var mapTries = 0
 
+    // One accelerated follow-up per pending lock. A stuck, low-confidence slot
+    // cannot run the recognizer continuously at the confirmation rate.
+    private var waiting = false
+    @Volatile private var fastLook = false
+    fun pendingLock(pending: Boolean) {
+        fastLook = pending && !waiting && !hot
+        waiting = pending
+    }
+    val confirming: Boolean get() = fastLook && !hot
+    fun pictureTaken() { fastLook = false }
+
+    fun wakeDelay(interval: Long, elapsed: Long, swiping: Boolean): Long = when {
+        confirming -> (interval - elapsed).coerceAtLeast(16L)
+        swiping -> interval
+        else -> maxOf(400L, interval)
+    }
+
     /** For every draft picture: what is known now. Any change makes the reading fast again. */
     fun known(what: Any?, nowMs: Long) {
         if (what != state) { state = what; changedMs = nowMs }
@@ -23,6 +40,7 @@ class ReadPace {
             nonDraft >= 20 -> 850L
             nonDraft > 0 || !mapKnown -> FAST_MS
             finished && !banScreen -> 600L
+            confirming && !finished && !banScreen -> CONFIRM_MS
             nowMs - changedMs >= QUIET_MS && !finished -> 320L
             else -> FAST_MS
         }
@@ -41,12 +59,13 @@ class ReadPace {
     }
 
     fun mapTried(found: Boolean) { mapTries = if (found) 0 else mapTries + 1 }
-    fun draftGone() { mapTries = 0 }
+    fun draftGone() { mapTries = 0; pendingLock(false) }
 
     /** Read often enough without a result: most likely the game is not in English. */
     val mapUnreadable: Boolean get() = mapTries >= UNREADABLE
 
     companion object {
+        const val CONFIRM_MS = 65L
         const val FAST_MS = 190L
         const val QUIET_MS = 4_000L
         const val UNREADABLE = 6

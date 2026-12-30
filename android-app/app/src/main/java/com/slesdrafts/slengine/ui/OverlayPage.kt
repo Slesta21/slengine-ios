@@ -90,7 +90,9 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
     /** What was just switched on is played in the large picture. */
     var demo by remember { mutableStateOf<PreviewScene?>(null) }
     var covered by remember { mutableIntStateOf(0) }
-    val scene = demo ?: MOMENTS[moment]
+    // Only Frost shows what the team could take next.
+    val moments = if (settings.overlayStyle == OverlayStyle.FROST) MOMENTS + PreviewScene.Team else MOMENTS
+    val scene = demo ?: moments.getOrElse(moment) { PreviewScene.Next }
     val shown = if (scene == PreviewScene.Scan) settings.copy(tapThrough = false) else settings
 
     var large by rememberSaveable { mutableStateOf(false) }
@@ -118,9 +120,10 @@ fun OverlayPage(settings: SlengineSettings, onUpdate: ((SlengineSettings) -> Sle
                     .semantics { contentDescription = description }.clickable(role = Role.Button, onClickLabel = full) { large = true },
                     scene = scene, moving = moves, onCovered = if (s == style) ({ covered = it }) else null)
             }
-            val phases = if (compact) listOf(t("Ban", "Ban"), t("Picks", "Picks"), t("Note", "Rating"))
-                else listOf(t("Ban-Phase", "Ban phase"), t("Dein Pick", "Your pick"), t("Bewertung", "Rating"))
-            val selected = if (demo == null) moment else -1
+            val team = if (PreviewScene.Team in moments) listOf(t("Team", "Team")) else emptyList()
+            val phases = team.let { if (compact) listOf(t("Ban", "Ban"), t("Picks", "Picks"), t("Note", "Rating")) + it
+                else listOf(t("Ban-Phase", "Ban phase"), t("Dein Pick", "Your pick"), t("Bewertung", "Rating")) + it }
+            val selected = if (demo == null) moments.indexOf(scene) else -1
             val choose = { i: Int -> moment = i; demo = null }
             if (compact) Tabs(phases, selected, Modifier.fillMaxWidth(), filled = true, onSelect = choose)
             else Segmented(phases, selected, Modifier.fillMaxWidth(), onSelect = choose)

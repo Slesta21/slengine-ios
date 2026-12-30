@@ -38,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -270,10 +271,10 @@ fun ActionButton(
     enabled: Boolean = true, height: Dp = 48.dp, onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(14.dp)
-    val ink = if (primary) Color.Black else SlesColors.TextPrimary
+    val ink = if (primary) MaterialTheme.colorScheme.onPrimary else SlesColors.TextPrimary
     Row(
         modifier.alpha(if (enabled) 1f else 0.45f).heightIn(min = height).clip(shape)
-            .background(if (primary) SlesColors.TextPrimary else SlesColors.SurfaceElevated)
+            .background(if (primary) MaterialTheme.colorScheme.primary else SlesColors.SurfaceElevated)
             .then(if (primary) Modifier else Modifier.border(BorderStroke(1.dp, SlesColors.HairlineStrong), shape))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

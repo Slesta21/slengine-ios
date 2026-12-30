@@ -13,5 +13,6 @@ object LiveReport {
         "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (${Build.DISPLAY})",
         "live ${state.isLiveActive}, window ${state.settings.overlayStyle}, compact ${state.settings.compactOverlay}, single app ${state.settings.seeThrough}",
         live,
+        DraftDiagnostics.live.report(),
     ).joinToString("\n")
 }

@@ -38,7 +38,9 @@ data class DraftSnapshot(
     /** Map header read in this frame (iOS `mapRecognized`); a held draft is never released without it. */
     val mapRecognized: Boolean = true,
     /** Only on a finished draft read live. */
-    val order: PickOrder? = null
+    val order: PickOrder? = null,
+    /** Only set by Live when the second player of a blue duo locked first. */
+    val remainingBlueSlot: Int? = null
 ) {
     val totalPicks: Int get() = bluePicks.size + redPicks.size
 
@@ -83,7 +85,7 @@ data class DraftSnapshot(
             return copy(
                 phase = if (count == 6) DraftPhase.FINISHED else DraftPhase.PICK,
                 bluePicks = bluePicks.take(blue), redPicks = redPicks.take(count - blue),
-                hoveringBlue = null, hoveringRed = null,
+                hoveringBlue = null, hoveringRed = null, remainingBlueSlot = null,
             )
         }
         return state(number) to state(number + 1)
@@ -102,6 +104,7 @@ data class DraftSnapshot(
             if (phase != DraftPhase.PICK || currentTurnTeam != TeamColor.BLUE) return false
             val slot = myBlueSlot ?: return false
             if (slot !in 0..2) return false
+            if (remainingBlueSlot != null && !isDoublePickTurn) return slot == remainingBlueSlot
             val nextBlueIdx = bluePicks.size
             return if (isDoublePickTurn) {
                 slot == nextBlueIdx || slot == nextBlueIdx + 1
@@ -120,7 +123,7 @@ data class DraftSnapshot(
             bans.sorted().joinToString(","),
             // Once all picks are made it only says whose build is shown: nothing to ask the server again for.
             myBlueSlot?.takeIf { phase != DraftPhase.FINISHED }?.toString() ?: ""
-        ).joinToString("|")
+        ).joinToString("|") + (remainingBlueSlot?.let { "|open=$it" } ?: "")
 }
 
 /** The website's 8 grades (`lvKlasse`, `NOTE_P`, `LV_NFARBE`). [icon] is an SVG path on a 12x12 grid, [stroked] = line icon. */
@@ -260,7 +263,9 @@ data class SlengineEvaluation(
     /** The filter these picks were made with, null on other turns. */
     val pool: com.slesdrafts.slengine.engine.PickPool? = null,
     /** Nobody from the pool is left: [picks] are the best of all, and the screen says so. */
-    val poolMissed: Boolean = false
+    val poolMissed: Boolean = false,
+    /** Exact originating board, pool and evaluation settings, supplied at the API boundary. */
+    val requestKey: com.slesdrafts.slengine.engine.EvaluationKey? = null
 ) {
     /**
      * The strongest counter the other team can still take after [p]: against this very pick (last pick), else
@@ -548,6 +553,8 @@ data class OverlayHudState(
     val lastSet: LastSet? = null,
     val settings: SlengineSettings = SlengineSettings(),
     val account: ConnectedAccount? = null,
+    val quickTeam: com.slesdrafts.slengine.engine.QuickTeam? = null,
+    val teamForecast: com.slesdrafts.slengine.engine.TeamForecast? = null,
     val isEvaluating: Boolean = false,
     val newDraftBannerMap: String? = null,
     /** Why the last evaluation failed (shown in the HUD instead of a silent "Warte auf Draft …"). */
@@ -557,7 +564,9 @@ data class OverlayHudState(
     val notice: com.slesdrafts.slengine.service.HudNotice? = null,
     /** Newer release found. */
     val update: com.slesdrafts.slengine.update.AppUpdate? = null,
-    val savedDrafts: List<com.slesdrafts.slengine.engine.SavedDraft> = emptyList()
+    val savedDrafts: List<com.slesdrafts.slengine.engine.SavedDraft> = emptyList(),
+    /** Real store states require provenance. Untagged legacy synthetic fixtures may retain their old rendering. */
+    val strictLiveAdvice: Boolean = false
 ) {
     /** How the set can still end. */
     val setEnds: List<SetEnd> get() = SetEnd.of(evaluation?.blueWinChance ?: .5, eloEstimate)

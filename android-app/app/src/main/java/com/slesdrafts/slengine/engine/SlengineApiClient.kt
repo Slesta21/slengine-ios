@@ -335,7 +335,8 @@ object SlengineApiClient {
             p11LostWinPoints = p11LostPoints,
             p11SkippedBestName = p11SkippedBest,
             pool = pool,
-            poolMissed = poolMissed
+            poolMissed = poolMissed,
+            requestKey = EvaluationKey.of(draft, settings, readyKeys, favoriteKeys)
         )
     }
 

@@ -6,6 +6,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReadPaceTest {
+    @Test fun firstCheckGetsOneFastPictureEvenOnAStillScreen() {
+        val p = ReadPace()
+        p.known("vote", 1000L)
+        p.pendingLock(true)
+        assertEquals(65L, p.pictureMs(0, false, false, true, 1050L))
+        assertEquals(45L, p.wakeDelay(65L, 20L, false))
+        assertEquals(16L, p.wakeDelay(65L, 90L, false))
+        assertEquals(190L, p.pictureMs(0, false, true, true, 1050L))
+        p.pictureTaken()
+        p.pendingLock(true)
+        assertEquals(190L, p.pictureMs(0, false, false, true, 1100L))
+        assertEquals(400L, p.wakeDelay(190L, 10L, false))
+        p.pendingLock(false)
+        p.pendingLock(true)
+        assertTrue(p.confirming)
+        p.hot = true
+        assertEquals(380L, p.pictureMs(0, false, false, true, 1100L))
+        p.draftGone()
+        p.hot = false
+        assertFalse(p.confirming)
+    }
+
     @Test fun fastOnlyWhileSomethingChanges() {
         val p = ReadPace()
         p.known("one pick", 1_000)

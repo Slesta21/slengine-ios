@@ -1787,22 +1787,37 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             val st = max(1, (x1 - x0) / 60)
             val invW = g.toDouble() / (x1 - x0)
             val invH = g.toDouble() / (y1 - y0)
+            // Column membership is identical on every row of this crop. Compute the end of each
+            // contiguous run once, with the same floating-point cell mapping as before.
+            // Accumulate each run locally in the original pixel order: no reduced sampling or
+            // changed rounding/normalisation, including on narrow or clipped portraits.
+            val colEnd = IntArray(g)
+            var edge = x0
+            for (cx in 0 until g) {
+                while (edge < x1 && min(g - 1, ((edge - x0) * invW).toInt()) <= cx) edge += st
+                colEnd[cx] = edge
+            }
             var y = y0
             while (y < y1) {
-                val cy = min(g - 1, ((y - y0) * invH).toInt())
+                val cyBase = min(g - 1, ((y - y0) * invH).toInt()) * g
                 val rowBase = y * w
-                val cyBase = cy * g
                 var x = x0
-                while (x < x1) {
-                    val cx = min(g - 1, ((x - x0) * invW).toInt())
+                for (cx in 0 until g) {
+                    val end = colEnd[cx]
+                    if (x >= end) continue
                     val c = cyBase + cx
                     val c3 = c * 3
-                    val i = (rowBase + x) * 4
-                    v[c3] += u(px, i).toFloat()
-                    v[c3 + 1] += u(px, i + 1).toFloat()
-                    v[c3 + 2] += u(px, i + 2).toFloat()
-                    n[c] += 1f
-                    x += st
+                    var r = v[c3]; var green = v[c3 + 1]; var blue = v[c3 + 2]; var count = n[c]
+                    var i = (rowBase + x) * 4
+                    while (x < end) {
+                        r += u(px, i).toFloat()
+                        green += u(px, i + 1).toFloat()
+                        blue += u(px, i + 2).toFloat()
+                        count += 1f
+                        x += st
+                        i += st * 4
+                    }
+                    v[c3] = r; v[c3 + 1] = green; v[c3 + 2] = blue; n[c] = count
                 }
                 y += st
             }
@@ -1834,27 +1849,51 @@ class DraftFrameAnalyzer(private val matcher: ReferenceEngine = ReferenceMatcher
             if (x1 <= x0 + 4 || y1 <= y0 + 2) return FloatArray(dim)
 
             val st = max(1, (x1 - x0) / 160)
-            val rv = ArrayList<Int>(); val gv = ArrayList<Int>(); val bv = ArrayList<Int>()
+            // Each RGB sample is an integer in 0..255. Histograms give the exact same upper
+            // median as sorting three boxed colour lists, in linear time with fixed storage.
+            val histogram = IntArray(3 * 256)
+            var samples = 0
             var y = y0
             while (y < y1) {
                 val rowBase = y * w
                 var x = x0
                 while (x < x1) {
                     val i = (rowBase + x) * 4
-                    rv.add(u(px, i)); gv.add(u(px, i + 1)); bv.add(u(px, i + 2))
+                    histogram[u(px, i)]++
+                    histogram[256 + u(px, i + 1)]++
+                    histogram[512 + u(px, i + 2)]++
+                    samples++
                     x += st
                 }
                 y += st
             }
-            if (rv.isEmpty()) return FloatArray(dim)
-            val mid = rv.size / 2
-            val mr = rv.sorted()[mid]
-            val mg = gv.sorted()[mid]
-            val mb = bv.sorted()[mid]
-            val dists = FloatArray(rv.size)
-            for (k in rv.indices) {
-                val e0 = (rv[k] - mr).toFloat(); val e1 = (gv[k] - mg).toFloat(); val e2 = (bv[k] - mb).toFloat()
-                dists[k] = e0 * e0 + e1 * e1 + e2 * e2
+            if (samples == 0) return FloatArray(dim)
+            fun median(base: Int): Int {
+                var remaining = samples / 2
+                for (v in 0..255) {
+                    remaining -= histogram[base + v]
+                    if (remaining < 0) return v
+                }
+                return 255 // All nonempty histograms return above.
+            }
+            val mr = median(0); val mg = median(256); val mb = median(512)
+            val dists = FloatArray(samples)
+            // The frame is immutable throughout analysis. Re-read the same pixels in the same
+            // order; avoid storing/boxing their channels. Keep the original distance and p90.
+            var k = 0
+            y = y0
+            while (y < y1) {
+                val rowBase = y * w
+                var x = x0
+                while (x < x1) {
+                    val i = (rowBase + x) * 4
+                    val e0 = (u(px, i) - mr).toFloat()
+                    val e1 = (u(px, i + 1) - mg).toFloat()
+                    val e2 = (u(px, i + 2) - mb).toFloat()
+                    dists[k++] = e0 * e0 + e1 * e1 + e2 * e2
+                    x += st
+                }
+                y += st
             }
             val sortedD = dists.sortedArray()
             val p90 = sortedD[min(sortedD.size - 1, (sortedD.size * 0.9).toInt())]

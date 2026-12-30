@@ -655,7 +655,7 @@ class FloatingHudView(
         val new = newState.pickHistory.filter { (it.team to it.brawlerKey) !in known }
         val snap = newState.snapshot
         var freshStarts = false
-        val showGrade = newState.settings.pickMessage && snap != null && snap.phase != DraftPhase.BAN &&
+        val showGrade = teamTip(newState) == null && newState.settings.pickMessage && snap != null && snap.phase != DraftPhase.BAN &&
             state.snapshot?.mapKey == snap.mapKey && newState.pickHistory.size >= snap.totalPicks
         if (freshGrade != null && (!showGrade || freshGrade !in newState.pickHistory)) {
             freshGrade = null
@@ -733,6 +733,7 @@ class FloatingHudView(
         val snap = s.snapshot
         val eval = s.evaluation
         val keys = LinkedHashSet<String>()
+        teamTip(s)?.let { keys.addAll(it.keys) }
         if (snap != null) {
             keys.addAll(snap.bluePicks)
             keys.addAll(snap.redPicks)
@@ -931,7 +932,9 @@ class FloatingHudView(
     /** For TalkBack: the notice, else the best move. */
     private fun spokenSummary(): String {
         state.notice?.let { return noticeTitle(it) }
-        val top = state.evaluation?.picks?.firstOrNull()?.displayName ?: return "Slengine"
+        val rank = if (state.settings.overlayStyle == OverlayStyle.FROST && state.snapshot?.phase == DraftPhase.PICK)
+            strictAdvice(state).currentRanked else state.evaluation
+        val top = rank?.picks?.firstOrNull()?.displayName ?: return "Slengine"
         return "Slengine · $top"
     }
 

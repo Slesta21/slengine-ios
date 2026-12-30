@@ -15,6 +15,32 @@ class SelectionTest {
     private fun sees(vararg slots: Pair<Int, SlotReading>): DraftSnapshot = tracker.update(
         FrameAnalysisResult.EMPTY.copy(isDraftScreen = true, isPickPhase = true, isBanPhase = false, picks = List(6) { i -> slots.firstOrNull { it.first == i }?.second ?: empty }, bans = emptyList()), map)!!
 
+    @Test fun rightPlayerLockedFirstLeavesLeftPlayerOnTurn() {
+        val enemy = 3 to locked("COLT")
+        repeat(3) { sees(enemy) }
+        val right = 1 to locked("MAX")
+        sees(enemy, right)
+        val predicted = requireNotNull(tracker.coming).draft
+        val confirmed = sees(enemy, right)
+        assertEquals(predicted.changeSignature, confirmed.changeSignature)
+        assertEquals(true, confirmed.copy(myBlueSlot = 0).isMyOwnPickTurn)
+        assertEquals(false, confirmed.copy(myBlueSlot = 1).isMyOwnPickTurn)
+        assertEquals(false, confirmed.copy(myBlueSlot = 2).isMyOwnPickTurn)
+        val left = 0 to locked("PIPER")
+        sees(enemy, left, right)
+        assertNull(sees(enemy, left, right).remainingBlueSlot)
+    }
+
+    @Test fun outOfTurnVoteDoesNotPreemptCurrentLock() {
+        val ally = 0 to locked("PIPER")
+        repeat(3) { sees(ally) }
+        sees(ally, 1 to locked("MAX"), 3 to locked("COLT"))
+        val predicted = requireNotNull(tracker.coming)
+        assertEquals(true, predicted.sure)
+        assertEquals(listOf("PIPER"), predicted.draft.bluePicks)
+        assertEquals(listOf("COLT"), predicted.draft.redPicks)
+    }
+
     private fun selected(key: String?, score: Float = .85f) = SlotReading(false, false, .1, .0, key, score)
     private fun locked(key: String) = SlotReading(false, true, .1, .2, key, .9f)
 

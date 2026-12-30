@@ -47,7 +47,7 @@ object SlengineSessionStore {
     val sharedDrafts: Int get() = if (::draftShare.isInitialized) draftShare.count else 0
     suspend fun deleteSharedDrafts(): Boolean = draftShare.deleteAll()
 
-    private val _state = MutableStateFlow(OverlayHudState())
+    private val _state = MutableStateFlow(OverlayHudState(strictLiveAdvice = true))
     val state: StateFlow<OverlayHudState> = _state.asStateFlow()
 
     private var evalJob: Job? = null
@@ -140,6 +140,7 @@ object SlengineSessionStore {
         SlesLang.set(settings.language)
         accountService.syncFallbackRank(settings.rankBlue)
         _state.value = OverlayHudState(
+            strictLiveAdvice = true,
             settings = settings,
             account = accountService.activeAccount,
             eloEstimate = accountService.shownEloEstimate,
@@ -177,11 +178,12 @@ object SlengineSessionStore {
             it.copy(isLiveActive = active, statusText = statusText, notice = null, readingMap = false, mapUnreadable = false,
                 captureProblem = com.slesdrafts.slengine.service.CaptureWatch.Problem.NONE)
         }
-        if (_state.value.snapshot == null) dropEvaluation()
+        if (_state.value.snapshot == null) dropEvaluation() else if (!active) clearForecasts()
     }
 
     /** No draft, no answer: one still on its way (or its error message) belongs to the draft before. */
     private fun dropEvaluation() {
+        clearForecasts()
         evalJob?.cancel()
         lastEvalKey = null
         _state.update { it.copy(evaluation = null, isEvaluating = false, evaluationError = null) }
@@ -208,7 +210,8 @@ object SlengineSessionStore {
         if (_state.value.captureProblem != problem) _state.update { it.copy(captureProblem = problem) }
     }
 
-    fun onLiveSnapshot(snapshot: DraftSnapshot, diagnostic: String, resumedAtPicks: Boolean = false) {
+    fun onLiveSnapshot(snapshot: DraftSnapshot, diagnostic: String, resumedAtPicks: Boolean = false,
+                       coming: DraftStateTracker.Coming? = null) {
         val effectiveSnap = if (manualMyBlueSlot != null) {
             snapshot.copy(myBlueSlot = manualMyBlueSlot)
         } else snapshot
@@ -259,13 +262,19 @@ object SlengineSessionStore {
             lastDraftMapKey = effectiveSnap.mapKey
         }
 
-        gradeMissingPicks(effectiveSnap)
+        val boardChanged = prev?.changeSignature != effectiveSnap.changeSignature
+        val promotion = if (boardChanged) liveTeams.confirm(effectiveSnap) else null
+        val sameHover = prev?.hoveringBlue == effectiveSnap.hoveringBlue && prev?.hoveringRed == effectiveSnap.hoveringRed
 
         _state.update {
             it.copy(
                 snapshot = effectiveSnap,
                 readingMap = false,
-                evaluation = it.evaluation.takeIf { prev?.changeSignature == effectiveSnap.changeSignature },
+                evaluation = if (boardChanged) promotion?.ready else it.evaluation,
+                quickTeam = if (boardChanged) promotion?.quick else it.quickTeam?.takeIf { q ->
+                    sameHover || q.board.changeSignature == effectiveSnap.changeSignature
+                },
+                teamForecast = it.teamForecast?.takeIf { !boardChanged && sameHover },
                 diagnosticText = diagnostic,
                 statusText = when (effectiveSnap.phase) {
                     DraftPhase.BAN -> "${MapCatalog.shownName(effectiveSnap.mapKey, effectiveSnap.mapName)} · " + tx("Ban-Phase", "Ban Phase")
@@ -274,6 +283,11 @@ object SlengineSessionStore {
                 }
             )
         }
+
+        // Publish the team pick before historical grading and lobby work compete for IO.
+        triggerEvaluate(effectiveSnap, force = false, promotion = promotion)
+        liveTeams.prepare(coming?.draft?.copy(myBlueSlot = effectiveSnap.myBlueSlot), coming?.sure == true)
+        gradeMissingPicks(effectiveSnap)
 
         draftShare.finished(effectiveSnap, accountService.activeAccount?.rankedRank)
 
@@ -286,8 +300,6 @@ object SlengineSessionStore {
                 _state.update { it.copy(eloEstimate = accountService.shownEloEstimate, lastSet = accountService.lastSet, account = accountService.activeAccount ?: it.account, statusText = status ?: it.statusText) }
             }
         }
-
-        triggerEvaluate(effectiveSnap, force = false)
     }
 
     /** iOS 50c9453: boost.json at start (no cache, with x-sd-app); cached in prefs, old list kept offline / on 404. */
@@ -355,6 +367,7 @@ object SlengineSessionStore {
     }
 
     fun applyManualDraft(snapshot: DraftSnapshot) {
+        clearForecasts()
         val prev = _state.value.snapshot
         if (prev != null && prev.mapKey != snapshot.mapKey) {
             startDraftRun()
@@ -604,6 +617,7 @@ object SlengineSessionStore {
 
     /** A new draft: ratings still being loaded for the old one are dropped. */
     private fun startDraftRun() {
+        clearForecasts()
         draftRun++
         gradesInFlight.clear()
         gradeBasis.clear()
@@ -618,20 +632,16 @@ object SlengineSessionStore {
         }
     }
 
-    private val early = EarlyAsk()
+    private val liveTeams = LiveTeamFlow(_state, scope, { SlesdraftsApp.isPaused })
 
-    /** Asks for the answer to a draft that is about to be true, so that it is there when the pick counts. Changes nothing on the screen. */
-    fun prepare(coming: DraftSnapshot, sure: Boolean) {
-        val now = _state.value.snapshot ?: return
-        if (coming.mapKey != now.mapKey || SlesdraftsApp.isPaused || !early.worth(now.changeSignature, coming.changeSignature, sure)) return
-        val s = _state.value
-        val draft = manualMyBlueSlot?.let { coming.copy(myBlueSlot = it) } ?: coming
-        scope.launch {
-            SlengineApiClient.prepare(draft, s.settings, s.account?.readyKeys(s.settings), s.settings.favoriteBrawlerKeys.map { BrawlerCatalog.canonicalKey(it) }.toSet())
-        }
+    private fun clearForecasts() {
+        liveTeams.reset()
+        if (_state.value.teamForecast != null || _state.value.quickTeam != null)
+            _state.update { it.copy(teamForecast = null, quickTeam = null) }
     }
 
-    private fun triggerEvaluate(snapshot: DraftSnapshot, force: Boolean, attempt: Int = 0) {
+    private fun triggerEvaluate(snapshot: DraftSnapshot, force: Boolean, attempt: Int = 0,
+                                promotion: LiveTeamFlow.Promotion? = null) {
         val curSettings = _state.value.settings
         val ready = _state.value.account?.readyKeys(curSettings)
         val favKeys = curSettings.favoriteBrawlerKeys.map { BrawlerCatalog.canonicalKey(it) }.toSet()
@@ -643,10 +653,19 @@ object SlengineSessionStore {
         lastEvalKey = key
 
         evalJob?.cancel()
+        // A retry for the same key must not erase the next hover or the current local tip.
+        if (changed && promotion == null) clearForecasts()
+        val prepared = promotion?.ready
+        if (prepared != null) {
+            _state.update { it.copy(evaluation = prepared, isEvaluating = false, evaluationError = null) }
+            return
+        }
         evalJob = scope.launch {
             _state.update { it.copy(isEvaluating = true, evaluation = if (changed) null else it.evaluation, evaluationError = null) }
             try {
-                val eval = SlengineApiClient.evaluate(snapshot, curSettings, ready, favKeys)
+                val eval = (promotion ?: LiveTeamFlow.Promotion()).resolve {
+                    SlengineApiClient.evaluate(snapshot, curSettings, ready, favKeys)
+                }
                 if (lastEvalKey != key) return@launch
                 _state.update { it.copy(evaluation = eval, isEvaluating = false, evaluationError = null) }
                 archiveIfFinished()

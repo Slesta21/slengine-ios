@@ -22,7 +22,7 @@ import com.slesdrafts.slengine.vision.core.NormRect
 import kotlin.math.roundToInt
 
 /** What a preview shows. The moments of a draft follow each other like in the game. */
-enum class PreviewScene { Ban, Next, Rated, Tap, Scan }
+enum class PreviewScene { Ban, Next, Rated, Tap, Scan, Team }
 
 /**
  * The floating window as it lies over the game, drawn by the very same view, on a sketched draft in landscape.
@@ -421,7 +421,17 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
         /** Without animations: the moment in which the picture explains itself. */
         private const val STILL = .5f
 
-        private fun example(s: SlengineSettings, scene: PreviewScene): OverlayHudState {
+        internal fun example(s: SlengineSettings, scene: PreviewScene): OverlayHudState {
+            if (scene == PreviewScene.Team) {
+                // Deliberately synthetic: one enemy pick remains before our two teammate slots.
+                // Feed the actual live HUD path, with no server answer or fake odds.
+                val before = DraftSnapshot("BELLESROCK", "Belle's Rock", "KNOCKOUT", DraftPhase.PICK,
+                    TeamColor.BLUE, listOf("MANDY"), listOf("NAJIA"), emptyList(), myBlueSlot = 0)
+                val after = before.copy(redPicks = listOf("NAJIA", "BERRY"))
+                val demo = OverlayHudState(isLiveActive = true, strictLiveAdvice = true, snapshot = before, settings = s)
+                return demo.copy(quickTeam = com.slesdrafts.slengine.engine.QuickTeam(before.changeSignature, after,
+                    listOf("MAX", "COLT"), requestKey = com.slesdrafts.slengine.engine.adviceRequestKey(demo, after)))
+            }
             val ban = scene == PreviewScene.Ban
             val blue = if (ban) emptyList() else if (scene == PreviewScene.Next) BLUE.take(1) else BLUE
             val red = if (ban) emptyList() else RED
@@ -445,9 +455,11 @@ internal class PreviewView(context: Context, private val turned: Boolean, privat
                 PickHistoryEntry("BERRY", TeamColor.RED, 3, PickGrade.UNG, 9, -4.4, "BROCK", .044, .552),
                 PickHistoryEntry("MAX", TeamColor.BLUE, 4, PickGrade.BEST, 1, 2.6, null, .0, .561),
             )
-            return OverlayHudState(isLiveActive = true, snapshot = snap,
-                evaluation = SlengineEvaluation("BELLESROCK", if (ban) .5 else if (scene == PreviewScene.Next) .552 else .561, .9, TeamColor.BLUE, picks, best),
+            val demo = OverlayHudState(isLiveActive = true, strictLiveAdvice = true, snapshot = snap,
                 pickHistory = history.take(blue.size + red.size), settings = s)
+            return demo.copy(evaluation = SlengineEvaluation("BELLESROCK", if (ban) .5 else if (scene == PreviewScene.Next) .552 else .561, .9,
+                snap.currentTurnTeam ?: TeamColor.BLUE, picks, best,
+                requestKey = com.slesdrafts.slengine.engine.adviceRequestKey(demo, snap)))
         }
     }
 }

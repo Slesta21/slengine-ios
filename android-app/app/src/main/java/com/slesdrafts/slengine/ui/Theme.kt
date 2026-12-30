@@ -17,6 +17,17 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
+import android.content.Context
+import android.os.Build
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.ColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import com.slesdrafts.slengine.R
 
 /** "Klar" colours, identical to the website and iOS `SlesdraftsTheme`. Colour is for data only. */
@@ -53,6 +64,36 @@ private val DarkScheme = darkColorScheme(
     onSurface = SlesColors.TextPrimary
 )
 
+/** Wallpaper accent affects the Compose app chrome only: game/grade colours and native HUD stay fixed. */
+internal data class FrostAppearance(
+    val supported: Boolean = false, val wallpaperAccent: Boolean = false,
+    val onWallpaperAccent: (Boolean) -> Unit = {}
+)
+
+internal val LocalFrostAppearance = staticCompositionLocalOf { FrostAppearance() }
+
+private const val FROST_APPEARANCE_PREFS = "frost_appearance"
+private const val WALLPAPER_ACCENT = "wallpaper_accent"
+
+internal fun supportsWallpaperAccent(allowed: Boolean, sdk: Int) = allowed && sdk >= Build.VERSION_CODES.S
+
+/** WCAG contrast guard for an accent used as both text and a filled action background. */
+internal fun accentContrast(a: Color, b: Color): Float {
+    val first = a.luminance()
+    val second = b.luminance()
+    return (maxOf(first, second) + .05f) / (minOf(first, second) + .05f)
+}
+
+internal fun frostScheme(wallpaperAccent: Color?): ColorScheme {
+    val candidate = wallpaperAccent ?: return DarkScheme
+    if (candidate == Color.Unspecified || candidate.alpha != 1f) return DarkScheme
+    val surfaces = listOf(SlesColors.Background, SlesColors.Surface, SlesColors.SurfaceElevated)
+    if (surfaces.any { accentContrast(candidate, it) < 4.5f }) return DarkScheme
+    val ink = if (accentContrast(candidate, Color.Black) >= accentContrast(candidate, Color.White)) Color.Black else Color.White
+    return if (accentContrast(candidate, ink) < 4.5f) DarkScheme
+    else DarkScheme.copy(primary = candidate, onPrimary = ink)
+}
+
 private val Base = TextStyle(
     fontFamily = Inter,
     fontWeight = FontWeight.Medium,
@@ -72,12 +113,37 @@ val LocalLang = staticCompositionLocalOf { "de" }
 fun t(de: String, en: String): String { LocalLang.current; return if (LocalEnglish.current) L(en) else de }
 
 @Composable
-fun SlengineTheme(english: Boolean = false, lang: String = if (english) "en" else "de", content: @Composable () -> Unit) {
+fun SlengineTheme(
+    english: Boolean = false, lang: String = if (english) "en" else "de",
+    allowWallpaperAccent: Boolean = false, content: @Composable () -> Unit
+) {
+    val context = LocalContext.current
+    val config = LocalConfiguration.current
+    val supported = supportsWallpaperAccent(allowWallpaperAccent, Build.VERSION.SDK_INT)
+    val prefs = remember(context, supported) {
+        if (supported) context.getSharedPreferences(FROST_APPEARANCE_PREFS, Context.MODE_PRIVATE) else null
+    }
+    var wallpaper by remember(prefs) { mutableStateOf(prefs?.getBoolean(WALLPAPER_ACCENT, false) ?: false) }
+    // Recomputed only for a configuration/palette preference change, never for draft frames.
+    val scheme = remember(context, config, supported, wallpaper) {
+        val accent = if (supported && wallpaper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            runCatching { dynamicDarkColorScheme(context).primary }.getOrNull() else null
+        frostScheme(accent)
+    }
+    val appearance = remember(supported, wallpaper, prefs) {
+        FrostAppearance(supported, wallpaper) { selected ->
+            if (supported && selected != wallpaper) {
+                wallpaper = selected
+                prefs?.edit()?.putBoolean(WALLPAPER_ACCENT, selected)?.apply()
+            }
+        }
+    }
     CompositionLocalProvider(
         LocalEnglish provides english, LocalLang provides lang, LocalContentColor provides SlesColors.TextPrimary,
-        LocalLayoutDirection provides if (lang == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr
+        LocalLayoutDirection provides if (lang == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr,
+        LocalFrostAppearance provides appearance
     ) {
-        MaterialTheme(colorScheme = DarkScheme, typography = Typography(bodyLarge = Base, bodyMedium = Base, labelLarge = Base), content = content)
+        MaterialTheme(colorScheme = scheme, typography = Typography(bodyLarge = Base, bodyMedium = Base, labelLarge = Base), content = content)
     }
 }
 
