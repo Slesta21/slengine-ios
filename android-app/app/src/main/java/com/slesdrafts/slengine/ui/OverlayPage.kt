@@ -344,7 +344,7 @@ private fun Modifier.choice(selected: Boolean): Modifier {
 
 /** Classic shows the most; on a phone it covers too much of the grid. */
 @Composable
-private fun recommendedStyle() = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) OverlayStyle.KLASSISCH else OverlayStyle.INSEL
+private fun recommendedStyle() = if (com.slesdrafts.slengine.model.Edition.FROST) OverlayStyle.FROST else if (LocalConfiguration.current.smallestScreenWidthDp >= 600) OverlayStyle.KLASSISCH else OverlayStyle.INSEL
 
 /** Compare the actual window shapes; the large preview above puts them back in the game. */
 @Composable

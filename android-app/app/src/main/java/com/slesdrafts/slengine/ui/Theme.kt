@@ -1,5 +1,6 @@
 package com.slesdrafts.slengine.ui
 
+import com.slesdrafts.slengine.model.Edition
 import com.slesdrafts.slengine.model.L
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -30,21 +31,21 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import com.slesdrafts.slengine.R
 
-/** "Klar" colours, identical to the website and iOS `SlesdraftsTheme`. Colour is for data only. */
+/** "Klar" colours, identical to the website and iOS `SlesdraftsTheme`. Colour is for data only. Slengine Frost: navy and ice, chosen by Articuno227. */
 object SlesColors {
-    val Background = Color(0xFF000000)
-    val Surface = Color(0xFF0C0C0C)
-    val SurfaceElevated = Color(0xFF161616)
-    val Hairline = Color(0x1AFFFFFF)
-    val HairlineStrong = Color(0x2EFFFFFF)
+    val Background = Color(if (Edition.FROST) 0xFF07111D else 0xFF000000)
+    val Surface = Color(if (Edition.FROST) 0xFF0E1C2A else 0xFF0C0C0C)
+    val SurfaceElevated = Color(if (Edition.FROST) 0xFF162838 else 0xFF161616)
+    val Hairline = Color(if (Edition.FROST) 0x26A6D5E8 else 0x1AFFFFFF)
+    val HairlineStrong = Color(if (Edition.FROST) 0x48A6D5E8 else 0x2EFFFFFF)
     val Blue = Color(0xFF5B9DFF)
     val Red = Color(0xFFFF6B81)
     val Green = Color(0xFF3ECF8E)
     val Yellow = Color(0xFFFFC94D)
     val Comfort = Color(0xFFF9A8D4)
-    val TextPrimary = Color(0xFFFAFAFA)
-    val TextSecondary = Color(0xFFA1A1AA)
-    val TextMuted = Color(0xFF71717A)
+    val TextPrimary = Color(if (Edition.FROST) 0xFFF0F8FC else 0xFFFAFAFA)
+    val TextSecondary = Color(if (Edition.FROST) 0xFFAAC1D0 else 0xFFA1A1AA)
+    val TextMuted = Color(if (Edition.FROST) 0xFF859BAB else 0xFF71717A)
 }
 
 val Inter = FontFamily(
@@ -54,7 +55,7 @@ val Inter = FontFamily(
 )
 
 private val DarkScheme = darkColorScheme(
-    primary = SlesColors.TextPrimary,
+    primary = if (Edition.FROST) Color(0xFF81E5F7) else SlesColors.TextPrimary,
     secondary = SlesColors.TextSecondary,
     background = SlesColors.Background,
     surface = SlesColors.Surface,
@@ -123,7 +124,7 @@ fun SlengineTheme(
     val prefs = remember(context, supported) {
         if (supported) context.getSharedPreferences(FROST_APPEARANCE_PREFS, Context.MODE_PRIVATE) else null
     }
-    var wallpaper by remember(prefs) { mutableStateOf(prefs?.getBoolean(WALLPAPER_ACCENT, false) ?: false) }
+    var wallpaper by remember(prefs) { mutableStateOf(prefs?.getBoolean(WALLPAPER_ACCENT, Edition.FROST) ?: false) }
     // Recomputed only for a configuration/palette preference change, never for draft frames.
     val scheme = remember(context, config, supported, wallpaper) {
         val accent = if (supported && wallpaper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)

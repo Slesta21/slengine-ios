@@ -380,7 +380,7 @@ enum class OverlayStyle(
         const val MIN_SCALE = 0.55f
         const val MAX_SCALE = 1.35f
         private const val HOLD = .045f
-        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: KLASSISCH
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: Edition.firstLook
     }
 }
 
@@ -440,7 +440,7 @@ data class SlengineSettings(
     val autoUpdate: Boolean = true,
     /** Finished drafts help to improve Slengine (`engine/DraftShare`). Off until the player wants it. */
     val shareDrafts: Boolean = false,
-    val overlayStyle: OverlayStyle = OverlayStyle.KLASSISCH
+    val overlayStyle: OverlayStyle = Edition.firstLook
 ) {
     val mustHave: Boolean get() = needGadget || needStarPower || needHypercharge || minBuffies > 0
 

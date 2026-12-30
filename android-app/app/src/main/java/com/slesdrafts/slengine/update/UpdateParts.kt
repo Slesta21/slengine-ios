@@ -98,7 +98,7 @@ class UpdateDone : BroadcastReceiver() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || Settings.canDrawOverlays(context)) {
             if (runCatching { context.startActivity(open) }.isSuccess) return
         }
-        UpdateNote.post(context, open, tx("Slengine ist aktuell", "Slengine is up to date"), tx("Tippen zum Öffnen.", "Tap to open."))
+        UpdateNote.post(context, open, com.slesdrafts.slengine.model.Edition.named(tx("Slengine ist aktuell", "Slengine is up to date")), tx("Tippen zum Öffnen.", "Tap to open."))
     }
 }
 
@@ -112,7 +112,7 @@ object UpdateNote {
     /** False = Android does not let us, then it may come another time. */
     fun show(context: Context, version: String): Boolean {
         val open = Intent(context, MainActivity::class.java).setAction(ACTION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return post(context, open, tx("Neue Slengine-Version", "New Slengine version"), tx("$version ist da. Tippen zum Aktualisieren.", "$version is here. Tap to update."))
+        return post(context, open, com.slesdrafts.slengine.model.Edition.named(tx("Neue Slengine-Version", "New Slengine version")), tx("$version ist da. Tippen zum Aktualisieren.", "$version is here. Tap to update."))
     }
 
     fun post(context: Context, open: Intent, title: String, text: String): Boolean {

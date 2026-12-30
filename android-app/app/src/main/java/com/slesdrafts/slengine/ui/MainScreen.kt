@@ -300,6 +300,9 @@ private fun Header(state: OverlayHudState, actions: MainActions, openMe: () -> U
                 contentAlignment = Alignment.Center) {
                 Text(t("Stoppen", "Stop"), color = SlesColors.Red, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
+        } else if (com.slesdrafts.slengine.model.Edition.FROST) Column(Modifier.weight(1f)) {
+            Text(com.slesdrafts.slengine.model.Edition.NAME, color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(t("von", "by") + " " + OverlayStyle.FROST.by, color = SlesColors.TextSecondary, fontSize = 11.sp, maxLines = 1)
         } else Text(
             buildAnnotatedString { append("Sles"); withStyle(SpanStyle(color = SlesColors.TextSecondary)) { append("drafts") } },
             fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, maxLines = 1, modifier = Modifier.weight(1f)
@@ -333,7 +336,7 @@ internal fun updateText(u: AppUpdate): String {
         AppUpdate.Step.LOADING -> t("Wird geladen … ${u.percent} %", "Downloading … ${u.percent}%")
         AppUpdate.Step.DONE -> t("Viel Spaß beim Draften.", "Have fun drafting.")
         AppUpdate.Step.INSTALLING -> t("Wird installiert. Die App schließt sich dabei kurz.", "Installing. The app closes for a moment.")
-        AppUpdate.Step.RIGHT -> t("Android fragt nur einmal: Schalte auf der nächsten Seite den Schalter bei Slengine ein und geh zurück.", "Android asks only once: turn on the switch for Slengine on the next page, then go back.")
+        AppUpdate.Step.RIGHT -> com.slesdrafts.slengine.model.Edition.named(t("Android fragt nur einmal: Schalte auf der nächsten Seite den Schalter bei Slengine ein und geh zurück.", "Android asks only once: turn on the switch for Slengine on the next page, then go back."))
         AppUpdate.Step.OFFER -> when (u.problem) {
             null -> if (u.ready) t("Schon geladen. Ein Tipp genügt.", "Already loaded. One tap is enough.") else t("Einmal tippen, den Rest macht die App.", "One tap, the app does the rest.")
             AppUpdate.Problem.NET -> t("Keine Verbindung. Versuch es noch einmal.", "No connection. Try again.")

@@ -107,7 +107,7 @@ internal fun UpdateWindow(u: AppUpdate, moves: Boolean, actions: MainActions) {
                 when (u.step) {
                     AppUpdate.Step.LOADING -> "${(part * 100).roundToInt()} %"
                     AppUpdate.Step.INSTALLING -> t("Fast fertig", "Almost done")
-                    AppUpdate.Step.DONE -> t("Slengine ist aktuell", "Slengine is up to date")
+                    AppUpdate.Step.DONE -> com.slesdrafts.slengine.model.Edition.named(t("Slengine ist aktuell", "Slengine is up to date"))
                     else -> t("Neue Version da", "New version available")
                 },
                 fontSize = 26.sp, lineHeight = 31.sp, letterSpacing = (-0.6).sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp)
