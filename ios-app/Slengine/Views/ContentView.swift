@@ -128,7 +128,7 @@ struct ContentView: View {
         case .draft: EmptyView()
         case .overlay: OverlayPage(pipController: viewModel.pipController, screenshotWatcher: viewModel.screenshotWatcher)
         case .history:
-            HistoryPage(archiveStore: viewModel.archiveStore, accountService: viewModel.accountService) {
+            HistoryPage(archiveStore: viewModel.archiveStore, accountService: viewModel.accountService, webDrafts: viewModel.webDrafts, onConnect: { tab = .me }) {
                 ExampleStage.open(viewModel)
                 byHand = true
                 tab = .draft

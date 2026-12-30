@@ -160,7 +160,8 @@ fun MainContent(
                     Tab.History -> HistoryPage(state.savedDrafts, state.isLiveActive, screenshotFeedback,
                         onManual = { store.resetDraft(DraftPhase.BAN); tab = Tab.Draft },
                         onScreenshot = actions.onPickScreenshot,
-                        onOpen = { store.openSaved(it); tab = Tab.Draft }, onDelete = store::deleteSaved)
+                        onOpen = { store.openSaved(it); tab = Tab.Draft }, onDelete = store::deleteSaved,
+                        analysis = { WebAnalysis(state.account != null, { tab = Tab.Me }, actions.onOpenUrl) })
                     Tab.Me -> MePage(state, store::connectAccount, { store.refreshAccount(onlyIfOld = false) }, store::disconnectAccount, store::updateSettings, { panel = Panel.Favorites }) { panel = Panel.Comfort }
                     Tab.Settings -> SettingsPage(state, store::updateSettings, actions.onOpenUrl, actions.onShowUpdate, hasOverlayPermission && canSeeGame, actions.onReminder, { tab = Tab.Me }, { tab = Tab.Overlay }) { panel = Panel.Language }
                 }

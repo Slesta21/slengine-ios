@@ -167,7 +167,7 @@ jobs:
           retention-days: 30
 
   emulator:
-    name: Use the APK on an emulator (Android ${{ matrix.api }}, ${{ matrix.group }}, ${{ matrix.card }}, ${{ matrix.gpu }})
+    name: Use the APK on an emulator (Android ${{ matrix.api }}, ${{ matrix.group }})
     needs: build-apk
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -176,10 +176,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [34, 35]
-        group: [looks]
-        card: [0, 4]
-        gpu: [software, swiftshader]
+        api: [29, 34, 35]
+        group: [start, live, looks, devices, again-1, again-2, update]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -199,7 +197,6 @@ jobs:
       - name: Install, start, draft by hand, Live
         env:
           GROUP: ${{ matrix.group }}
-          CARD: ${{ matrix.card }}
           IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
         run: |
           export ANDROID_AVD_HOME="$HOME/.android/avd"
@@ -208,7 +205,7 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager --install emulator "$IMAGE" >/dev/null
           echo no | avdmanager create avd -n test -k "$IMAGE" -d pixel_5 --force
-          emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu ${{ matrix.gpu }} -memory 4096 -cores 4 > shots/emulator.log 2>&1 &
+          emulator -avd test -no-window -no-audio -no-boot-anim -no-snapshot -gpu software -memory 4096 -cores 4 > shots/emulator.log 2>&1 &
           EMU=$!
           for i in $(seq 1 150); do
             kill -0 $EMU 2>/dev/null || { echo "emulator ended"; tail -40 shots/emulator.log; exit 1; }
@@ -218,8 +215,7 @@ jobs:
           done
           curl -fsSL -o old.apk "https://github.com/${{ github.repository }}/releases/download/android-latest/Slengine.apk" || rm -f old.apk
           sleep 15
-          (while sleep 5; do echo "$(date +%T) $(ps -o rss=,pcpu= -p $EMU) $(free -m | awk '/Mem/{print $7}')"; done) > shots/host.txt &
-          python3 -u android-app/emulator/test.py Slengine.apk screen-debug.apk shots || { kill -0 $EMU 2>/dev/null && echo "emulator still runs" || { C=0; wait $EMU || C=$?; echo "emulator exit $C"; }; tail -5 shots/host.txt; tail -8 shots/emulator.log; sudo dmesg | tail -8; exit 1; }
+          python3 -u android-app/emulator/test.py Slengine.apk screen-debug.apk shots
       - name: Save log
         if: always()
         run: |
@@ -228,7 +224,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Emulator-${{ matrix.api }}-${{ matrix.group }}-${{ matrix.card }}-${{ matrix.gpu }}
+          name: Emulator-${{ matrix.api }}-${{ matrix.group }}
           path: shots/
           retention-days: 14
 

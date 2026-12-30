@@ -95,6 +95,7 @@ final class SlengineViewModel: ObservableObject {
     let wifiRelay = WiFiStreamRelayServer()
     let accountService = AccountEloService()
     let draftShare = DraftShare()
+    let webDrafts = WebDrafts()
     let archiveStore = DraftArchiveStore()
     private let liveBridgeServer = LiveBridgeServer()
 
@@ -273,7 +274,12 @@ final class SlengineViewModel: ObservableObject {
         syncConfigToBroadcast()
         let relayRef = wifiRelay
         draftShare.allowed = { [weak self] in self?.settings.shareDrafts == true }
-        accountService.onResult = { [weak self] in self?.draftShare.result($0, won: $1, score: $2) }
+        accountService.onResult = { [weak self] in
+            self?.draftShare.result($0, won: $1, score: $2)
+            self?.webDrafts.result($0, won: $1, score: $2)
+        }
+        webDrafts.tag = { [weak self] in self?.accountService.activeAccount?.tag }
+        webDrafts.send()
         liveBridgeServer.start(
             onPayload: { [weak self] payload in
                 Task { @MainActor in
@@ -377,6 +383,7 @@ final class SlengineViewModel: ObservableObject {
                 lastLiveSyncedEvalSignature = ""
                 accountService.stopPolling()
                 draftShare.newDraft()
+                webDrafts.newDraft()
                 polledPickCount = 0
                 accountService.markDraftStarted()
                 syncConfigToBroadcast()
@@ -483,6 +490,7 @@ final class SlengineViewModel: ObservableObject {
             var draft = currentSnapshot
             draft.order = order
             draftShare.finished(draft, rank: accountService.activeAccount?.rankedRank)
+            webDrafts.finished(draft, rank: accountService.activeAccount?.rankedRank)
         }
 
         // Sync main app evaluation immediately from live broadcast so the main app board,

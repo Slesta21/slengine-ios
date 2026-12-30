@@ -70,7 +70,13 @@ func runProofTests() {
         expect(b["bansA"] as? [String], ["B"])
         expect(Set(b.keys), ["id", "t0", "mo", "ma", "wir", "picks", "seiten", "bans", "bansA", "bansB", "fpq", "bw", "gen", "profil", "build", "rang", "sieg", "stand", "geprueft"])
         expect(SharedDraft.body(id: "x", draft: d, startMs: 5, rank: nil, version: "1")?["sieg"] == nil, true)
+        let w = SharedDraft.webEntry(id: "x", draft: d, startMs: 5, rank: nil, version: "1", tag: "#2pp0ylq") ?? [:]
+        expect(w["tag"] as? String, "2PP0YLQ")
+        expect(w["fertig"] as? Bool, true)
+        expect(SharedDraft.webOutgoing(w).keys.contains("tag"), false)
+        expect(SharedDraft.webAddress(code: "ab", tag: "2PP0YLQ"), "https://slesdrafts.com/#app=ab&t=2PP0YLQ")
         d.order = nil
+        expect(SharedDraft.webEntry(id: "x", draft: d, startMs: 5, rank: nil, version: "1", tag: "") == nil, true)
         expect(SharedDraft.body(id: "x", draft: d, startMs: 5, rank: nil, version: "1") == nil, true)
         expect(SharedDraft.won(["fertig": true, "geprueft": true, "sieg": false]), false)
         expect(SharedDraft.won(["fertig": true, "geprueft": false, "sieg": true]), nil)

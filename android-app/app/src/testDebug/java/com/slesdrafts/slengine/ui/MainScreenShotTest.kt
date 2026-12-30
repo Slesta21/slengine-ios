@@ -195,6 +195,12 @@ class MainScreenShotTest {
         rule.onNodeWithText("Fase ban").assertIsSelected()
     }
 
+    private fun analysis(name: String, account: com.slesdrafts.slengine.model.ConnectedAccount?, expect: String) {
+        com.slesdrafts.slengine.engine.SlengineSessionStore.init(rule.activity)
+        shot(name, OverlayHudState(account = account, savedDrafts = saved()), expect, tab = Tab.History)
+    }
+    @Test @Config(qualifiers = "w400dp-h860dp-xhdpi") fun historyAnalysis() = analysis("verlauf-analyse", account, "Analyse ansehen")
+    @Test @Config(qualifiers = "w320dp-h640dp-xhdpi") fun historyAnalysisConnect() = analysis("verlauf-verbinden", null, "Verbinden")
     @Test @Config(qualifiers = "w1280dp-h800dp-land-hdpi") fun tabletWideHistory() = shot("tablet-quer-verlauf", OverlayHudState(savedDrafts = saved()), "Letzte Drafts", tab = Tab.History)
     @Test @Config(qualifiers = "w800dp-h1280dp-hdpi") fun tabletStart() = shot("tablet-start", OverlayHudState(), "Live starten", tab = Tab.Live)
     @Test fun start() = shot("start", OverlayHudState(snapshot = draft(0, 0, 0)), "Live starten", tab = Tab.Live)

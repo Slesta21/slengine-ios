@@ -499,9 +499,71 @@ struct MePage: View {
 
 // MARK: - Recent drafts
 
+/// The analysis on slesdrafts.com. Nothing leaves the phone before the first tap on the button.
+struct WebAnalysisCard: View {
+    @ObservedObject var web: WebDrafts
+    let connected: Bool
+    let onConnect: () -> Void
+    @Environment(\.slesEnglish) private var en
+    @Environment(\.openURL) private var openURL
+    @State private var busy = false
+    @State private var note: String?
+
+    private var failed: String { en ? L("That did not work. Try again in a moment.") : "Hat nicht geklappt. Versuch es gleich nochmal." }
+
+    private var text: String {
+        if !connected {
+            return en ? L("Connect your profile to see on slesdrafts.com which pick costs you chance.") : "Verbinde dein Profil, dann siehst du auf slesdrafts.com, welcher Pick dich Chance kostet."
+        }
+        if web.on {
+            return en ? L("New drafts Slengine reads live are added by themselves.") : "Neue Drafts, die Slengine live mitliest, kommen von selbst dazu."
+        }
+        return en ? L("See on slesdrafts.com which pick costs you chance. For this, the drafts Slengine reads live are stored on our server.")
+            : "Sieh auf slesdrafts.com, welcher Pick dich Chance kostet. Die Drafts, die Slengine live mitliest, werden dafür auf unserem Server gespeichert."
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(en ? L("Draft analysis") : "Draft-Analyse").font(.sles(20, .heavy)).foregroundStyle(SlesdraftsTheme.textPrimary)
+            Text(text).font(.sles(14)).foregroundStyle(SlesdraftsTheme.textSecondary).fixedSize(horizontal: false, vertical: true)
+            if connected {
+                Button {
+                    busy = true
+                    Task {
+                        let url = await web.open()
+                        note = url == nil ? failed : nil
+                        busy = false
+                        if let url { openURL(url) }
+                    }
+                } label: { ActionLabel(text: en ? L("See analysis") : "Analyse ansehen", primary: true) }
+                    .buttonStyle(.plain)
+                    .disabled(busy)
+            } else {
+                Button(action: onConnect) { ActionLabel(text: en ? L("Connect") : "Verbinden") }.buttonStyle(.plain)
+            }
+            if web.on || note != nil {
+                Button {
+                    busy = true
+                    Task {
+                        note = await web.off() ? (en ? L("Deleted") : "Gelöscht") : failed
+                        busy = false
+                    }
+                } label: {
+                    Text(note ?? (en ? L("Turn analysis off and delete drafts") : "Analyse ausschalten und Drafts löschen")).font(.sles(13, .bold)).foregroundStyle(SlesdraftsTheme.textSecondary)
+                }
+                .buttonStyle(.plain)
+                .disabled(!web.on || busy)
+            }
+        }
+        .slesCard(cornerRadius: 20, padding: 14)
+    }
+}
+
 struct HistoryPage: View {
     @ObservedObject var archiveStore: DraftArchiveStore
     @ObservedObject var accountService: AccountEloService
+    let webDrafts: WebDrafts
+    let onConnect: () -> Void
     @Environment(\.slesEnglish) private var english
     let onExample: () -> Void
     let onLoadDraft: (SavedDraftRecord) -> Void
@@ -509,8 +571,10 @@ struct HistoryPage: View {
     @State private var copiedDraftID: String?
     @State private var asksToClear = false
 
-    init(archiveStore: DraftArchiveStore, accountService: AccountEloService, onExample: @escaping () -> Void, onOpen: @escaping (SavedDraftRecord) -> Void) {
+    init(archiveStore: DraftArchiveStore, accountService: AccountEloService, webDrafts: WebDrafts, onConnect: @escaping () -> Void, onExample: @escaping () -> Void, onOpen: @escaping (SavedDraftRecord) -> Void) {
         self.archiveStore = archiveStore
+        self.webDrafts = webDrafts
+        self.onConnect = onConnect
         self.accountService = accountService
         self.onExample = onExample
         onLoadDraft = onOpen
@@ -520,6 +584,7 @@ struct HistoryPage: View {
         LazyVStack(alignment: .leading, spacing: 14) {
             let empty = archiveStore.savedDrafts.isEmpty
             PageTitle(text: english ? L("Recent drafts") : "Letzte Drafts", sub: empty ? (english ? L("Finished drafts are saved here.") : "Fertige Drafts landen hier.") : nil)
+            WebAnalysisCard(web: webDrafts, connected: accountService.activeAccount != nil, onConnect: onConnect)
             if empty {
                 Button(action: onExample) { ActionLabel(text: english ? L("Try example") : "Beispiel testen", glyph: .play) }.buttonStyle(.plain)
             } else {

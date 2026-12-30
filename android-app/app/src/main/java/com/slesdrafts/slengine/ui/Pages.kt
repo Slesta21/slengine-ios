@@ -87,7 +87,7 @@ internal fun PageTitle(text: String, sub: String? = null) {
 @Composable
 fun HistoryPage(
     drafts: List<SavedDraft>, live: Boolean, feedback: String?, onManual: () -> Unit, onScreenshot: () -> Unit,
-    onOpen: (SavedDraft) -> Unit, onDelete: (Long) -> Unit
+    onOpen: (SavedDraft) -> Unit, onDelete: (Long) -> Unit, analysis: @Composable () -> Unit = {}
 ) {
     val en = LocalEnglish.current
     val lang = LocalLang.current
@@ -102,6 +102,7 @@ fun HistoryPage(
                 if (!feedback.isNullOrEmpty()) Text(feedback, color = SlesColors.TextSecondary)
             }
         }
+        if (!live) item("web") { analysis() }
         if (drafts.isNotEmpty()) item("sum") {
             val acc = drafts.mapNotNull { teamAccuracy(it.history, TeamColor.BLUE) }
             Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -445,6 +446,52 @@ fun SettingsPage(
                 TermsOfUse()
             }
         }
+    }
+}
+
+/** The analysis on slesdrafts.com. Nothing leaves the phone before the first tap on the button. */
+@Composable
+internal fun WebAnalysis(connected: Boolean, onConnect: () -> Unit, onUrl: (String) -> Unit) {
+    val web = com.slesdrafts.slengine.engine.SlengineSessionStore.webDrafts ?: return
+    val scope = rememberCoroutineScope()
+    var on by remember { mutableStateOf(web.on) }
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
+    val failed = t("Hat nicht geklappt. Versuch es gleich nochmal.", "That did not work. Try again in a moment.")
+    val gone = t("Gelöscht", "Deleted")
+    Section {
+        Text(t("Draft-Analyse", "Draft analysis"), fontSize = 21.sp, letterSpacing = (-0.5).sp, fontWeight = FontWeight.Bold)
+        Text(
+            when {
+                !connected -> t("Verbinde dein Profil, dann siehst du auf slesdrafts.com, welcher Pick dich Chance kostet.", "Connect your profile to see on slesdrafts.com which pick costs you chance.")
+                on -> t("Neue Drafts, die Slengine live mitliest, kommen von selbst dazu.", "New drafts Slengine reads live are added by themselves.")
+                else -> t("Sieh auf slesdrafts.com, welcher Pick dich Chance kostet. Die Drafts, die Slengine live mitliest, werden dafür auf unserem Server gespeichert.", "See on slesdrafts.com which pick costs you chance. For this, the drafts Slengine reads live are stored on our server.")
+            },
+            color = SlesColors.TextSecondary, fontSize = 14.sp, lineHeight = 20.sp
+        )
+        if (!connected) ActionButton(t("Verbinden", "Connect"), Modifier.fillMaxWidth(), onClick = onConnect)
+        else ActionButton(t("Analyse ansehen", "See analysis"), Modifier.fillMaxWidth(), primary = true, enabled = !busy) {
+            busy = true
+            scope.launch {
+                val url = web.open()
+                note = if (url == null) failed else null
+                on = web.on
+                busy = false
+                url?.let(onUrl)
+            }
+        }
+        if (on || note != null) Text(
+            note ?: t("Analyse ausschalten und Drafts löschen", "Turn analysis off and delete drafts"),
+            color = SlesColors.TextSecondary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier.fillMaxWidth().clickable(enabled = on && !busy, role = Role.Button) {
+                busy = true
+                scope.launch {
+                    note = if (web.off()) gone else failed
+                    on = web.on
+                    busy = false
+                }
+            }.padding(vertical = 6.dp)
+        )
     }
 }
 

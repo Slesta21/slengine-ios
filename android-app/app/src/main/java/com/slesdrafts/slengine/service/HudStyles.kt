@@ -1660,7 +1660,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
     private fun lay(b: android.graphics.Bitmap, f: RectF, alpha: Float, light: Boolean = false) {
         if (alpha <= .01f) return
         laid.alpha = (alpha.coerceAtMost(1f) * 255).toInt()
-        laid.xfermode = if (light && CARD_TEST != 3) screen else null
+        laid.xfermode = if (light) screen else null
         c.drawBitmap(b, null, f, laid)
     }
 
@@ -1686,8 +1686,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
         }
         c.translate(r.left, r.top)
         c.scale(r.width() / w, r.height() / h)
-        val layer = CARD_TEST == 4 && android.os.Build.VERSION.SDK_INT >= 29 && c.isHardwareAccelerated
-        if ((x != 0f || y != 0f) && CARD_TEST != 1) {
+        if (x != 0f || y != 0f) {
             lens.save()
             lens.rotateY(x * 20f)
             lens.rotateX(y * 15f)
@@ -1697,37 +1696,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             bend.postTranslate(w / 2, h / 2)
             c.concat(bend)
         }
-        if (layer) flat(rank, w, h, r.width() / w * hud.pixels) { glass(r, v, rank, m, part, x, y) } else glass(r, v, rank, m, part, x, y)
-        c.restore()
-    }
-
-    private val sheets = arrayOfNulls<Any>(8)
-
-    /** First the whole card lies flat in a picture of its own, only that one leans: no cut and no light is bent on the way. */
-    @androidx.annotation.RequiresApi(29)
-    private fun flat(n: Int, w: Float, h: Float, pixels: Float, draw: () -> Unit) {
-        val s = pixels * 1.15f
-        val e = 8f
-        val wide = kotlin.math.ceil((w + 2 * e) * s).toInt()
-        val high = kotlin.math.ceil((h + 2 * e) * s).toInt()
-        val node = (sheets[n] ?: android.graphics.RenderNode("card $n").also { sheets[n] = it }) as android.graphics.RenderNode
-        node.setPosition(0, 0, wide, high)
-        node.setUseCompositingLayer(true, laid.also { it.alpha = 255; it.xfermode = null })
-        val outer = c
-        val sheet = node.beginRecording(wide, high)
-        try {
-            sheet.scale(s, s)
-            sheet.translate(e, e)
-            c = sheet
-            draw()
-        } finally {
-            c = outer
-            node.endRecording()
-        }
-        c.save()
-        c.translate(-e, -e)
-        c.scale(1 / s, 1 / s)
-        c.drawRenderNode(node)
+        glass(r, v, rank, m, part, x, y)
         c.restore()
     }
 
@@ -1876,7 +1845,7 @@ internal class HudStyles(private val hud: FloatingHudView) {
             ring.fillType = Path.FillType.EVEN_ODD
             ring.addRect(-1f, -1f, w + 1f, h + 1f, Path.Direction.CW)
             ring.addRoundRect(RectF(b, b, w - b, h - b), kind.radius - b * .7f, kind.radius - b * .7f, Path.Direction.CW)
-            if (CARD_TEST != 2) c.clipPath(ring)
+            c.clipPath(ring)
             c.drawColor(0x80050508.toInt())
             c.scale(1.085f, 1.085f, w / 2, h / 2)
             splinter(.8f, true)
@@ -2589,5 +2558,3 @@ internal fun drawMix(c: Canvas, b: android.graphics.Bitmap, f: com.slesdrafts.sl
     c.restore()
     fill.alpha = 255
 }
-
-private val CARD_TEST by lazy { runCatching { Runtime.getRuntime().exec(arrayOf("getprop", "debug.sles.card")).inputStream.bufferedReader().readText().trim().toInt() }.getOrDefault(4) }

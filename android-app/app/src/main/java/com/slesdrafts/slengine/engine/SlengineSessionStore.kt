@@ -44,6 +44,9 @@ object SlengineSessionStore {
     lateinit var accountService: AccountEloService
         private set
     private lateinit var draftShare: DraftShare
+    /** Drafts for the analysis on slesdrafts.com; null only before [init]. */
+    var webDrafts: WebDrafts? = null
+        private set
     val sharedDrafts: Int get() = if (::draftShare.isInitialized) draftShare.count else 0
     suspend fun deleteSharedDrafts(): Boolean = draftShare.deleteAll()
 
@@ -131,6 +134,7 @@ object SlengineSessionStore {
         ReferenceMatcher.loadBundledIfNeeded(appContext)
         accountService = AccountEloService(appContext)
         draftShare = DraftShare(appContext, scope) { _state.value.settings.shareDrafts }
+        webDrafts = WebDrafts(appContext, scope) { accountService.activeAccount?.tag }.also { it.send() }
         archive = DraftArchive(appContext.getSharedPreferences("slengine_archive", Context.MODE_PRIVATE))
         refreshBoost(appContext)
 
@@ -276,13 +280,14 @@ object SlengineSessionStore {
         }
 
         draftShare.finished(effectiveSnap, accountService.activeAccount?.rankedRank)
+        webDrafts?.finished(effectiveSnap, accountService.activeAccount?.rankedRank)
 
         // iOS: from 4 picks on (a late pick may be missed), once more when the draft is complete. Not on every
         // frame: that restarted the search again and again while the finished board was visible.
         val picks = effectiveSnap.totalPicks
         if (accountService.activeAccount != null && ((picks >= 4 && polledPickCount == 0) || (picks == 6 && polledPickCount < 6))) {
             polledPickCount = picks
-            accountService.startPostMatchPolling(scope, effectiveSnap, onResult = { won, score -> draftShare.result(effectiveSnap, won, score) }) { _, status ->
+            accountService.startPostMatchPolling(scope, effectiveSnap, onResult = { won, score -> draftShare.result(effectiveSnap, won, score); webDrafts?.result(effectiveSnap, won, score) }) { _, status ->
                 _state.update { it.copy(eloEstimate = accountService.shownEloEstimate, lastSet = accountService.lastSet, account = accountService.activeAccount ?: it.account, statusText = status ?: it.statusText) }
             }
         }
@@ -609,6 +614,7 @@ object SlengineSessionStore {
         gradeBasis.clear()
         polledPickCount = 0
         if (::draftShare.isInitialized) draftShare.newDraft()
+        webDrafts?.newDraft()
     }
 
     fun retryEvaluation() {
