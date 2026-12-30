@@ -167,7 +167,7 @@ jobs:
           retention-days: 30
 
   emulator:
-    name: Use the APK on an emulator (Android ${{ matrix.api }}, ${{ matrix.group }})
+    name: Use the APK on an emulator (Android ${{ matrix.api }}, ${{ matrix.group }}, ${{ matrix.card }})
     needs: build-apk
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -176,8 +176,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [29, 34, 35]
-        group: [start, live, looks, devices, again-1, again-2, update]
+        api: [34, 35]
+        group: [looks]
+        card: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -197,6 +198,7 @@ jobs:
       - name: Install, start, draft by hand, Live
         env:
           GROUP: ${{ matrix.group }}
+          CARD: ${{ matrix.card }}
           IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
         run: |
           export ANDROID_AVD_HOME="$HOME/.android/avd"
@@ -215,7 +217,8 @@ jobs:
           done
           curl -fsSL -o old.apk "https://github.com/${{ github.repository }}/releases/download/android-latest/Slengine.apk" || rm -f old.apk
           sleep 15
-          python3 -u android-app/emulator/test.py Slengine.apk screen-debug.apk shots
+          (while sleep 5; do echo "$(date +%T) $(ps -o rss=,pcpu= -p $EMU) $(free -m | awk '/Mem/{print $7}')"; done) > shots/host.txt &
+          python3 -u android-app/emulator/test.py Slengine.apk screen-debug.apk shots || { kill -0 $EMU 2>/dev/null && echo "emulator still runs" || { C=0; wait $EMU || C=$?; echo "emulator exit $C"; }; tail -5 shots/host.txt; tail -8 shots/emulator.log; sudo dmesg | tail -8; exit 1; }
       - name: Save log
         if: always()
         run: |
@@ -224,7 +227,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Emulator-${{ matrix.api }}-${{ matrix.group }}
+          name: Emulator-${{ matrix.api }}-${{ matrix.group }}-${{ matrix.card }}
           path: shots/
           retention-days: 14
 

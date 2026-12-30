@@ -224,6 +224,7 @@ def game_fills_screen():
 sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0")
 sh("settings put secure immersive_mode_confirmations confirmed", check=False)
 sh("wm size 923x2000; wm density 370")
+sh(f"setprop debug.sles.card {os.environ.get('CARD', 4)}", check=False)
 adb("logcat", "-c", check=False)
 failed = []
 
