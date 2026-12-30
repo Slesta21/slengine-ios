@@ -97,3 +97,14 @@ class UpdateTest {
         assertTrue("time not known", quiet(time = 0))
     }
 }
+
+/** The two apps from this code (SLES_EDITION=frost) never load each other's update. */
+class EditionTest {
+    @org.junit.Test fun nameReleaseAndFileBelongTogether() {
+        val e = com.slesdrafts.slengine.model.Edition
+        org.junit.Assert.assertEquals(com.slesdrafts.slengine.BuildConfig.APPLICATION_ID.endsWith(".frost"), e.FROST)
+        org.junit.Assert.assertEquals("https://github.com/Slesta21/slengine-ios/releases/download/" + if (e.FROST) "frost-latest/Slengine-Frost.apk" else "android-latest/Slengine.apk", AppUpdater.APK)
+        org.junit.Assert.assertEquals(if (e.FROST) "Slengine Frost ist da" else "Slengine ist da", e.named("Slengine ist da"))
+        org.junit.Assert.assertEquals(e.firstLook, com.slesdrafts.slengine.model.SlengineSettings().overlayStyle)
+    }
+}

@@ -40,9 +40,9 @@ import java.util.concurrent.TimeUnit
  */
 @SuppressLint("StaticFieldLeak") // the application context
 object AppUpdater {
-    const val PAGE = "https://github.com/Slesta21/slengine-ios/releases/tag/${Edition.RELEASE}"
-    private const val BASE = "https://github.com/Slesta21/slengine-ios/releases/download/${Edition.RELEASE}"
-    const val APK = "$BASE/${Edition.FILE}"
+    val PAGE = "https://github.com/Slesta21/slengine-ios/releases/tag/${Edition.RELEASE}"
+    private val BASE = "https://github.com/Slesta21/slengine-ios/releases/download/${Edition.RELEASE}"
+    val APK = "$BASE/${Edition.FILE}"
     private const val TAG = "SlengineUpdate"
     private const val JOB_REGULAR = 4711
     private const val JOB_SOON = 4712

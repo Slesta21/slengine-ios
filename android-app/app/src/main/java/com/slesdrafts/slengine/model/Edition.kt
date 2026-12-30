@@ -7,12 +7,12 @@ import com.slesdrafts.slengine.BuildConfig
  * name, icon, colours and release. Everything that differs asks here.
  */
 object Edition {
-    const val FROST = BuildConfig.FROST
-    const val NAME = if (FROST) "Slengine Frost" else "Slengine"
+    val FROST = BuildConfig.FROST
+    val NAME = if (FROST) "Slengine Frost" else "Slengine"
     /** Release on GitHub, file in it, and how the server sees the app: so one of the two can be stopped alone. */
-    const val RELEASE = if (FROST) "frost-latest" else "android-latest"
-    const val FILE = if (FROST) "Slengine-Frost.apk" else "Slengine.apk"
-    const val SERVER = if (FROST) "android-frost" else "android"
+    val RELEASE = if (FROST) "frost-latest" else "android-latest"
+    val FILE = if (FROST) "Slengine-Frost.apk" else "Slengine.apk"
+    val SERVER = if (FROST) "android-frost" else "android"
     val firstLook = if (FROST) OverlayStyle.FROST else OverlayStyle.KLASSISCH
 
     /** Puts the name of this app into a text about the app itself (not about the Slengine that rates). */

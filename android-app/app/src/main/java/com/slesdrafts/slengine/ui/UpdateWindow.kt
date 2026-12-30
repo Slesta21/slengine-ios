@@ -188,7 +188,7 @@ private fun Ring(u: AppUpdate, part: () -> Float, moves: Boolean) {
                 if (closed > 0f) drawPath(now, colours, style = Stroke(w, cap = StrokeCap.Round))
             }
         }
-        SMark(64.dp, false)
+        if (com.slesdrafts.slengine.model.Edition.FROST) Snowflake(84.dp) else SMark(64.dp, false)
         if (done) Box(
             Modifier.align(Alignment.BottomEnd).size(32.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }.clip(CircleShape).background(SlesColors.TextPrimary),
             contentAlignment = Alignment.Center

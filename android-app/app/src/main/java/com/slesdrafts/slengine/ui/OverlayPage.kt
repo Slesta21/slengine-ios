@@ -358,7 +358,7 @@ private fun LookCard(settings: SlengineSettings, s: OverlayStyle, selected: Bool
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(t(s.labelDe, s.labelEn), fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            Text(if (s == recommendedStyle()) t("Empfohlen", "Recommended") else s.by?.let { t("von", "by") + " " + it } ?: purpose(s), color = SlesColors.TextSecondary, fontSize = 13.sp)
+            Text(if (s == recommendedStyle() && s.by == null) t("Empfohlen", "Recommended") else s.by?.let { t("von", "by") + " " + it } ?: purpose(s), color = SlesColors.TextSecondary, fontSize = 13.sp)
         }
     }
 }

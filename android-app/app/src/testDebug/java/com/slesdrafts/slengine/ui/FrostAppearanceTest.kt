@@ -25,10 +25,11 @@ class FrostAppearanceTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun wallpaperPaletteKeepsReadableFrostFallback() {
-        assertEquals(SlesColors.TextPrimary, frostScheme(null).primary)
-        assertEquals(SlesColors.TextPrimary, frostScheme(Color.Unspecified).primary)
-        assertEquals(SlesColors.TextPrimary, frostScheme(Color(0xFF101010)).primary)
-        assertEquals(SlesColors.TextPrimary, frostScheme(Color(0x80FFFFFF)).primary)
+        val own = if (com.slesdrafts.slengine.model.Edition.FROST) Color(0xFF81E5F7) else SlesColors.TextPrimary
+        assertEquals(own, frostScheme(null).primary)
+        assertEquals(own, frostScheme(Color.Unspecified).primary)
+        assertEquals(own, frostScheme(Color(0xFF101010)).primary)
+        assertEquals(own, frostScheme(Color(0x80FFFFFF)).primary)
         val candidate = Color(0xFFFFD6F2)
         val dynamic = frostScheme(candidate)
         assertEquals(candidate, dynamic.primary)
@@ -44,7 +45,7 @@ class FrostAppearanceTest {
 
     @Test fun settingsTogglePersistsAndRestoresFixedAccent() {
         val prefs = rule.activity.getSharedPreferences("frost_appearance", Context.MODE_PRIVATE)
-        prefs.edit().clear().commit()
+        prefs.edit().clear().putBoolean("wallpaper_accent", false).commit()
         rule.setContent {
             SlengineTheme(true, "en", allowWallpaperAccent = true) {
                 Column { WallpaperAccentSetting() }

@@ -302,7 +302,7 @@ private fun Header(state: OverlayHudState, actions: MainActions, openMe: () -> U
             }
         } else if (com.slesdrafts.slengine.model.Edition.FROST) Column(Modifier.weight(1f)) {
             Text(com.slesdrafts.slengine.model.Edition.NAME, color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(t("von", "by") + " " + OverlayStyle.FROST.by, color = SlesColors.TextSecondary, fontSize = 11.sp, maxLines = 1)
+            Text(t("von", "by") + " " + com.slesdrafts.slengine.model.OverlayStyle.FROST.by, color = SlesColors.TextSecondary, fontSize = 11.sp, maxLines = 1)
         } else Text(
             buildAnnotatedString { append("Sles"); withStyle(SpanStyle(color = SlesColors.TextSecondary)) { append("drafts") } },
             fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, maxLines = 1, modifier = Modifier.weight(1f)
