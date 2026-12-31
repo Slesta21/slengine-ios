@@ -41,6 +41,8 @@ import com.slesdrafts.slengine.ui.OwnRiskNotice
 import com.slesdrafts.slengine.ui.SlengineTheme
 import com.slesdrafts.slengine.update.AppUpdater
 import com.slesdrafts.slengine.update.UpdateNote
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -78,6 +80,7 @@ class MainActivity : ComponentActivity() {
         backToGame = false
     }
 
+    private var opening: Job? = null
     /** Live was started from the notice over the game: go back there afterwards. */
     private var backToGame = false
     /** The reminder was just switched on and may still need a second right. */
@@ -181,12 +184,24 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         Break.look()
-        // Whoever opens the app finds out at once whether it may go on.
-        if (Break.active.value) lifecycleScope.launch { runCatching { SlengineApiClient.refreshMapCatalog() } }
+        askWhetherOpen()
         AppUpdater.onVisible()
     }
 
+    /** Whoever opens the app finds out whether it may go on. */
+    private fun askWhetherOpen() {
+        opening?.cancel()
+        opening = lifecycleScope.launch {
+            repeat(Break.YES_NEEDED + 1) {
+                if (!Break.active.value) return@launch
+                SlengineApiClient.refreshMapCatalog()
+                delay(Break.YES_APART_MS + 500)
+            }
+        }
+    }
+
     override fun onStop() {
+        opening?.cancel()
         AppUpdater.onHidden()
         super.onStop()
     }

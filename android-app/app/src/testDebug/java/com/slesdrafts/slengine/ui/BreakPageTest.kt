@@ -55,8 +55,13 @@ class BreakPageTest {
     @Test fun answersOpenAndClose() {
         val c = ApplicationProvider.getApplicationContext<Application>()
         Break.init(c)
-        Break.answered(true); val open = Break.active.value
-        assertFalse(open)
+        val before = System.currentTimeMillis() < Break.END_MS
+        fun yes(at: Long) = Break.answered(true, 1_000_000L + at)
+        yes(0); yes(10); yes(20); yes(2_100)
+        assertEquals(before, Break.active.value) // four at once and one later: only two count
+        Break.answered(false); yes(5_000); yes(8_000)
+        assertEquals(before, Break.active.value) // a "no" starts again
+        yes(11_000); assertFalse(Break.active.value)
         Break.init(c); assertFalse(Break.active.value) // kept
         Break.answered(false)
         assertEquals(System.currentTimeMillis() < Break.END_MS, Break.active.value)

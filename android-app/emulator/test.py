@@ -272,7 +272,7 @@ if time.time() < BREAK_END:
     else:
         shot("no-start")
         raise SystemExit(f"The app shows neither its start nor the break: {texts()}")
-    time.sleep(10)  # the server may open the app
+    time.sleep(20)  # the server may open the app
     RESTS = not find("Before you start", 3)
     if RESTS:
         need(BREAK)
