@@ -39,6 +39,7 @@ import android.view.animation.DecelerateInterpolator
 import androidx.core.app.NotificationCompat
 import com.slesdrafts.slengine.MainActivity
 import com.slesdrafts.slengine.R
+import com.slesdrafts.slengine.engine.Break
 import com.slesdrafts.slengine.engine.SlengineSessionStore
 import com.slesdrafts.slengine.model.DraftPhase
 import com.slesdrafts.slengine.model.MapCatalog
@@ -190,6 +191,15 @@ class LiveOverlayService : Service() {
         ReferenceMatcher.loadBundledIfNeeded(this)
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         createNotificationChannel()
+        // The server paused the app while Live was on: the window goes away at once.
+        serviceScope.launch {
+            Break.active.collect {
+                if (it && mediaProjection != null) {
+                    stopEverything()
+                    stopSelf()
+                }
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -228,6 +238,12 @@ class LiveOverlayService : Service() {
             startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         } else {
             startForeground(NOTIF_ID, notif)
+        }
+
+        if (Break.active.value) {
+            stopEverything()
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         // "Start live" while it is already running: replace the old capture without its stop callback ending the new one.

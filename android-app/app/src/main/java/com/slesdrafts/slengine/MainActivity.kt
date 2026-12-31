@@ -28,10 +28,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.slesdrafts.slengine.engine.Break
+import com.slesdrafts.slengine.engine.SlengineApiClient
 import com.slesdrafts.slengine.engine.SlengineSessionStore
 import com.slesdrafts.slengine.service.GameWatch
 import com.slesdrafts.slengine.service.LiveOverlayService
 import com.slesdrafts.slengine.service.LiveReminderService
+import com.slesdrafts.slengine.ui.BreakPage
 import com.slesdrafts.slengine.ui.MainActions
 import com.slesdrafts.slengine.ui.MainContent
 import com.slesdrafts.slengine.ui.OwnRiskNotice
@@ -63,7 +66,7 @@ class MainActivity : ComponentActivity() {
     private val screenCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+        if (result.resultCode == Activity.RESULT_OK && result.data != null && !Break.active.value) {
             val svcIntent = Intent(this, LiveOverlayService::class.java).apply {
                 action = LiveOverlayService.ACTION_START
                 putExtra(LiveOverlayService.EXTRA_RESULT_CODE, result.resultCode)
@@ -109,27 +112,31 @@ class MainActivity : ComponentActivity() {
         setContent {
             val st by SlengineSessionStore.state.collectAsStateWithLifecycle()
             SlengineTheme(st.settings.english, st.settings.language) {
-                MainContent(
-                    state = st,
-                    hasOverlayPermission = hasOverlayPermission,
-                    screenshotFeedback = screenshotFeedback,
-                    actions = MainActions(
-                        onRequestOverlayPermission = { openOverlayPermissionSettings() },
-                        onStartLive = { startLiveFlow() },
-                        onShowOverlay = { showOverlay(); openGame() },
-                        onStopLive = { LiveOverlayService.stop(this) },
-                        onPickScreenshot = { screenshotPickerLauncher.launch("image/*") },
-                        onOpenGame = { openGame() },
-                        onOpenUrl = { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) },
-                        onReminder = { setReminder(it) },
-                        onUpdate = { AppUpdater.tapped(::allowInstalls) },
-                        onShowUpdate = AppUpdater::askAgain,
-                        onUpdateLater = { AppUpdater.later() },
-                        onUpdateSeen = { AppUpdater.welcomed() }
-                    ),
-                    screenshotId = screenshotId, canSeeGame = canSeeGame
+                val rests by Break.active.collectAsStateWithLifecycle()
+                val actions = MainActions(
+                    onRequestOverlayPermission = { openOverlayPermissionSettings() },
+                    onStartLive = { startLiveFlow() },
+                    onShowOverlay = { showOverlay(); openGame() },
+                    onStopLive = { LiveOverlayService.stop(this) },
+                    onPickScreenshot = { screenshotPickerLauncher.launch("image/*") },
+                    onOpenGame = { openGame() },
+                    onOpenUrl = { open(Intent(Intent.ACTION_VIEW, Uri.parse(it))) },
+                    onReminder = { setReminder(it) },
+                    onUpdate = { AppUpdater.tapped(::allowInstalls) },
+                    onShowUpdate = AppUpdater::askAgain,
+                    onUpdateLater = { AppUpdater.later() },
+                    onUpdateSeen = { AppUpdater.welcomed() }
                 )
-                OwnRiskNotice(onLeave = { finish() })
+                if (rests) BreakPage(st.update, !st.settings.reduceMotion, actions) else {
+                    MainContent(
+                        state = st,
+                        hasOverlayPermission = hasOverlayPermission,
+                        screenshotFeedback = screenshotFeedback,
+                        actions = actions,
+                        screenshotId = screenshotId, canSeeGame = canSeeGame
+                    )
+                    OwnRiskNotice(onLeave = { finish() })
+                }
             }
         }
         if (savedInstanceState == null) startFromReminder(intent)
@@ -173,6 +180,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        Break.look()
+        // Whoever opens the app finds out at once whether it may go on.
+        if (Break.active.value) lifecycleScope.launch { runCatching { SlengineApiClient.refreshMapCatalog() } }
         AppUpdater.onVisible()
     }
 
@@ -222,6 +232,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startLiveFlow() {
+        if (Break.active.value) return
         screenshotFeedback = null
         if (!Settings.canDrawOverlays(this)) {
             openOverlayPermissionSettings()

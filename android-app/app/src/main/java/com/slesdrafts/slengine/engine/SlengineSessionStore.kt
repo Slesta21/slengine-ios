@@ -122,6 +122,7 @@ object SlengineSessionStore {
         }
         if (::appContext.isInitialized) return
         appContext = context.applicationContext
+        Break.init(appContext)
         MapCatalog.init(appContext)
         com.slesdrafts.slengine.model.FigureCatalog.init(appContext)
         BuildAdvice.init(appContext)
