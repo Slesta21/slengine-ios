@@ -245,7 +245,7 @@ WANTED = GROUPS[GROUP] + (() if GROUP == "update" else ("start live", "stop live
 def part(name):
     """Runs a part at once; the other parts still run after a failure, the run fails at the end."""
     def run(f):
-        if WANTED and name not in WANTED:
+        if WANTED and name not in WANTED and name != "the app rests":
             return
         try:
             f()
@@ -256,6 +256,21 @@ def part(name):
             print(f"{name}: FAILED - {e}")
             adb("logcat", "-b", "crash", "-c", check=False)
     return run
+
+
+# Until this day the app may rest (engine/Break.kt). Then nothing but its break page can be reached, so every emulator checks
+# the break instead of the pages. The app itself decides: once the server opens it, all parts below run as always.
+BREAK_END = 1_799_103_600
+BREAK = "Slengine is taking a break"
+RESTS = False
+if time.time() < BREAK_END:
+    install("-r", APK)
+    app()
+    time.sleep(8)  # the answer of the server
+    RESTS = bool(find(BREAK, 20))
+    adb("uninstall", PKG, check=False)
+print("the app rests:", RESTS)
+START = BREAK if RESTS else "Start live"
 
 
 if os.path.exists("old.apk") and GROUP in ("", "start"):
@@ -270,7 +285,7 @@ if os.path.exists("old.apk") and GROUP in ("", "start"):
         adb("logcat", "-b", "crash", "-c", check=False)
         install("-r", APK)
         app()
-        need("Before you start|Start live|Live starten", 60)  # who comes from a version without the notice gets it now
+        need(f"Before you start|{START}|Live starten", 60)  # who comes from a version without the notice gets it now
         for _ in range(5):  # right after the update a slow emulator can miss one of the two taps
             if not find("Before you start", 3):
                 break
@@ -284,7 +299,7 @@ if os.path.exists("old.apk") and GROUP in ("", "start"):
         shot("updated")
         if find("Continue", 3):
             tap("Continue")
-        need("Start live|Live starten", 60)
+        need(f"{START}|Live starten", 60)
     adb("uninstall", PKG, check=False)
 
 
@@ -320,11 +335,12 @@ def old_version(window=False):
     adb("logcat", "-c", check=False)
     install("-r", "Slengine-old.apk")
     app()
-    need("Before you start", 60)
-    tap("I have read this and use Slengine at my own risk."); tap("Continue")
+    if not RESTS:
+        need("Before you start", 60)
+        tap("I have read this and use Slengine at my own risk."); tap("Continue")
     need("Update now", 90)
     if not window:
-        tap("Later"); need("Start live", 30)
+        tap("Later"); need(START, 30)
     if version() != 1:
         raise SystemExit(f"The old version has the number {version()}")
 
@@ -339,12 +355,15 @@ def _():
     if "looks in the background" in update_log():
         raise SystemExit("The look in the background runs during the first start")
     need("Already loaded.*", 60); shot("update-loaded")  # on Wi-Fi it is there before the tap
-    tap("Later"); need("Update"); shot("update-line")  # the window goes, the line stays
+    line = "New version available" if RESTS else "Update"
+    tap("Later"); need(line); shot("update-line")  # the window goes, the line stays
     sh(f"am force-stop {PKG}"); app()
     need("New version available", 40)
     if find("Update now", 3):
         raise SystemExit("The window comes again for the same version")
-    tap("Update")
+    tap(line)
+    if RESTS:
+        tap("Update now")
     need("Android asks only once.*"); shot("update-right")
     tap("Continue")
     time.sleep(3); shot("update-switch")
@@ -443,6 +462,35 @@ if GROUP == "update":
 install("-r", APK)
 install("-r", SCREEN)
 adb("logcat", "-c", check=False)
+
+
+def resting():
+    """Every way to the overlay is closed while the app rests."""
+    sh(f"appops set {PKG} SYSTEM_ALERT_WINDOW allow")
+    app()
+    need(BREAK, 60); need("The app and the overlay are back on January 5.", 5); shot("break")
+    if find("Start live|Before you start|Settings", 2):
+        raise SystemExit("More than the break page can be reached")
+    sh("svc wifi disable; svc data disable")  # also without an answer of the server
+    sh(f"am force-stop {PKG}"); app(); need(BREAK, 60)
+    sh("svc wifi enable; svc data enable"); time.sleep(10)
+    # The way of the reminder over the game.
+    sh(f"am start -n {PKG}/.MainActivity -a com.slesdrafts.slengine.action.START_LIVE >/dev/null"); time.sleep(4)
+    shot("break-reminder")
+    if "MediaProjection" in sh("dumpsys window | grep mCurrentFocus", check=False):
+        raise SystemExit("Live asks for the screen")
+    need(BREAK, 20)
+    screen("phone-pick-gemgrab-gemfort-hover.jpg", 10); shot("break-game")
+    if overlay():
+        raise SystemExit("The overlay is there")
+
+
+if RESTS:
+    part("the app rests")(resting)
+    if failed:
+        raise SystemExit("FAILED: " + ", ".join(failed))
+    print("ALL OK: the app rests, its other pages could not be checked")
+    raise SystemExit(0)
 
 
 @part("first start and pages")  # phone language (English)

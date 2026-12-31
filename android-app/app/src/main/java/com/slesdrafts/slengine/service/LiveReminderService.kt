@@ -134,7 +134,7 @@ class LiveReminderService : Service() {
         private const val LOOK_EVERY_MS = 2_500L
         private const val SHOWN_MS = 10_000L
 
-        private fun wanted(c: Context) = SlengineSessionStore.state.value.settings.liveReminder && Settings.canDrawOverlays(c) && GameWatch.allowed(c)
+        private fun wanted(c: Context) = !com.slesdrafts.slengine.engine.Break.active.value && SlengineSessionStore.state.value.settings.liveReminder && Settings.canDrawOverlays(c) && GameWatch.allowed(c)
 
         /** Starts or ends the service, depending on the switch and the two rights. */
         fun sync(c: Context) {

@@ -41,6 +41,9 @@ object SlesdraftsApp {
 
     fun isSlesdraftsHost(host: String): Boolean = host == "slesdrafts.com" || host.endsWith(".slesdrafts.com")
 
+    /** Only this answer obeys the server switch for the apps. */
+    private fun ofSlengine(u: okhttp3.HttpUrl) = u.encodedPath.endsWith("/bs-slengine")
+
     /** Add to every OkHttpClient that may call slesdrafts.com. */
     val interceptor = Interceptor { chain ->
         val req = chain.request()
@@ -51,10 +54,12 @@ object SlesdraftsApp {
             val body = runCatching { resp.peekBody(8192).string() }.getOrDefault("")
             if (body.contains("paus", ignoreCase = true)) {
                 pausedUntilMs = System.currentTimeMillis() + PAUSE_MS
+                if (ofSlengine(req.url)) Break.answered(false)
                 resp.close()
                 throw PausedException()
             }
         }
+        if (resp.isSuccessful && ofSlengine(req.url)) Break.answered(true)
         resp
     }
 }
