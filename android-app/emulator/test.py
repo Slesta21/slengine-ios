@@ -265,9 +265,17 @@ BREAK = "Slengine is taking a break"
 RESTS = False
 if time.time() < BREAK_END:
     install("-r", APK)
-    app()
-    time.sleep(8)  # the answer of the server
-    RESTS = bool(find(BREAK, 20))
+    for _ in range(8):  # right after the boot an emulator can be slow or miss the start: wait until the app shows something
+        app()
+        if find(f"{BREAK}|Before you start", 15):
+            break
+    else:
+        shot("no-start")
+        raise SystemExit(f"The app shows neither its start nor the break: {texts()}")
+    time.sleep(10)  # the server may open the app
+    RESTS = not find("Before you start", 3)
+    if RESTS:
+        need(BREAK)
     adb("uninstall", PKG, check=False)
 print("the app rests:", RESTS)
 START = BREAK if RESTS else "Start live"
