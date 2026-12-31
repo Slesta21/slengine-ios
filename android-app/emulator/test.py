@@ -285,7 +285,8 @@ if os.path.exists("old.apk") and GROUP in ("", "start"):
         adb("logcat", "-b", "crash", "-c", check=False)
         install("-r", APK)
         app()
-        need(f"Before you start|{START}|Live starten", 60)  # who comes from a version without the notice gets it now
+        # The break page has no notice before it: there the window of the new version covers everything at once.
+        need(f"Before you start|{START}|Live starten" + ("|Slengine is up to date" if RESTS else ""), 60)  # who comes from a version without the notice gets it now
         for _ in range(5):  # right after the update a slow emulator can miss one of the two taps
             if not find("Before you start", 3):
                 break
